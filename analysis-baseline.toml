@@ -176,12 +176,6 @@ count = 1
 
 [[issues]]
 file = "src/ErrorHandler.php"
-code = "possibly-invalid-argument"
-message = "Possible argument type mismatch for argument #2 of `str_repeat`: expected `non-negative-int`, but possibly received `int`."
-count = 1
-
-[[issues]]
-file = "src/ErrorHandler.php"
 code = "redundant-comparison"
 message = "Redundant `>=` comparison: left-hand side is always greater than or equal to right-hand side."
 count = 1
