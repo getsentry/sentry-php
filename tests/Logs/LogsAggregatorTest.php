@@ -442,4 +442,66 @@ final class LogsAggregatorTest extends TestCase
 
         Scope::clearExternalPropagationContext();
     }
+
+    /**
+     * @dataProvider sdkLoggerLogLevelDataProvider
+     */
+    public function testLogsItemToSdkLoggerAtInfoLevel(LogLevel $level, string $expectedLevel): void
+    {
+        $client = ClientBuilder::create([
+            'logger' => StubLogger::getInstance(),
+        ])->getClient();
+
+        SentrySdk::init($client);
+
+        StubLogger::$logs = [];
+
+        $aggregator = new LogsAggregator();
+        $aggregator->add($level, 'Test log message', [], ['foo' => 'bar']);
+
+        $logs = $aggregator->all();
+        $this->assertCount(1, $logs);
+
+        $this->assertCount(1, StubLogger::$logs);
+        $this->assertSame(\Psr\Log\LogLevel::INFO, StubLogger::$logs[0]['level']);
+        $this->assertSame(\sprintf('Logs item (%s): Test log message', $expectedLevel), StubLogger::$logs[0]['message']);
+        $this->assertSame($logs[0]->attributes()->toSimpleArray(), StubLogger::$logs[0]['context']);
+    }
+
+    public static function sdkLoggerLogLevelDataProvider(): \Generator
+    {
+        yield 'trace' => [LogLevel::trace(), 'trace'];
+        yield 'debug' => [LogLevel::debug(), 'debug'];
+        yield 'info' => [LogLevel::info(), 'info'];
+        yield 'warn' => [LogLevel::warn(), 'warn'];
+        yield 'error' => [LogLevel::error(), 'error'];
+        yield 'fatal' => [LogLevel::fatal(), 'fatal'];
+    }
+
+    public function testLogsModifiedItemToSdkLoggerAtInfoLevel(): void
+    {
+        $client = ClientBuilder::create([
+            'logger' => StubLogger::getInstance(),
+            'before_send_log' => static function (Log $log): Log {
+                return $log
+                    ->setLevel(LogLevel::fatal())
+                    ->setBody('Modified log message');
+            },
+        ])->getClient();
+
+        SentrySdk::init($client);
+
+        StubLogger::$logs = [];
+
+        $aggregator = new LogsAggregator();
+        $aggregator->add(LogLevel::warn(), 'Original log message');
+
+        $logs = $aggregator->all();
+        $this->assertCount(1, $logs);
+
+        $this->assertCount(1, StubLogger::$logs);
+        $this->assertSame(\Psr\Log\LogLevel::INFO, StubLogger::$logs[0]['level']);
+        $this->assertSame('Logs item (fatal): Modified log message', StubLogger::$logs[0]['message']);
+        $this->assertSame($logs[0]->attributes()->toSimpleArray(), StubLogger::$logs[0]['context']);
+    }
 }
