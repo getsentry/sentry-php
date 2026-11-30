@@ -9,6 +9,7 @@ use GuzzleHttp\Promise\FulfilledPromise;
 use GuzzleHttp\Promise\Promise;
 use GuzzleHttp\Promise\PromiseInterface;
 use GuzzleHttp\Promise\RejectedPromise;
+use GuzzleHttp\Promise\RejectionException;
 use GuzzleHttp\Psr7\Request;
 use GuzzleHttp\Psr7\Response;
 use GuzzleHttp\Psr7\Uri;
@@ -630,6 +631,34 @@ final class GuzzleTracingMiddlewareTest extends TestCase
         }
 
         $this->assertSame($transaction, $hub->getSpan());
+    }
+
+    public function testTraceKeepsARejectionWhoseReasonIsNotAThrowable(): void
+    {
+        $client = $this->createMock(ClientInterface::class);
+        $client->method('getOptions')->willReturn(new Options(['traces_sample_rate' => 1]));
+        $hub = new Hub($client);
+        $transaction = $hub->startTransaction(new TransactionContext());
+        $hub->setSpan($transaction);
+        $function = (GuzzleTracingMiddleware::trace($hub))(static function (): PromiseInterface {
+            return new RejectedPromise('Connection refused');
+        });
+
+        /** @var PromiseInterface $promise */
+        $promise = $function(new Request('GET', 'https://www.example.com'), []);
+
+        try {
+            $promise->wait();
+            $this->fail('The promise must stay rejected.');
+        } catch (RejectionException $exception) {
+            $this->assertSame('Connection refused', $exception->getReason());
+        }
+
+        $spans = $transaction->getSpanRecorder()->getSpans();
+
+        $this->assertCount(2, $spans);
+        $this->assertNotNull($spans[1]->getEndTimestamp());
+        $this->assertSame(SpanStatus::internalError(), $spans[1]->getStatus());
     }
 
     public function testTracePreservesExplicitSpanDataInLegacyMode(): void
