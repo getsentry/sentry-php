@@ -17,6 +17,7 @@ use Psr\Http\Message\StreamInterface;
 use Sentry\ClientInterface;
 use Sentry\Event;
 use Sentry\EventType;
+use Sentry\NoOpClient;
 use Sentry\Options;
 use Sentry\SentrySdk;
 use Sentry\State\GlobalScope;
@@ -228,6 +229,21 @@ final class GuzzleTracingMiddlewareTest extends TestCase
         $function($request, []);
 
         $transaction->finish();
+    }
+
+    public function testTraceHeadersAreNotAddedWhenSdkIsNotInitialized(): void
+    {
+        SentrySdk::init(new NoOpClient());
+
+        $middleware = GuzzleTracingMiddleware::trace();
+        $function = $middleware(function (Request $request): PromiseInterface {
+            $this->assertEmpty($request->getHeader('sentry-trace'));
+            $this->assertEmpty($request->getHeader('baggage'));
+
+            return new FulfilledPromise(new Response());
+        });
+
+        $function(new Request('GET', 'https://www.example.com'), []);
     }
 
     public function testTraceHeadersAreNotAddedWhenExternalPropagationContextIsActive(): void
