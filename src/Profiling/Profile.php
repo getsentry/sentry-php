@@ -184,6 +184,24 @@ final class Profile
             return null;
         }
 
+        $duration = $this->getLastSampleTimestamp();
+        if (!$this->validateMaxDuration($duration)) {
+            $this->logger->warning(\sprintf('The profile is %ss which is longer than the allowed %ss, the profile will be discarded.', $duration, self::MAX_PROFILE_DURATION));
+
+            ClientReportAggregator::getInstance()->add(DataCategory::profile(), Reason::invalid(), 1);
+
+            return null;
+        }
+
+        $startTime = \DateTime::createFromFormat('U.u', number_format($this->startTimeStamp, 4, '.', ''), new \DateTimeZone('UTC'));
+        if ($startTime === false) {
+            $this->logger->warning(\sprintf('The start time (%s) of the profile is not valid, the profile will be discarded.', $this->startTimeStamp));
+
+            ClientReportAggregator::getInstance()->add(DataCategory::profile(), Reason::invalid(), 1);
+
+            return null;
+        }
+
         $profileData = ExcimerLogConverter::convert($this->excimerLog, $this->options);
 
         $frames = [];
@@ -199,33 +217,13 @@ final class Profile
         }
 
         $samples = [];
-        $duration = 0;
 
         foreach ($profileData->getSamples() as $sample) {
-            $duration = $sample->getTimestamp();
-
             $samples[] = [
                 'stack_id' => $sample->getStackId(),
                 'thread_id' => self::THREAD_ID,
-                'elapsed_since_start_ns' => (int) round($duration * 1e+9),
+                'elapsed_since_start_ns' => (int) round($sample->getTimestamp() * 1e+9),
             ];
-        }
-
-        if (!$this->validateMaxDuration((float) $duration)) {
-            $this->logger->warning(\sprintf('The profile is %ss which is longer than the allowed %ss, the profile will be discarded.', (float) $duration, self::MAX_PROFILE_DURATION));
-
-            ClientReportAggregator::getInstance()->add(DataCategory::profile(), Reason::invalid(), 1);
-
-            return null;
-        }
-
-        $startTime = \DateTime::createFromFormat('U.u', number_format($this->startTimeStamp, 4, '.', ''), new \DateTimeZone('UTC'));
-        if ($startTime === false) {
-            $this->logger->warning(\sprintf('The start time (%s) of the profile is not valid, the profile will be discarded.', $this->startTimeStamp));
-
-            ClientReportAggregator::getInstance()->add(DataCategory::profile(), Reason::invalid(), 1);
-
-            return null;
         }
 
         return [
@@ -271,6 +269,23 @@ final class Profile
         }
 
         return $sampleCount >= self::MIN_SAMPLE_COUNT;
+    }
+
+    /**
+     * Returns the offset in seconds of the last sample from the start of the profile.
+     * Requires a log that passed validateExcimerLog().
+     */
+    private function getLastSampleTimestamp(): float
+    {
+        if (\is_array($this->excimerLog)) {
+            $lastSamples = \array_slice($this->excimerLog, -1);
+
+            return isset($lastSamples[0]) ? $lastSamples[0]['timestamp'] : 0.0;
+        }
+
+        $lastEntry = $this->excimerLog->offsetGet($this->excimerLog->count() - 1);
+
+        return $lastEntry !== null ? $lastEntry->getTimestamp() : 0.0;
     }
 
     private function validateMaxDuration(float $duration): bool

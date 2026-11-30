@@ -83,7 +83,64 @@ final class ProfileTest extends TestCase
             'invalid',
         ];
 
+        yield 'Too long duration ending in a blocking call' => [
+            self::createValidTransaction(),
+            [
+                $excimerLog[0],
+                [
+                    'trace' => [['file' => '/var/www/html/index.php', 'line' => 42]],
+                    'timestamp' => 60.0,
+                    'event_count' => 6000,
+                ],
+            ],
+            1677573660.0,
+            'invalid',
+        ];
+
+        yield 'Too long duration with non-sequential array keys' => [
+            self::createValidTransaction(),
+            [
+                2 => $excimerLog[0],
+                5 => [
+                    'trace' => [['file' => '/var/www/html/index.php', 'line' => 42]],
+                    'timestamp' => 30.001,
+                ],
+            ],
+            1677573660.0,
+            'invalid',
+        ];
+
         yield 'Invalid start time' => [self::createValidTransaction(), $excimerLog, \INF, 'invalid'];
+    }
+
+    /**
+     * @requires extension excimer
+     */
+    public function testGetFormattedDataWithExcimerLog(): void
+    {
+        $profiler = new \ExcimerProfiler();
+        $profiler->setEventType(\EXCIMER_REAL);
+        $profiler->setPeriod(0.001);
+        $profiler->start();
+
+        $deadline = microtime(true) + 1.0;
+        while ($profiler->getLog()->count() < 2 && microtime(true) < $deadline) {
+            usleep(1000);
+        }
+
+        $profiler->stop();
+        $excimerLog = $profiler->flush();
+
+        $this->assertGreaterThanOrEqual(2, $excimerLog->count());
+
+        $profile = new Profile();
+        $profile->setStartTimeStamp(1677573660.0000);
+        $profile->setExcimerLog($excimerLog);
+
+        $formattedData = $profile->getFormattedData(self::createValidTransaction());
+
+        $this->assertIsArray($formattedData);
+        $this->assertCount($excimerLog->count(), $formattedData['profile']['samples']);
     }
 
     /**
