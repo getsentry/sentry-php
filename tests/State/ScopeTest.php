@@ -188,6 +188,27 @@ final class ScopeTest extends TestCase
         $this->assertSame(['flag.evaluation.feature' => true], $span->getData());
     }
 
+    public function testApplyToEventKeepsNumericContextNames(): void
+    {
+        $scope = new Scope();
+        $scope->setContext('404', ['foo' => 'scope']);
+        $scope->setContext('500', ['foo' => 'scope']);
+
+        $event = Event::createEvent();
+        $event->setContext('500', ['foo' => 'event']);
+
+        $event = $scope->applyToEvent($event);
+
+        $this->assertNotNull($event);
+
+        $contexts = $event->getContexts();
+
+        $this->assertCount(3, $contexts);
+        $this->assertArrayHasKey('trace', $contexts);
+        $this->assertSame(['foo' => 'scope'], $contexts['404']);
+        $this->assertSame(['foo' => 'event'], $contexts['500']);
+    }
+
     public function testSetAndRemoveContext(): void
     {
         $propgationContext = PropagationContext::fromDefaults();

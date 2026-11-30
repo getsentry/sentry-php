@@ -71,6 +71,23 @@ final class PayloadSerializerTest extends TestCase
         $this->assertSame($expectedResult, $result);
     }
 
+    public function testSerializeKeepsNumericContextNames(): void
+    {
+        $serializer = new PayloadSerializer(new Options([
+            'dsn' => 'http://public@example.com/sentry/1',
+        ]));
+
+        foreach ([Event::createEvent(), Event::createTransaction()] as $event) {
+            $event->setOsContext(new OsContext('Linux'));
+            $event->setContext('404', ['foo' => 'bar']);
+
+            $payload = json_decode(explode("\n", $serializer->serialize($event))[2], true);
+
+            $this->assertSame(['os', '404'], array_map('strval', array_keys($payload['contexts'])));
+            $this->assertSame(['foo' => 'bar'], $payload['contexts']['404']);
+        }
+    }
+
     public function testSerializeRecordsProfileWithNotEnoughSamplesOnce(): void
     {
         SentrySdk::init()->bindClient(new Client(new Options([
