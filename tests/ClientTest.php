@@ -883,7 +883,7 @@ final class ClientTest extends TestCase
 
     public function testProcessEventSamplesEventsWhenSampleRateOptionIsBelowOnePercent(): void
     {
-        $transport = new class() implements TransportInterface {
+        $transport = new class implements TransportInterface {
             /**
              * @var int
              */
