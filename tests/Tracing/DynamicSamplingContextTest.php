@@ -77,6 +77,28 @@ final class DynamicSamplingContextTest extends TestCase
             '<unlabeled transaction>',
             '0.5',
         ];
+
+        yield 'optional whitespace around the delimiters is ignored' => [
+            "sentry-trace_id = d49d9bf66f13450b81f65bc51cf49c03 , sentry-public_key\t=\tpublic,sentry-sample_rate= 1,sentry-release =dock%207 ; property = value",
+            'd49d9bf66f13450b81f65bc51cf49c03',
+            'public',
+            '1',
+            'dock 7',
+            null,
+            null,
+            null,
+        ];
+
+        yield 'percent-encoded whitespace is part of the value' => [
+            'sentry-release=%20dock%207%20',
+            null,
+            null,
+            null,
+            ' dock 7 ',
+            null,
+            null,
+            null,
+        ];
     }
 
     public function testFromTransaction(): void

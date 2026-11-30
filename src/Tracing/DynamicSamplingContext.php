@@ -131,6 +131,10 @@ final class DynamicSamplingContext
 
             [$key, $value] = explode('=', $keyValue, 2);
 
+            // Optional whitespace is allowed around the "=", it is not part of the key or the value
+            $key = trim($key);
+            $value = trim($value);
+
             if (strncmp($key, self::SENTRY_ENTRY_PREFIX, \strlen(self::SENTRY_ENTRY_PREFIX)) === 0) {
                 $samplingContext->set(rawurldecode(substr($key, \strlen(self::SENTRY_ENTRY_PREFIX))), rawurldecode($value));
             }
