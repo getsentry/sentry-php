@@ -88,7 +88,7 @@ final class GuzzleTracingMiddleware
 
                     $baggage = getBaggage($hub);
                     if ($baggage !== '') {
-                        $request = $request->withHeader('baggage', $baggage);
+                        $request = $request->withHeader('baggage', self::mergeBaggage($request->getHeaderLine('baggage'), $baggage));
                     }
                 }
 
@@ -177,5 +177,26 @@ final class GuzzleTracingMiddleware
         // Check if the request destination is allow listed in the trace_propagation_targets option.
         return $tracePropagationTargets === null
                || \in_array($request->getUri()->getHost(), $tracePropagationTargets);
+    }
+
+    /**
+     * Keeps the baggage members of other vendors that are already set on the request
+     * and replaces only the Sentry ones.
+     */
+    private static function mergeBaggage(string $existingBaggage, string $sentryBaggage): string
+    {
+        $members = [];
+
+        foreach (explode(',', $existingBaggage) as $member) {
+            $member = trim($member);
+
+            if ($member !== '' && strncmp($member, 'sentry-', 7) !== 0) {
+                $members[] = $member;
+            }
+        }
+
+        $members[] = $sentryBaggage;
+
+        return implode(',', $members);
     }
 }
