@@ -128,7 +128,7 @@ final class ErrorHandler
     private static $reservedMemory;
 
     /**
-     * @var int The amount of memory to reserve for the fatal error handler
+     * @var positive-int The amount of memory to reserve for the fatal error handler
      */
     private static $reservedMemorySize = self::DEFAULT_RESERVED_MEMORY_SIZE;
 
