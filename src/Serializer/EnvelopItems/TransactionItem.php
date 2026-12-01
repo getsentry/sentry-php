@@ -124,7 +124,8 @@ class TransactionItem implements EnvelopeItemInterface
         }
 
         if (!empty($event->getContexts())) {
-            $payload['contexts'] = array_merge($payload['contexts'] ?? [], $event->getContexts());
+            // array_replace() keeps numeric context names like "404", array_merge() would renumber them
+            $payload['contexts'] = array_replace($payload['contexts'] ?? [], $event->getContexts());
         }
 
         if (!empty($event->getBreadcrumbs())) {
