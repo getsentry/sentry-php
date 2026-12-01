@@ -160,7 +160,7 @@ final class Profile
 
         $osContext = $event->getOsContext();
         if (!$this->validateOsContext($osContext)) {
-            $this->logger->warning('The OS context is not missing or invalid, the profile will be discarded.');
+            $this->logger->warning('The OS context is missing or invalid, the profile will be discarded.');
 
             ClientReportAggregator::getInstance()->add(DataCategory::profile(), Reason::insufficientData(), 1);
 
@@ -169,7 +169,7 @@ final class Profile
 
         $runtimeContext = $event->getRuntimeContext();
         if (!$this->validateRuntimeContext($runtimeContext)) {
-            $this->logger->warning('The runtime context is not missing or invalid, the profile will be discarded.');
+            $this->logger->warning('The runtime context is missing or invalid, the profile will be discarded.');
 
             ClientReportAggregator::getInstance()->add(DataCategory::profile(), Reason::insufficientData(), 1);
 
