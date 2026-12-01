@@ -23,7 +23,7 @@ final class ProfileTest extends TestCase
     /**
      * @dataProvider discardedProfileDataProvider
      */
-    public function testGetFormattedDataRecordsDiscardedProfile(Event $event, array $excimerLog, float $startTimeStamp, string $expectedReason): void
+    public function testGetFormattedDataRecordsDiscardedProfile(Event $event, ?array $excimerLog, float $startTimeStamp, string $expectedReason): void
     {
         SentrySdk::init()->bindClient(new Client(new Options([
             'send_client_reports' => true,
@@ -31,7 +31,9 @@ final class ProfileTest extends TestCase
 
         $profile = new Profile();
         $profile->setStartTimeStamp($startTimeStamp);
-        $profile->setExcimerLog($excimerLog);
+        if ($excimerLog !== null) {
+            $profile->setExcimerLog($excimerLog);
+        }
 
         $this->assertNull($profile->getFormattedData($event));
         $this->assertClientReports(['profile' => [$expectedReason => 1]]);
@@ -49,6 +51,8 @@ final class ProfileTest extends TestCase
                 'timestamp' => 0.002,
             ],
         ];
+
+        yield 'Missing Excimer log' => [self::createValidTransaction(), null, 1677573660.0, 'insufficient_data'];
 
         $event = self::createValidTransaction();
         $event->setOsContext(null);
