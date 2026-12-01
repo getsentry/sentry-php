@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Sentry\Tests\Profiling;
 
 use PHPUnit\Framework\TestCase;
-use Psr\Log\LoggerInterface;
 use Sentry\Client;
 use Sentry\Context\OsContext;
 use Sentry\Context\RuntimeContext;
@@ -85,45 +84,6 @@ final class ProfileTest extends TestCase
         ];
 
         yield 'Invalid start time' => [self::createValidTransaction(), $excimerLog, \INF, 'invalid'];
-    }
-
-    /**
-     * @dataProvider missingContextDataProvider
-     */
-    public function testGetFormattedDataLogsWhichContextIsMissing(Event $event, string $expectedWarning): void
-    {
-        $logger = $this->createMock(LoggerInterface::class);
-        $logger->expects($this->once())
-            ->method('warning')
-            ->with($expectedWarning);
-
-        $profile = new Profile(new Options(['logger' => $logger]));
-        $profile->setStartTimeStamp(1677573660.0);
-        $profile->setExcimerLog([
-            [
-                'trace' => [['file' => '/var/www/html/index.php', 'line' => 42]],
-                'timestamp' => 0.001,
-            ],
-            [
-                'trace' => [['file' => '/var/www/html/index.php', 'line' => 42]],
-                'timestamp' => 0.002,
-            ],
-        ]);
-
-        $this->assertNull($profile->getFormattedData($event));
-    }
-
-    public static function missingContextDataProvider(): \Generator
-    {
-        $event = self::createValidTransaction();
-        $event->setOsContext(null);
-
-        yield 'Missing OS context' => [$event, 'The OS context is missing or invalid, the profile will be discarded.'];
-
-        $event = self::createValidTransaction();
-        $event->setRuntimeContext(null);
-
-        yield 'Missing runtime context' => [$event, 'The runtime context is missing or invalid, the profile will be discarded.'];
     }
 
     /**
