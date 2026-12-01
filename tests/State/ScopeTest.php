@@ -530,6 +530,24 @@ final class ScopeTest extends TestCase
         $this->assertSame([$breadcrumbs[0]], $scope->getBreadcrumbs());
     }
 
+    public function testAddBreadcrumbWithALimitOfZeroKeepsNoBreadcrumbs(): void
+    {
+        $scope = new Scope();
+        $breadcrumb = new Breadcrumb(Breadcrumb::LEVEL_INFO, Breadcrumb::TYPE_DEFAULT, 'test');
+
+        $scope->addBreadcrumb($breadcrumb, 0);
+        $scope->addBreadcrumb($breadcrumb, 0);
+
+        $this->assertSame([], $scope->getBreadcrumbs());
+
+        // Lowering the limit to zero drops the existing breadcrumbs as well
+        $scope->addBreadcrumb($breadcrumb, 2);
+        $scope->addBreadcrumb($breadcrumb, 2);
+        $scope->addBreadcrumb($breadcrumb, 0);
+
+        $this->assertSame([], $scope->getBreadcrumbs());
+    }
+
     public function testClearBreadcrumbs(): void
     {
         $scope = new Scope();

@@ -380,6 +380,12 @@ class Scope
      */
     public function addBreadcrumb(Breadcrumb $breadcrumb, int $maxBreadcrumbs = 100): self
     {
+        if ($maxBreadcrumbs <= 0) {
+            $this->breadcrumbs = [];
+
+            return $this;
+        }
+
         $this->breadcrumbs[] = $breadcrumb;
 
         if (\count($this->breadcrumbs) > $maxBreadcrumbs) {
