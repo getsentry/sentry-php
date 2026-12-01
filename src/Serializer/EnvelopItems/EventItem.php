@@ -132,8 +132,13 @@ class EventItem implements EnvelopeItemInterface
         }
 
         $exceptions = $event->getExceptions();
+        $exceptionValues = [];
         for ($i = \count($exceptions) - 1; $i >= 0; --$i) {
-            $payload['exception']['values'][] = self::serializeException($exceptions[$i]);
+            $exceptionValues[] = self::serializeException($exceptions[$i]);
+        }
+
+        if (!empty($exceptionValues)) {
+            $payload['exception'] = ['values' => $exceptionValues];
         }
 
         $stacktrace = $event->getStacktrace();
