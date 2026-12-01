@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Sentry\Tracing;
 
 use GuzzleHttp\Exception\RequestException as GuzzleRequestException;
+use GuzzleHttp\Promise\Create;
 use GuzzleHttp\Promise\PromiseInterface;
 use GuzzleHttp\Psr7\Uri;
 use Psr\Http\Message\RequestInterface;
@@ -161,7 +162,14 @@ final class GuzzleTracingMiddleware
                     }
                 }
 
-                return $promise->then($handlerPromiseCallback, $handlerPromiseCallback);
+                return $promise->then(
+                    $handlerPromiseCallback,
+                    static function ($reason) use ($handlerPromiseCallback): PromiseInterface {
+                        // A rejection reason does not have to be a throwable. Returning it from this callback
+                        // would fulfill the promise, so it is rejected again with the same reason.
+                        return Create::rejectionFor($handlerPromiseCallback($reason));
+                    }
+                );
             };
         };
     }
