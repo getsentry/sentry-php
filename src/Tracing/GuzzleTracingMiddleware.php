@@ -10,10 +10,11 @@ use GuzzleHttp\Psr7\Uri;
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
 use Sentry\Breadcrumb;
+use Sentry\ClientInterface;
 use Sentry\DataCollection\HttpMessageType;
 use Sentry\DataCollection\HttpSpanDataCollector;
 use Sentry\DataCollection\HttpUrlCollector;
-use Sentry\Options;
+use Sentry\NoOpClient;
 use Sentry\SentrySdk;
 use Sentry\State\BreadcrumbRecorder;
 use Sentry\State\IsolationScope;
@@ -79,7 +80,7 @@ final class GuzzleTracingMiddleware
                     $scope->setSpan($childSpan);
                 }
 
-                if (self::shouldAttachTracingHeaders($sdkOptions, $request)) {
+                if (self::shouldAttachTracingHeaders($client, $request)) {
                     $traceParent = getTraceparent($scope);
                     if ($traceParent !== '') {
                         $request = $request->withHeader('sentry-trace', $traceParent);
@@ -164,10 +165,18 @@ final class GuzzleTracingMiddleware
         };
     }
 
-    private static function shouldAttachTracingHeaders(Options $options, RequestInterface $request): bool
+    private static function shouldAttachTracingHeaders(ClientInterface $client, RequestInterface $request): bool
     {
+        // Without an initialized SDK there is no trace_propagation_targets option that could
+        // restrict the destinations, so no tracing headers are attached at all.
+        if ($client instanceof NoOpClient) {
+            return false;
+        }
+
+        $tracePropagationTargets = $client->getOptions()->getTracePropagationTargets();
+
         // Check if the request destination is allow listed in the trace_propagation_targets option.
-        return $options->getTracePropagationTargets() === null
-               || \in_array($request->getUri()->getHost(), $options->getTracePropagationTargets());
+        return $tracePropagationTargets === null
+               || \in_array($request->getUri()->getHost(), $tracePropagationTargets);
     }
 }
