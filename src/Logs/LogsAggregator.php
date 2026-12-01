@@ -151,7 +151,10 @@ final class LogsAggregator
         }
 
         if ($sdkLogger !== null) {
-            $sdkLogger->log($log->getPsrLevel(), "Logs item: {$log->getBody()}", $log->attributes()->toSimpleArray());
+            $sdkLogger->info(
+                \sprintf('Logs item (%s): %s', (string) $log->getLevel(), $log->getBody()),
+                $log->attributes()->toSimpleArray()
+            );
         }
 
         $logFlushThreshold = $options->getLogFlushThreshold();
