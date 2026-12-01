@@ -211,6 +211,19 @@ final class LogsAggregatorTest extends TestCase
         $this->assertSame('my_user', $attributes->get('user.name')->getValue());
     }
 
+    public function testReleaseAttributeIsOmittedWithoutARelease(): void
+    {
+        SentrySdk::setCurrentHub(new Hub(ClientBuilder::create(['release' => null])->getClient()));
+
+        $aggregator = new LogsAggregator();
+        $aggregator->add(LogLevel::info(), 'Test message');
+
+        $logs = $aggregator->all();
+
+        $this->assertCount(1, $logs);
+        $this->assertNull($logs[0]->attributes()->get('sentry.release'));
+    }
+
     public function testUserAttributesCanBeSetManuallyWithDefaultPiiOff(): void
     {
         $client = ClientBuilder::create([
