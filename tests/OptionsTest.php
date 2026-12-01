@@ -1170,6 +1170,17 @@ final class OptionsTest extends TestCase
         $this->assertSame('trace', $options->getProfileLifecycle());
     }
 
+    public function testGetLoggerOrNullLogger(): void
+    {
+        $optionsLogger = new NullLogger();
+        $logger = StubLogger::getInstance();
+
+        $this->assertInstanceOf(NullLogger::class, (new Options())->getLoggerOrNullLogger());
+        $this->assertSame($optionsLogger, (new Options(['logger' => $optionsLogger]))->getLoggerOrNullLogger());
+        $this->assertSame($optionsLogger, (new Options(['logger' => $optionsLogger]))->getLoggerOrNullLogger(['logger' => 'invalid']));
+        $this->assertSame($logger, (new Options(['logger' => $optionsLogger]))->getLoggerOrNullLogger(['logger' => $logger]));
+    }
+
     public function testDsnOptionDefaultValueIsGotFromEnvironmentVariable(): void
     {
         $_SERVER['SENTRY_DSN'] = 'http://public@example.com/1';
