@@ -272,6 +272,31 @@ final class TraceMetricsTest extends TestCase
         $this->assertSame('null', $metric->getAttributes()->toSimpleArray()['foo']);
     }
 
+    public function testAttributesWithNonStringKeysAreDropped(): void
+    {
+        // @phpstan-ignore-next-line
+        traceMetrics()->count('test-count', 2, ['404' => 'numeric name', 'foo' => 'bar']);
+        // @phpstan-ignore-next-line
+        traceMetrics()->gauge('test-gauge', 10.50, ['list item', 'foo' => 'bar']);
+        // @phpstan-ignore-next-line
+        traceMetrics()->distribution('test-distribution', 3, ['404' => 'numeric name', 'foo' => 'bar']);
+        traceMetrics()->flush();
+
+        $this->assertCount(1, StubTransport::$events);
+
+        $metrics = StubTransport::$events[0]->getMetrics();
+
+        $this->assertCount(3, $metrics);
+
+        foreach ($metrics as $metric) {
+            $attributes = $metric->getAttributes()->toSimpleArray();
+
+            $this->assertSame('bar', $attributes['foo']);
+            $this->assertArrayNotHasKey(404, $attributes);
+            $this->assertArrayNotHasKey(0, $attributes);
+        }
+    }
+
     public function testInvalidTypeIsDiscarded(): void
     {
         // @phpstan-ignore-next-line

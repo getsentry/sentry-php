@@ -868,6 +868,58 @@ final class ClientTest extends TestCase
         $client->captureEvent(Event::createEvent());
     }
 
+    public function testProcessEventDiscardsEventWhenSampleRateOptionIsNegative(): void
+    {
+        $transport = $this->createMock(TransportInterface::class);
+        $transport->expects($this->never())
+                  ->method('send')
+                  ->with($this->anything());
+
+        $client = ClientBuilder::create(['sample_rate' => -0.5, 'default_integrations' => false])
+                               ->setTransport($transport)
+                               ->getClient();
+
+        $client->captureEvent(Event::createEvent());
+    }
+
+    public function testProcessEventSamplesEventsWhenSampleRateOptionIsBelowOnePercent(): void
+    {
+        $transport = new class implements TransportInterface {
+            /**
+             * @var int
+             */
+            public $sent = 0;
+
+            public function send(Event $event): Result
+            {
+                ++$this->sent;
+
+                return new Result(ResultStatus::success(), $event);
+            }
+
+            public function close(?int $timeout = null): Result
+            {
+                return new Result(ResultStatus::success());
+            }
+        };
+
+        $client = ClientBuilder::create([
+            'sample_rate' => 0.005,
+            'default_integrations' => false,
+        ])
+            ->setTransport($transport)
+            ->getClient();
+
+        $attempts = 20000;
+
+        for ($i = 0; $i < $attempts; ++$i) {
+            $client->captureEvent(Event::createEvent());
+        }
+
+        $this->assertGreaterThan(0, $transport->sent);
+        $this->assertLessThan(500, $transport->sent);
+    }
+
     /**
      * @dataProvider ignoreExceptionsDataProvider
      */

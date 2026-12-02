@@ -107,7 +107,8 @@ class EventItem implements EnvelopeItemInterface
         }
 
         if (!empty($event->getContexts())) {
-            $payload['contexts'] = array_merge($payload['contexts'] ?? [], $event->getContexts());
+            // array_replace() keeps numeric context names like "404", array_merge() would renumber them
+            $payload['contexts'] = array_replace($payload['contexts'] ?? [], $event->getContexts());
         }
 
         if (!empty($event->getBreadcrumbs())) {
@@ -132,8 +133,13 @@ class EventItem implements EnvelopeItemInterface
         }
 
         $exceptions = $event->getExceptions();
+        $exceptionValues = [];
         for ($i = \count($exceptions) - 1; $i >= 0; --$i) {
-            $payload['exception']['values'][] = self::serializeException($exceptions[$i]);
+            $exceptionValues[] = self::serializeException($exceptions[$i]);
+        }
+
+        if (!empty($exceptionValues)) {
+            $payload['exception'] = ['values' => $exceptionValues];
         }
 
         $stacktrace = $event->getStacktrace();

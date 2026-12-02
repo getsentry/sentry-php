@@ -188,6 +188,27 @@ final class ScopeTest extends TestCase
         $this->assertSame(['flag.evaluation.feature' => true], $span->getData());
     }
 
+    public function testApplyToEventKeepsNumericContextNames(): void
+    {
+        $scope = new Scope();
+        $scope->setContext('404', ['foo' => 'scope']);
+        $scope->setContext('500', ['foo' => 'scope']);
+
+        $event = Event::createEvent();
+        $event->setContext('500', ['foo' => 'event']);
+
+        $event = $scope->applyToEvent($event);
+
+        $this->assertNotNull($event);
+
+        $contexts = $event->getContexts();
+
+        $this->assertCount(3, $contexts);
+        $this->assertArrayHasKey('trace', $contexts);
+        $this->assertSame(['foo' => 'scope'], $contexts['404']);
+        $this->assertSame(['foo' => 'event'], $contexts['500']);
+    }
+
     public function testSetAndRemoveContext(): void
     {
         $propgationContext = PropagationContext::fromDefaults();
@@ -528,6 +549,24 @@ final class ScopeTest extends TestCase
         $scope->addBreadcrumb($breadcrumbs[0], 1);
 
         $this->assertSame([$breadcrumbs[0]], $scope->getBreadcrumbs());
+    }
+
+    public function testAddBreadcrumbWithALimitOfZeroKeepsNoBreadcrumbs(): void
+    {
+        $scope = new Scope();
+        $breadcrumb = new Breadcrumb(Breadcrumb::LEVEL_INFO, Breadcrumb::TYPE_DEFAULT, 'test');
+
+        $scope->addBreadcrumb($breadcrumb, 0);
+        $scope->addBreadcrumb($breadcrumb, 0);
+
+        $this->assertSame([], $scope->getBreadcrumbs());
+
+        // Lowering the limit to zero drops the existing breadcrumbs as well
+        $scope->addBreadcrumb($breadcrumb, 2);
+        $scope->addBreadcrumb($breadcrumb, 2);
+        $scope->addBreadcrumb($breadcrumb, 0);
+
+        $this->assertSame([], $scope->getBreadcrumbs());
     }
 
     public function testClearBreadcrumbs(): void

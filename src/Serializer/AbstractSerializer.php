@@ -234,12 +234,22 @@ abstract class AbstractSerializer
             return $this->serializeValue($object);
         }
 
+        // Iterating a traversable object runs its iterator instead of reading its properties. Only array
+        // backed iterators are walked, anything else (generators, cursors, lazy collections) could be
+        // consumed, load data or never end.
+        $properties = $object instanceof \IteratorAggregate ? $object->getIterator() : $object;
+
+        if ($properties instanceof \Traversable && !$properties instanceof \ArrayIterator) {
+            return $this->serializeValue($object);
+        }
+
         $hashes[] = spl_object_id($object);
         $serializedObject = [];
         $maxBreadth = $this->options->getMaxBreadth();
         $truncatedItems = 0;
 
-        foreach ($object as $key => &$value) {
+        // The properties are read by value, as PHP does not allow a reference to a readonly property.
+        foreach ($properties as $key => $value) {
             if ($maxBreadth !== null && \count($serializedObject) >= $maxBreadth) {
                 // the properties of an object cannot be counted without walking them, so only count the next ones
                 ++$truncatedItems;

@@ -35,7 +35,7 @@ class Client implements ClientInterface
     /**
      * The version of the SDK.
      */
-    public const SDK_VERSION = '4.38.0';
+    public const SDK_VERSION = '4.39.0';
 
     /**
      * Regex pattern to detect if a string is a regex pattern (starts and ends with / optionally followed by flags).
@@ -293,9 +293,7 @@ class Client implements ClientInterface
      */
     private function prepareEvent(Event $event, ?EventHint $hint = null, ?Scope $scope = null): ?Event
     {
-        $sampleRate = $this->options->getSampleRate();
-
-        if (EventType::event() === $event->getType() && $sampleRate < 1 && mt_rand(1, 100) / 100.0 > $sampleRate) {
+        if (EventType::event() === $event->getType() && !$this->isSampled($this->options->getSampleRate())) {
             $this->logger->info(\sprintf('The %s will be discarded because it has been sampled.', $this->getEventDescription($event)), ['event' => $event]);
 
             ClientReportAggregator::getInstance()->addEvent($event, Reason::sampleRate());
@@ -666,5 +664,18 @@ class Client implements ClientInterface
         } while ($exception = $exception->getPrevious());
 
         $event->setExceptions($exceptions);
+    }
+
+    private function isSampled(float $sampleRate): bool
+    {
+        if ($sampleRate <= 0.0) {
+            return false;
+        }
+
+        if ($sampleRate >= 1.0) {
+            return true;
+        }
+
+        return mt_rand(0, mt_getrandmax() - 1) / mt_getrandmax() < $sampleRate;
     }
 }

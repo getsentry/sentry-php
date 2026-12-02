@@ -9,6 +9,7 @@ use GuzzleHttp\Promise\FulfilledPromise;
 use GuzzleHttp\Promise\Promise;
 use GuzzleHttp\Promise\PromiseInterface;
 use GuzzleHttp\Promise\RejectedPromise;
+use GuzzleHttp\Promise\RejectionException;
 use GuzzleHttp\Psr7\Request;
 use GuzzleHttp\Psr7\Response;
 use GuzzleHttp\Psr7\Uri;
@@ -610,6 +611,55 @@ final class GuzzleTracingMiddlewareTest extends TestCase
         $this->assertSame($span->toBaggage(), $request->getHeaderLine('baggage'));
     }
 
+    /**
+     * @dataProvider existingBaggageDataProvider
+     *
+     * @param string[] $existingBaggage
+     */
+    public function testTraceKeepsExistingBaggageOfOtherVendors(array $existingBaggage, string $expectedPrefix): void
+    {
+        $client = $this->createMock(ClientInterface::class);
+        $client->method('getOptions')->willReturn(new Options(['traces_sample_rate' => 1]));
+        $hub = new Hub($client);
+        $hub->setSpan($hub->startTransaction(new TransactionContext()));
+
+        $sentRequests = [];
+        $function = (GuzzleTracingMiddleware::trace($hub))(static function (Request $request) use ($hub, &$sentRequests): PromiseInterface {
+            $sentRequests[] = [$request, $hub->getSpan()];
+
+            return new FulfilledPromise(new Response());
+        });
+
+        $function(new Request('GET', 'https://www.example.com', ['baggage' => $existingBaggage]), []);
+
+        [$request, $span] = $sentRequests[0];
+
+        $this->assertSame($expectedPrefix . $span->toBaggage(), $request->getHeaderLine('baggage'));
+    }
+
+    public static function existingBaggageDataProvider(): iterable
+    {
+        yield 'members of another vendor are kept' => [
+            ['vendor=blue, other=1;property'],
+            'vendor=blue,other=1;property,',
+        ];
+
+        yield 'several baggage headers are combined' => [
+            ['vendor=blue', 'other=1'],
+            'vendor=blue,other=1,',
+        ];
+
+        yield 'existing Sentry members are replaced' => [
+            ['sentry-trace_id=771a43a4192642f0b136d5159a501700,vendor=blue,sentry-sample_rate=1'],
+            'vendor=blue,',
+        ];
+
+        yield 'an empty header adds nothing' => [
+            [''],
+            '',
+        ];
+    }
+
     public function testTraceRestoresTheCurrentSpanWhenTheHandlerThrows(): void
     {
         $client = $this->createMock(ClientInterface::class);
@@ -630,6 +680,34 @@ final class GuzzleTracingMiddlewareTest extends TestCase
         }
 
         $this->assertSame($transaction, $hub->getSpan());
+    }
+
+    public function testTraceKeepsARejectionWhoseReasonIsNotAThrowable(): void
+    {
+        $client = $this->createMock(ClientInterface::class);
+        $client->method('getOptions')->willReturn(new Options(['traces_sample_rate' => 1]));
+        $hub = new Hub($client);
+        $transaction = $hub->startTransaction(new TransactionContext());
+        $hub->setSpan($transaction);
+        $function = (GuzzleTracingMiddleware::trace($hub))(static function (): PromiseInterface {
+            return new RejectedPromise('Connection refused');
+        });
+
+        /** @var PromiseInterface $promise */
+        $promise = $function(new Request('GET', 'https://www.example.com'), []);
+
+        try {
+            $promise->wait();
+            $this->fail('The promise must stay rejected.');
+        } catch (RejectionException $exception) {
+            $this->assertSame('Connection refused', $exception->getReason());
+        }
+
+        $spans = $transaction->getSpanRecorder()->getSpans();
+
+        $this->assertCount(2, $spans);
+        $this->assertNotNull($spans[1]->getEndTimestamp());
+        $this->assertSame(SpanStatus::internalError(), $spans[1]->getStatus());
     }
 
     public function testTracePreservesExplicitSpanDataInLegacyMode(): void

@@ -386,6 +386,12 @@ class Scope
      */
     public function addBreadcrumb(Breadcrumb $breadcrumb, int $maxBreadcrumbs = 100): self
     {
+        if ($maxBreadcrumbs <= 0) {
+            $this->breadcrumbs = [];
+
+            return $this;
+        }
+
         $this->breadcrumbs[] = $breadcrumb;
 
         if (\count($this->breadcrumbs) > $maxBreadcrumbs) {
@@ -600,8 +606,11 @@ class Scope
             $event->setSdkMetadata('dynamic_sampling_context', $dynamicSamplingContext);
         }
 
-        foreach (array_merge($this->contexts, $event->getContexts()) as $name => $data) {
-            $event->setContext($name, $data);
+        // PHP stores a numeric context name like "404" as an integer array key. array_replace() keeps
+        // such a key, whereas array_merge() would renumber it.
+        foreach (array_replace($this->contexts, $event->getContexts()) as $name => $data) {
+            /** @mago-ignore analysis:redundant-cast */
+            $event->setContext((string) $name, $data);
         }
 
         // We create a empty `EventHint` instance to allow processors to always receive a `EventHint` instance even if there wasn't one

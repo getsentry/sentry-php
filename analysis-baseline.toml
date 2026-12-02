@@ -68,12 +68,6 @@ count = 1
 
 [[issues]]
 file = "src/Dsn.php"
-code = "possibly-false-operand"
-message = "Left operand in `==` comparison might be `false` (type `false|int(0)|int(1)`)."
-count = 1
-
-[[issues]]
-file = "src/Dsn.php"
 code = "possibly-null-argument"
 message = "Argument #1 of function `strrpos` is possibly `null`, but parameter type `string` does not accept it."
 count = 1
@@ -182,12 +176,6 @@ count = 1
 
 [[issues]]
 file = "src/ErrorHandler.php"
-code = "possibly-invalid-argument"
-message = "Possible argument type mismatch for argument #2 of `str_repeat`: expected `non-negative-int`, but possibly received `int`."
-count = 1
-
-[[issues]]
-file = "src/ErrorHandler.php"
 code = "redundant-comparison"
 message = "Redundant `>=` comparison: left-hand side is always greater than or equal to right-hand side."
 count = 1
@@ -202,12 +190,6 @@ count = 1
 file = "src/Event.php"
 code = "impossible-condition"
 message = "This condition (type `false`) will always evaluate to false."
-count = 1
-
-[[issues]]
-file = "src/Event.php"
-code = "mixed-assignment"
-message = "Assigning `mixed` type to a variable may lead to unexpected behavior."
 count = 1
 
 [[issues]]
@@ -244,12 +226,6 @@ count = 1
 file = "src/FrameBuilder.php"
 code = "impossible-condition"
 message = "This condition (type `false`) will always evaluate to false."
-count = 1
-
-[[issues]]
-file = "src/FrameBuilder.php"
-code = "invalid-operand"
-message = "Right operand in `&&` operation is an `array`."
 count = 1
 
 [[issues]]
@@ -746,12 +722,6 @@ count = 2
 
 [[issues]]
 file = "src/Options.php"
-code = "mixed-assignment"
-message = "Assigning `mixed` type to a variable may lead to unexpected behavior."
-count = 1
-
-[[issues]]
-file = "src/Options.php"
 code = "mixed-operand"
 message = "Right operand in `||` operation has `mixed` type."
 count = 1
@@ -1045,12 +1015,6 @@ message = 'Could not infer a precise return type for function `Sentry\Options::s
 count = 1
 
 [[issues]]
-file = "src/OptionsResolver.php"
-code = "mixed-assignment"
-message = "Assigning `mixed` type to a variable may lead to unexpected behavior."
-count = 2
-
-[[issues]]
 file = "src/Profiling/ContinuousProfiler.php"
 code = "mixed-argument"
 message = 'Invalid argument type for argument #1 of `Sentry\Profiling\ContinuousProfiler::completeChunks`: expected `iterable<mixed, ExcimerLogEntry>`, but found `mixed`.'
@@ -1123,27 +1087,9 @@ message = 'Call to deprecated method: `Sentry\UserDataBag::getSegment`.'
 count = 1
 
 [[issues]]
-file = "src/Serializer/EnvelopItems/EventItem.php"
-code = "mixed-array-assignment"
-message = "Unsafe array assignment on type `mixed`."
-count = 1
-
-[[issues]]
-file = "src/Serializer/EnvelopItems/ProfileItem.php"
-code = "mixed-assignment"
-message = "Assigning `mixed` type to a variable may lead to unexpected behavior."
-count = 1
-
-[[issues]]
 file = "src/Serializer/EnvelopItems/TransactionItem.php"
 code = "deprecated-method"
 message = 'Call to deprecated method: `Sentry\UserDataBag::getSegment`.'
-count = 1
-
-[[issues]]
-file = "src/Serializer/EnvelopItems/TransactionItem.php"
-code = "invalid-return-statement"
-message = '''Invalid return type for function `Sentry\Serializer\EnvelopItems\TransactionItem::serializeSpan`: expected `array{'data'?: array<string, mixed>, 'description'?: string, 'op'?: string, 'origin': string, 'parent_span_id'?: string, 'span_id': string, 'start_timestamp': float, 'status'?: string, 'tags'?: array<string, string>, 'timestamp'?: float, 'trace_id': string}`, but found `array{'data'?: array<string, mixed>, 'description'?: null|string, 'op'?: null|string, 'origin': string, 'parent_span_id'?: string, 'span_id': string, 'start_timestamp': float, 'status'?: string, 'tags'?: array<string, string>, 'timestamp'?: float|null, 'trace_id': string}`.'''
 count = 1
 
 [[issues]]
@@ -1156,18 +1102,6 @@ count = 1
 file = "src/Serializer/PayloadSerializer.php"
 code = "mixed-assignment"
 message = "Assigning `mixed` type to a variable may lead to unexpected behavior."
-count = 1
-
-[[issues]]
-file = "src/Serializer/Traits/BreadcrumbSeralizerTrait.php"
-code = "invalid-return-statement"
-message = '''Invalid return type for function `Sentry\Serializer\Traits\BreadcrumbSeralizerTrait::serializeBreadcrumb`: expected `array{'category': string, 'data'?: object, 'level': string, 'message'?: string, 'timestamp': float, 'type': string}`, but found `array{'category': string, 'data'?: stdClass, 'level': string, 'message'?: null|string, 'timestamp': float, 'type': string}`.'''
-count = 1
-
-[[issues]]
-file = "src/Serializer/Traits/StacktraceFrameSeralizerTrait.php"
-code = "invalid-return-statement"
-message = '''Invalid return type for function `Sentry\Serializer\Traits\StacktraceFrameSeralizerTrait::serializeStacktraceFrame`: expected `array{'abs_path'?: string, 'context_line'?: string, 'filename': string, 'function'?: string, 'in_app': bool, 'lineno': int, 'post_context'?: array<array-key, string>, 'pre_context'?: array<array-key, string>, 'raw_function'?: string, 'vars'?: array<string, mixed>}`, but found `array{'abs_path'?: null|string, 'context_line'?: null|string, 'filename': string, 'function'?: null|string, 'in_app': bool, 'lineno': int, 'post_context'?: array<array-key, string>, 'pre_context'?: array<array-key, string>, 'raw_function'?: null|string, 'vars'?: array<string, mixed>}`.'''
 count = 1
 
 [[issues]]
@@ -1285,21 +1219,9 @@ message = "Redundant `&&` operation: left operand is evaluated and right operand
 count = 1
 
 [[issues]]
-file = "src/Tracing/DynamicSamplingContext.php"
-code = "possibly-null-argument"
-message = 'Argument #2 of method `Sentry\Tracing\DynamicSamplingContext::set` is possibly `null`, but parameter type `string` does not accept it.'
-count = 2
-
-[[issues]]
 file = "src/Tracing/GuzzleTracingMiddleware.php"
 code = "mixed-assignment"
 message = "Assigning `mixed` type to a variable may lead to unexpected behavior."
-count = 1
-
-[[issues]]
-file = "src/Tracing/GuzzleTracingMiddleware.php"
-code = "possibly-null-argument"
-message = "Argument #2 of function `in_array` is possibly `null`, but parameter type `array<array-key, string>` does not accept it."
 count = 1
 
 [[issues]]
@@ -1313,12 +1235,6 @@ file = "src/Tracing/Traits/TraceHeaderParserTrait.php"
 code = "invalid-type-cast"
 message = "Non numeric string of type `string` implicitly cast to `float`."
 count = 4
-
-[[issues]]
-file = "src/Tracing/Traits/TraceHeaderParserTrait.php"
-code = "possible-method-access-on-null"
-message = "Attempting to call a method on `null`."
-count = 1
 
 [[issues]]
 file = "src/Tracing/Transaction.php"
