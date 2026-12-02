@@ -1087,12 +1087,6 @@ message = 'Call to deprecated method: `Sentry\UserDataBag::getSegment`.'
 count = 1
 
 [[issues]]
-file = "src/Serializer/EnvelopItems/ProfileItem.php"
-code = "mixed-assignment"
-message = "Assigning `mixed` type to a variable may lead to unexpected behavior."
-count = 1
-
-[[issues]]
 file = "src/Serializer/EnvelopItems/TransactionItem.php"
 code = "deprecated-method"
 message = 'Call to deprecated method: `Sentry\UserDataBag::getSegment`.'
