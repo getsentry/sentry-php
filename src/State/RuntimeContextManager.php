@@ -125,7 +125,7 @@ final class RuntimeContextManager
         // captureEvent can throw before transport send (for example from scope event processors
         // or before_send callbacks), so we isolate failures and continue flushing other resources.
         try {
-            $runtimeContext->getLogsAggregator()->flush($client, $runtimeContext->getIsolationScope());
+            $runtimeContext->getLogsAggregator()->flush(null, $runtimeContext->getIsolationScope());
         } catch (\Throwable $exception) {
             $logger->error('Failed to flush logs while ending a runtime context.', [
                 'exception' => $exception,
@@ -135,7 +135,7 @@ final class RuntimeContextManager
 
         // Keep metrics flush independent from logs flush so one bad callback does not block the rest.
         try {
-            $runtimeContext->getMetricsAggregator()->flush($client, $runtimeContext->getIsolationScope());
+            $runtimeContext->getMetricsAggregator()->flush(null, $runtimeContext->getIsolationScope());
         } catch (\Throwable $exception) {
             $logger->error('Failed to flush trace metrics while ending a runtime context.', [
                 'exception' => $exception,

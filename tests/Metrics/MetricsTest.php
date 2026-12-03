@@ -15,12 +15,18 @@ use Sentry\Metrics\Types\GaugeMetric;
 use Sentry\Metrics\Types\Metric;
 use Sentry\Options;
 use Sentry\SentrySdk;
+use Sentry\State\IsolationScope;
 use Sentry\State\Scope;
 use Sentry\Tests\ClientReport\ClientReportAssertions;
 use Sentry\Tracing\Span;
+use Sentry\Transport\Result;
+use Sentry\Transport\ResultStatus;
+use Sentry\Transport\TransportInterface;
 use Sentry\UserDataBag;
 
 use function Sentry\metrics;
+use function Sentry\withContext;
+use function Sentry\withIsolationScope;
 
 final class MetricsTest extends TestCase
 {
@@ -141,10 +147,13 @@ final class MetricsTest extends TestCase
             ->willReturn(new Options());
         $fallbackClient->expects($this->never())
             ->method('captureEvent');
-        SentrySdk::init($fallbackClient);
+
+        SentrySdk::init($client);
 
         $aggregator = new MetricsAggregator();
         $aggregator->add(CounterMetric::TYPE, 'test-count', 2, ['foo' => 'bar'], null);
+
+        SentrySdk::init($fallbackClient);
 
         $client->expects($this->once())
             ->method('captureEvent')
@@ -157,6 +166,73 @@ final class MetricsTest extends TestCase
             );
 
         $aggregator->flush($client);
+    }
+
+    public function testBufferedMetricsAreFlushedToClientActiveWhenRecorded(): void
+    {
+        $innerTransport = $this->createRecordingTransport();
+        $outerTransport = $this->createRecordingTransport();
+
+        $outerClient = new Client(new Options(['release' => 'outer']), $outerTransport);
+        $innerClient = new Client(new Options(['release' => 'inner']), $innerTransport);
+
+        SentrySdk::init($outerClient);
+
+        withContext(static function () use ($innerClient): void {
+            metrics()->count('outer-before', 1);
+
+            withIsolationScope(static function (IsolationScope $scope) use ($innerClient): void {
+                $scope->setClient($innerClient);
+                metrics()->count('inner-metric', 1);
+                metrics()->flush();
+            });
+
+            withIsolationScope(static function (IsolationScope $scope) use ($innerClient): void {
+                $scope->setClient($innerClient);
+                metrics()->count('inner-teardown', 1);
+            });
+
+            metrics()->count('outer-after', 1);
+        });
+
+        $innerNames = [];
+        foreach ($innerTransport->events as $event) {
+            foreach ($event->getMetrics() as $metric) {
+                $innerNames[] = $metric->getName();
+            }
+        }
+
+        $outerNames = [];
+        foreach ($outerTransport->events as $event) {
+            foreach ($event->getMetrics() as $metric) {
+                $outerNames[] = $metric->getName();
+            }
+        }
+
+        $this->assertSame(['inner-metric', 'inner-teardown'], $innerNames);
+        $this->assertSame(['outer-before', 'outer-after'], $outerNames);
+    }
+
+    private function createRecordingTransport(): TransportInterface
+    {
+        return new class() implements TransportInterface {
+            /**
+             * @var Event[]
+             */
+            public $events = [];
+
+            public function send(Event $event): Result
+            {
+                $this->events[] = $event;
+
+                return new Result(ResultStatus::success(), $event);
+            }
+
+            public function close(?int $timeout = null): Result
+            {
+                return new Result(ResultStatus::success());
+            }
+        };
     }
 
     public function testMetricsBufferFullWhenMetricFlushThresholdIsNull(): void
