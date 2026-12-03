@@ -100,8 +100,12 @@ class ClientReportAggregator
         if (empty($this->reports)) {
             return;
         }
+
+        $pendingReports = $this->reports;
+        $this->reports = [];
+
         $reports = [];
-        foreach ($this->reports as $category => $reasons) {
+        foreach ($pendingReports as $category => $reasons) {
             foreach ($reasons as $reason => $quantity) {
                 $reports[] = new DiscardedEvent($category, $reason, $quantity);
             }
@@ -111,10 +115,36 @@ class ClientReportAggregator
 
         $client = $client ?? SentrySdk::getClient();
 
-        // Reset the client reports only if we successfully sent an event. If it fails it
-        // can be sent on the next flush, or it gets discarded anyway.
-        if ($client->captureEvent($event) !== null) {
-            $this->reports = [];
+        // Restore the pending reports if sending fails so they can be merged with any
+        // newly recorded discards and retried on the next flush.
+        try {
+            $capturedEventId = $client->captureEvent($event);
+        } catch (\Throwable $exception) {
+            $this->restoreReports($pendingReports);
+
+            throw $exception;
+        }
+
+        if ($capturedEventId === null) {
+            $this->restoreReports($pendingReports);
+        }
+    }
+
+    /**
+     * @param array<string, array<string, int>> $pendingReports
+     */
+    private function restoreReports(array $pendingReports): void
+    {
+        if (empty($this->reports)) {
+            $this->reports = $pendingReports;
+
+            return;
+        }
+
+        foreach ($pendingReports as $category => $reasons) {
+            foreach ($reasons as $reason => $quantity) {
+                $this->reports[$category][$reason] = ($this->reports[$category][$reason] ?? 0) + $quantity;
+            }
         }
     }
 
