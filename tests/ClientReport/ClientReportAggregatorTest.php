@@ -10,6 +10,7 @@ use Sentry\Client;
 use Sentry\ClientReport\ClientReportAggregator;
 use Sentry\ClientReport\Reason;
 use Sentry\Event;
+use Sentry\EventType;
 use Sentry\Logs\Log;
 use Sentry\Logs\LogLevel;
 use Sentry\Metrics\Types\CounterMetric;
@@ -18,12 +19,16 @@ use Sentry\NoOpClient;
 use Sentry\Options;
 use Sentry\Profiling\Profile;
 use Sentry\SentrySdk;
+use Sentry\State\IsolationScope;
 use Sentry\Tests\StubLogger;
 use Sentry\Tests\StubTransport;
 use Sentry\Tracing\Span;
 use Sentry\Tracing\SpanId;
 use Sentry\Tracing\TraceId;
 use Sentry\Transport\DataCategory;
+use Sentry\Transport\Result;
+use Sentry\Transport\ResultStatus;
+use Sentry\Transport\TransportInterface;
 use Sentry\Unit;
 
 use function Sentry\captureMessage;
@@ -235,5 +240,102 @@ class ClientReportAggregatorTest extends TestCase
         ClientReportAggregator::getInstance()->addEvent(Event::createEvent(), Reason::beforeSend());
 
         $this->assertClientReports([]);
+    }
+
+    public function testReportsAreIsolatedPerClientAcrossRuntimeContexts(): void
+    {
+        $transportA = $this->createRecordingTransport();
+        $transportB = $this->createRecordingTransport();
+
+        $clientA = new Client(new Options([
+            'sample_rate' => 0.0,
+            'send_client_reports' => true,
+        ]), $transportA);
+        $clientB = new Client(new Options([
+            'sample_rate' => 1.0,
+            'send_client_reports' => false,
+        ]), $transportB);
+
+        SentrySdk::init($clientA);
+
+        captureMessage('Discarded by project A');
+
+        SentrySdk::startContext((new IsolationScope())->setClient($clientB));
+        captureMessage('Accepted by project B');
+        SentrySdk::endContext();
+
+        $this->assertCount(1, $transportB->events);
+        $this->assertSame(EventType::event(), $transportB->events[0]->getType());
+        $this->assertEmpty($transportB->events[0]->getClientReports());
+        $this->assertClientReports(['error' => ['sample_rate' => 1]], $clientA);
+
+        SentrySdk::flush();
+
+        $this->assertCount(1, $transportA->events);
+        $this->assertSame(EventType::clientReport(), $transportA->events[0]->getType());
+        $reportsA = $transportA->events[0]->getClientReports();
+        $this->assertCount(1, $reportsA);
+        $this->assertSame(DataCategory::error()->getValue(), $reportsA[0]->getCategory());
+        $this->assertSame(Reason::sampleRate()->getValue(), $reportsA[0]->getReason());
+        $this->assertSame(1, $reportsA[0]->getQuantity());
+    }
+
+    public function testFlushOnlySendsReportsForSpecifiedClient(): void
+    {
+        $transportA = $this->createRecordingTransport();
+        $transportB = $this->createRecordingTransport();
+
+        $clientA = new Client(new Options(['send_client_reports' => true]), $transportA);
+        $clientB = new Client(new Options(['send_client_reports' => true]), $transportB);
+
+        SentrySdk::init($clientA);
+
+        ClientReportAggregator::getInstance()->add(DataCategory::error(), Reason::sampleRate(), 2, $clientA);
+        ClientReportAggregator::getInstance()->add(DataCategory::transaction(), Reason::beforeSend(), 3, $clientB);
+
+        ClientReportAggregator::getInstance()->flush($clientB);
+
+        $this->assertEmpty($transportA->events);
+        $this->assertCount(1, $transportB->events);
+        $reportsB = $transportB->events[0]->getClientReports();
+        $this->assertCount(1, $reportsB);
+        $this->assertSame(DataCategory::transaction()->getValue(), $reportsB[0]->getCategory());
+        $this->assertSame(Reason::beforeSend()->getValue(), $reportsB[0]->getReason());
+        $this->assertSame(3, $reportsB[0]->getQuantity());
+
+        $this->assertClientReports(['error' => ['sample_rate' => 2]], $clientA);
+        $this->assertClientReports([], $clientB);
+
+        ClientReportAggregator::getInstance()->flush($clientA);
+
+        $this->assertCount(1, $transportA->events);
+        $reportsA = $transportA->events[0]->getClientReports();
+        $this->assertCount(1, $reportsA);
+        $this->assertSame(DataCategory::error()->getValue(), $reportsA[0]->getCategory());
+        $this->assertSame(Reason::sampleRate()->getValue(), $reportsA[0]->getReason());
+        $this->assertSame(2, $reportsA[0]->getQuantity());
+        $this->assertClientReports([], $clientA);
+    }
+
+    private function createRecordingTransport(): TransportInterface
+    {
+        return new class() implements TransportInterface {
+            /**
+             * @var Event[]
+             */
+            public $events = [];
+
+            public function send(Event $event): Result
+            {
+                $this->events[] = $event;
+
+                return new Result(ResultStatus::success(), $event);
+            }
+
+            public function close(?int $timeout = null): Result
+            {
+                return new Result(ResultStatus::success());
+            }
+        };
     }
 }
