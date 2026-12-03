@@ -45,19 +45,19 @@ final class ScopeTest extends TestCase
     public function testSetTags(): void
     {
         $scope = new Scope();
-        $scope->setTags(['foo' => 'bar']);
+        $scope->setTags(['foo' => 'bar', '404' => 'initial']);
 
         $event = $scope->applyToEvent(Event::createEvent());
 
         $this->assertNotNull($event);
-        $this->assertSame(['foo' => 'bar'], $event->getTags());
+        $this->assertSame(['foo' => 'bar', '404' => 'initial'], $event->getTags());
 
-        $scope->setTags(['bar' => 'baz']);
+        $scope->setTags(['bar' => 'baz', '404' => 'missing']);
 
-        $event = $scope->applyToEvent(Event::createEvent());
+        $event = $scope->applyToEvent(Event::createEvent()->setTag('foo', 'event'));
 
         $this->assertNotNull($event);
-        $this->assertSame(['foo' => 'bar', 'bar' => 'baz'], $event->getTags());
+        $this->assertSame(['foo' => 'event', '404' => 'missing', 'bar' => 'baz'], $event->getTags());
     }
 
     public function testRemoveTag(): void
@@ -272,19 +272,19 @@ final class ScopeTest extends TestCase
     public function testSetExtras(): void
     {
         $scope = new Scope();
-        $scope->setExtras(['foo' => 'bar']);
+        $scope->setExtras(['foo' => 'bar', '503' => 'initial']);
 
         $event = $scope->applyToEvent(Event::createEvent());
 
         $this->assertNotNull($event);
-        $this->assertSame(['foo' => 'bar'], $event->getExtra());
+        $this->assertSame(['foo' => 'bar', '503' => 'initial'], $event->getExtra());
 
-        $scope->setExtras(['bar' => 'baz']);
+        $scope->setExtras(['bar' => 'baz', '503' => 'unavailable']);
 
-        $event = $scope->applyToEvent(Event::createEvent());
+        $event = $scope->applyToEvent(Event::createEvent()->setExtra(['foo' => 'event']));
 
         $this->assertNotNull($event);
-        $this->assertSame(['foo' => 'bar', 'bar' => 'baz'], $event->getExtra());
+        $this->assertSame(['foo' => 'event', '503' => 'unavailable', 'bar' => 'baz'], $event->getExtra());
     }
 
     public function testSetUser(): void

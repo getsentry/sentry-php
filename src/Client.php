@@ -312,7 +312,7 @@ class Client implements ClientInterface
         $event->setSdkIdentifier($this->sdkIdentifier);
         $event->setSdkVersion($this->sdkVersion);
 
-        $event->setTags(array_merge($this->options->getTags(), $event->getTags()));
+        $event->setTags(array_replace($this->options->getTags(), $event->getTags()));
 
         if ($event->getServerName() === null) {
             $event->setServerName($this->options->getServerName());

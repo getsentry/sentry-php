@@ -88,6 +88,23 @@ final class PayloadSerializerTest extends TestCase
         }
     }
 
+    public function testSerializeNumericTagsAndExtrasAsObjects(): void
+    {
+        $serializer = new PayloadSerializer(new Options([
+            'dsn' => 'http://public@example.com/sentry/1',
+        ]));
+
+        foreach ([Event::createEvent(), Event::createTransaction()] as $event) {
+            $event->setTag('0', 'zero');
+            $event->setExtra(['0' => ['a', 'b']]);
+
+            $payload = json_decode(explode("\n", $serializer->serialize($event))[2]);
+
+            $this->assertSame('zero', $payload->tags->{'0'});
+            $this->assertSame(['a', 'b'], $payload->extra->{'0'});
+        }
+    }
+
     public function testSerializeRecordsProfileWithNotEnoughSamplesOnce(): void
     {
         SentrySdk::init()->bindClient(new Client(new Options([
