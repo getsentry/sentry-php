@@ -348,7 +348,7 @@ class Span
      */
     public function setTags(array $tags)
     {
-        $this->tags = array_merge($this->tags, $tags);
+        $this->tags = array_replace($this->tags, $tags);
 
         return $this;
     }

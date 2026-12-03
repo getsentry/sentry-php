@@ -38,7 +38,7 @@ final class TransactionTest extends TestCase
 
         $expectedEventId = null;
         $transactionContext = TransactionContext::make()
-            ->setTags(['ios_version' => '4.0'])
+            ->setTags(['ios_version' => '4.0', '404' => 'initial'])
             ->setSampled(true)
             ->setStartTimestamp(1600640865);
 
@@ -53,6 +53,7 @@ final class TransactionTest extends TestCase
             ->willReturn($client);
 
         $transaction = new Transaction($transactionContext, $hub);
+        $transaction->setTags(['404' => 'missing']);
         $transaction->initSpanRecorder();
 
         $span1 = $transaction->startChild(new SpanContext());
@@ -66,7 +67,7 @@ final class TransactionTest extends TestCase
                 $this->assertSame($transactionContext->getName(), $eventArg->getTransaction());
                 $this->assertSame($transactionContext->getStartTimestamp(), $eventArg->getStartTimestamp());
                 $this->assertSame(ClockMock::microtime(true), $eventArg->getTimestamp());
-                $this->assertSame($transactionContext->getTags(), $eventArg->getTags());
+                $this->assertSame(['ios_version' => '4.0', '404' => 'missing'], $eventArg->getTags());
                 $this->assertSame([$span1, $span2], $eventArg->getSpans());
 
                 return true;

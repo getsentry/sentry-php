@@ -239,17 +239,17 @@ final class ClientTest extends TestCase
         $event->setServerName('foo.example.com');
         $event->setRelease('721e41770371db95eee98ca2707686226b993eda');
         $event->setEnvironment('production');
-        $event->setTags(['context' => 'production']);
+        $event->setTags(['context' => 'production', '404' => 'event']);
 
         $expectedEvent = clone $event;
-        $expectedEvent->setTags(['context' => 'production', 'ios_version' => '14.0']);
+        $expectedEvent->setTags(['context' => 'production', 'ios_version' => '14.0', '404' => 'event']);
 
         yield 'Options set && event properties set => event properties override options' => [
             [
                 'server_name' => 'example.com',
                 'release' => '0beec7b5ea3f0fdbc95d0dd47f3c5bc275da8a33',
                 'environment' => 'development',
-                'tags' => ['context' => 'development', 'ios_version' => '14.0'],
+                'tags' => ['context' => 'development', 'ios_version' => '14.0', '404' => 'default'],
             ],
             $event,
             $expectedEvent,

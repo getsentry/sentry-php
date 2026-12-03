@@ -140,7 +140,7 @@ class Scope
      */
     public function setTags(array $tags): self
     {
-        $this->tags = array_merge($this->tags, $tags);
+        $this->tags = array_replace($this->tags, $tags);
 
         return $this;
     }
@@ -243,7 +243,7 @@ class Scope
      */
     public function setExtras(array $extras): self
     {
-        $this->extra = array_merge($this->extra, $extras);
+        $this->extra = array_replace($this->extra, $extras);
 
         return $this;
     }
@@ -531,7 +531,7 @@ class Scope
         }
 
         if (!empty($this->tags)) {
-            $event->setTags(array_merge($this->tags, $event->getTags()));
+            $event->setTags(array_replace($this->tags, $event->getTags()));
         }
 
         if (!empty($this->flags)) {
@@ -546,7 +546,7 @@ class Scope
         }
 
         if (!empty($this->extra)) {
-            $event->setExtra(array_merge($this->extra, $event->getExtra()));
+            $event->setExtra(array_replace($this->extra, $event->getExtra()));
         }
 
         $scopeUser = $this->getUser();
