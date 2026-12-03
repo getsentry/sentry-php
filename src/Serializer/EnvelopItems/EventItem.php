@@ -69,11 +69,11 @@ class EventItem implements EnvelopeItemInterface
         }
 
         if (!empty($event->getExtra())) {
-            $payload['extra'] = $event->getExtra();
+            $payload['extra'] = (object) $event->getExtra();
         }
 
         if (!empty($event->getTags())) {
-            $payload['tags'] = $event->getTags();
+            $payload['tags'] = (object) $event->getTags();
         }
 
         $user = $event->getUser();
