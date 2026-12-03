@@ -18,7 +18,7 @@ class ClientReportAggregator
     private static $instance;
 
     /**
-     * Nested array for local aggregation. The first key is the category and the second one is the reason.
+     * Nested map for local aggregation keyed by client, then category, then reason.
      *
      * ```
      * [
@@ -28,20 +28,34 @@ class ClientReportAggregator
      * ]
      *```
      *
-     * @var array<string, array<string, int>>
+     * @var \WeakMap<ClientInterface, array<string, array<string, int>>>|\SplObjectStorage<ClientInterface, array<string, array<string, int>>>
      */
-    private $reports = [];
+    private $reports;
 
-    public function add(DataCategory $category, Reason $reason, int $quantity): void
+    public function __construct()
     {
-        if (!$this->isEnabled()) {
+        if (class_exists(\WeakMap::class)) {
+            /** @var \WeakMap<ClientInterface, array<string, array<string, int>>> $reports */
+            $reports = new \WeakMap();
+            $this->reports = $reports;
+        } else {
+            /** @var \SplObjectStorage<ClientInterface, array<string, array<string, int>>> $reports */
+            $reports = new \SplObjectStorage();
+            $this->reports = $reports;
+        }
+    }
+
+    public function add(DataCategory $category, Reason $reason, int $quantity, ?ClientInterface $client = null): void
+    {
+        $client = $client ?? SentrySdk::getClient();
+
+        if (!$this->isEnabled($client)) {
             return;
         }
 
         $category = $category->getValue();
         $reason = $reason->getValue();
         if ($quantity <= 0) {
-            $client = SentrySdk::getClient();
             $logger = $client->getOptions()->getLoggerOrNullLogger();
             $logger->debug('Dropping Client report with category={category} and reason={reason} because quantity is zero or negative ({quantity})', [
                 'category' => $category,
@@ -51,57 +65,72 @@ class ClientReportAggregator
 
             return;
         }
-        $this->reports[$category][$reason] = ($this->reports[$category][$reason] ?? 0) + $quantity;
+
+        $clientReports = $this->reports[$client] ?? [];
+        $clientReports[$category][$reason] = ($clientReports[$category][$reason] ?? 0) + $quantity;
+        $this->reports[$client] = $clientReports;
     }
 
     /**
      * Records a discarded event in all the data categories it accounts for, e.g. a
      * transaction also discards its spans and its profile.
      */
-    public function addEvent(Event $event, Reason $reason): void
+    public function addEvent(Event $event, Reason $reason, ?ClientInterface $client = null): void
     {
-        if (!$this->isEnabled()) {
+        $client = $client ?? SentrySdk::getClient();
+
+        if (!$this->isEnabled($client)) {
             return;
         }
 
         switch ($event->getType()) {
             case EventType::event():
-                $this->add(DataCategory::error(), $reason, 1);
-                $this->addAttachments($event, $reason);
+                $this->add(DataCategory::error(), $reason, 1, $client);
+                $this->addAttachments($event, $reason, $client);
                 break;
             case EventType::transaction():
-                $this->add(DataCategory::transaction(), $reason, 1);
+                $this->add(DataCategory::transaction(), $reason, 1, $client);
                 // Relay extracts an additional span from the transaction itself
-                $this->add(DataCategory::span(), $reason, \count($event->getSpans()) + 1);
+                $this->add(DataCategory::span(), $reason, \count($event->getSpans()) + 1, $client);
 
                 if ($event->getSdkMetadata('profile') !== null) {
-                    $this->add(DataCategory::profile(), $reason, 1);
+                    $this->add(DataCategory::profile(), $reason, 1, $client);
                 }
 
-                $this->addAttachments($event, $reason);
+                $this->addAttachments($event, $reason, $client);
                 break;
             case EventType::checkIn():
-                $this->add(DataCategory::checkIn(), $reason, 1);
+                $this->add(DataCategory::checkIn(), $reason, 1, $client);
                 break;
             case EventType::logs():
-                $this->add(DataCategory::logItem(), $reason, \count($event->getLogs()));
+                $this->add(DataCategory::logItem(), $reason, \count($event->getLogs()), $client);
                 break;
             case EventType::metrics():
-                $this->add(DataCategory::metric(), $reason, \count($event->getMetrics()));
+                $this->add(DataCategory::metric(), $reason, \count($event->getMetrics()), $client);
                 break;
             case EventType::profileChunk():
-                $this->add(DataCategory::profileChunk(), $reason, 1);
+                $this->add(DataCategory::profileChunk(), $reason, 1, $client);
                 break;
         }
     }
 
     public function flush(?ClientInterface $client = null): void
     {
-        if (empty($this->reports)) {
+        $client = $client ?? SentrySdk::getClient();
+        $clientReports = $this->reports[$client] ?? [];
+
+        if (empty($clientReports)) {
             return;
         }
+
+        if (!$this->isEnabled($client)) {
+            unset($this->reports[$client]);
+
+            return;
+        }
+
         $reports = [];
-        foreach ($this->reports as $category => $reasons) {
+        foreach ($clientReports as $category => $reasons) {
             foreach ($reasons as $reason => $quantity) {
                 $reports[] = new DiscardedEvent($category, $reason, $quantity);
             }
@@ -109,21 +138,19 @@ class ClientReportAggregator
         $event = Event::createClientReport();
         $event->setClientReports($reports);
 
-        $client = $client ?? SentrySdk::getClient();
-
         // Reset the client reports only if we successfully sent an event. If it fails it
         // can be sent on the next flush, or it gets discarded anyway.
         if ($client->captureEvent($event) !== null) {
-            $this->reports = [];
+            unset($this->reports[$client]);
         }
     }
 
-    private function isEnabled(): bool
+    private function isEnabled(ClientInterface $client): bool
     {
-        return SentrySdk::getClient()->getOptions()->shouldSendClientReports();
+        return $client->getOptions()->shouldSendClientReports();
     }
 
-    private function addAttachments(Event $event, Reason $reason): void
+    private function addAttachments(Event $event, Reason $reason, ClientInterface $client): void
     {
         $bytes = 0;
 
@@ -132,7 +159,7 @@ class ClientReportAggregator
         }
 
         if ($bytes > 0) {
-            $this->add(DataCategory::attachment(), $reason, $bytes);
+            $this->add(DataCategory::attachment(), $reason, $bytes, $client);
         }
     }
 
