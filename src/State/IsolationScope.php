@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace Sentry\State;
 
+use Sentry\SentrySdk;
 use Sentry\Tracing\PropagationContext;
 use Sentry\Tracing\Span;
 use Sentry\Tracing\Transaction;
+use Sentry\Util\DebugType;
 
 /**
  * The scope holds data that should implicitly be sent with Sentry events. It
@@ -26,12 +28,23 @@ class IsolationScope extends MutableScope
     }
 
     /**
-     * Adds a feature flag to the scope.
+     * Adds a feature flag to the scope. Non-boolean values are ignored.
+     *
+     * @param bool $result The boolean evaluation result
      *
      * @return $this
      */
-    public function addFeatureFlag(string $key, bool $result): self
+    public function addFeatureFlag(string $key, $result): self
     {
+        // @mago-expect analysis:redundant-type-comparison
+        if (!\is_bool($result)) {
+            SentrySdk::getClient($this)->getOptions()->getLoggerOrNullLogger()->debug(
+                \sprintf('Dropping feature flag "%s" because its value is of type "%s" instead of bool.', $key, DebugType::getDebugType($result))
+            );
+
+            return $this;
+        }
+
         $this->scopeData->addFeatureFlag($key, $result);
 
         if ($this->span !== null) {
