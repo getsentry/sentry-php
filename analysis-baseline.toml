@@ -722,12 +722,6 @@ count = 2
 
 [[issues]]
 file = "src/Options.php"
-code = "mixed-operand"
-message = "Right operand in `||` operation has `mixed` type."
-count = 1
-
-[[issues]]
-file = "src/Options.php"
 code = "mixed-return-statement"
 message = 'Could not infer a precise return type for function `Sentry\Options::getBeforeBreadcrumbCallback`. Saw type `mixed`.'
 count = 1

@@ -576,7 +576,7 @@ final class Options
 
     public function isSpotlightEnabled(): bool
     {
-        return \is_string($this->options['spotlight']) || $this->options['spotlight'];
+        return \is_string($this->options['spotlight']) || $this->options['spotlight'] === true;
     }
 
     /**
