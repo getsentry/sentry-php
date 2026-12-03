@@ -215,7 +215,7 @@ final class MetricsTest extends TestCase
 
     private function createRecordingTransport(): TransportInterface
     {
-        return new class() implements TransportInterface {
+        return new class implements TransportInterface {
             /**
              * @var Event[]
              */
