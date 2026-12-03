@@ -121,13 +121,16 @@ class EventItem implements EnvelopeItemInterface
 
         $message = $event->getMessage();
         if ($message !== null) {
-            if (empty($event->getMessageParams())) {
+            $messageParams = $event->getMessageParams();
+            $messageFormatted = $event->getMessageFormatted();
+
+            if (empty($messageParams) && $messageFormatted === null) {
                 $payload['message'] = $message;
             } else {
                 $payload['message'] = [
                     'message' => $message,
-                    'params' => $event->getMessageParams(),
-                    'formatted' => $event->getMessageFormatted() ?? Str::vsprintfOrNull($message, $event->getMessageParams()) ?? $message,
+                    'params' => $messageParams,
+                    'formatted' => $messageFormatted ?? Str::vsprintfOrNull($message, $messageParams) ?? $message,
                 ];
             }
         }

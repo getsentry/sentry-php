@@ -281,6 +281,19 @@ TEXT
             ,
         ];
 
+        $event = Event::createEvent(new EventId('fc9442f5aef34234bb22b9a615e30ccd'));
+        $event->setMessage('My raw message with interpreted strings like %s', [], 'My raw message with interpreted strings like that');
+
+        yield [
+            $event,
+            <<<TEXT
+{"sent_at":"2020-08-18T22:47:15Z","dsn":"http:\/\/public@example.com\/sentry\/1","sdk":{"name":"sentry.php","version":"$sdkVersion","packages":[{"name":"composer:sentry\/sentry","version":"$sdkVersion"}]},"event_id":"fc9442f5aef34234bb22b9a615e30ccd"}
+{"type":"event","content_type":"application\/json"}
+{"timestamp":1597790835,"platform":"php","sdk":{"name":"sentry.php","version":"$sdkVersion","packages":[{"name":"composer:sentry\/sentry","version":"$sdkVersion"}]},"message":{"message":"My raw message with interpreted strings like %s","params":[],"formatted":"My raw message with interpreted strings like that"}}
+TEXT
+            ,
+        ];
+
         $span1 = new Span();
         $span1->setSpanId(new SpanId('5dd538dc297544cc'));
         $span1->setTraceId(new TraceId('21160e9b836d479f81611368b2aa3d2c'));
