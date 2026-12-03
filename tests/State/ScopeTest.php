@@ -265,6 +265,40 @@ final class ScopeTest extends TestCase
         $this->assertSame(['flag.evaluation.feature' => true], $span->getData());
     }
 
+    public function testSetFlagIgnoresNonBooleanValues(): void
+    {
+        $span = new Span();
+
+        $scope = new IsolationScope();
+        $scope->setSpan($span);
+
+        $scope->addFeatureFlag('boolean-off', false);
+        $scope->addFeatureFlag('boolean-on', true);
+        $scope->addFeatureFlag('text-false', 'false');
+        $scope->addFeatureFlag('integer-zero', 0);
+        $scope->addFeatureFlag('integer-one', 1);
+        $scope->addFeatureFlag('null-value', null);
+        $scope->addFeatureFlag('array-value', []);
+
+        $event = $this->applyScope($scope, Event::createEvent());
+
+        $this->assertNotNull($event);
+        $this->assertSame([
+            [
+                'flag' => 'boolean-off',
+                'result' => false,
+            ],
+            [
+                'flag' => 'boolean-on',
+                'result' => true,
+            ],
+        ], $event->getContexts()['flags']['values']);
+        $this->assertSame([
+            'flag.evaluation.boolean-off' => false,
+            'flag.evaluation.boolean-on' => true,
+        ], $span->getData());
+    }
+
     public function testSetAndRemoveContext(): void
     {
         $propgationContext = PropagationContext::fromDefaults();
