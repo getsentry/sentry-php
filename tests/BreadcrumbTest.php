@@ -197,12 +197,18 @@ final class BreadcrumbTest extends TestCase
 
     public function testWithoutMetadata(): void
     {
-        $breadcrumb = new Breadcrumb(Breadcrumb::LEVEL_INFO, Breadcrumb::TYPE_USER, 'foo', null, ['foo' => 'bar']);
+        $breadcrumb = new Breadcrumb(Breadcrumb::LEVEL_INFO, Breadcrumb::TYPE_USER, 'foo', null, ['foo' => 'bar', 'nullable' => null]);
         $newBreadcrumb = $breadcrumb->withoutMetadata('foo');
 
         $this->assertNotSame($breadcrumb, $newBreadcrumb);
-        $this->assertSame(['foo' => 'bar'], $breadcrumb->getMetadata());
-        $this->assertArrayNotHasKey('foo', $newBreadcrumb->getMetadata());
+        $this->assertSame(['foo' => 'bar', 'nullable' => null], $breadcrumb->getMetadata());
+        $this->assertSame(['nullable' => null], $newBreadcrumb->getMetadata());
+
+        $withoutNullBreadcrumb = $newBreadcrumb->withoutMetadata('nullable');
+
+        $this->assertNotSame($newBreadcrumb, $withoutNullBreadcrumb);
+        $this->assertSame([], $withoutNullBreadcrumb->getMetadata());
+        $this->assertSame($withoutNullBreadcrumb, $withoutNullBreadcrumb->withoutMetadata('non_existent'));
     }
 
     public function testWithTimestamp(): void
