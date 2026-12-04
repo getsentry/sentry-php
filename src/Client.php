@@ -633,8 +633,8 @@ class Client implements ClientInterface
      */
     private function addThrowableToEvent(Event $event, \Throwable $exception, EventHint $hint): void
     {
-        if ($exception instanceof \ErrorException && $event->getLevel() === null) {
-            $event->setLevel(Severity::fromError($exception->getSeverity()));
+        if ($event->getLevel() === null) {
+            $event->setLevel($exception instanceof \ErrorException ? Severity::fromError($exception->getSeverity()) : Severity::error());
         }
 
         $exceptions = [];
