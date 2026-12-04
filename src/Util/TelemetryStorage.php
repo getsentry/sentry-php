@@ -100,7 +100,7 @@ class TelemetryStorage implements \Countable
      * Creates a TelemetryStorage that has an upper bound of $size. It will drop the oldest items when new items
      * are added while being at capacity.
      *
-     * @return self<T>
+     * @return self<mixed>
      */
     public static function bounded(int $size): self
     {

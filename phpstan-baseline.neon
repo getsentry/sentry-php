@@ -517,12 +517,6 @@ parameters:
 			path: src/UserDataBag.php
 
 		-
-			message: '#^Method Sentry\\Util\\TelemetryStorage\:\:bounded\(\) should return Sentry\\Util\\TelemetryStorage\<T\> but returns Sentry\\Util\\TelemetryStorage\<mixed\>\.$#'
-			identifier: return.type
-			count: 1
-			path: src/Util/TelemetryStorage.php
-
-		-
 			message: '#^Method Sentry\\Util\\TelemetryStorage\:\:unbounded\(\) should return Sentry\\Util\\TelemetryStorage\<T\> but returns Sentry\\Util\\TelemetryStorage\<mixed\>\.$#'
 			identifier: return.type
 			count: 1
