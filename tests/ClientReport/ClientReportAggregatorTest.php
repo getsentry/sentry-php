@@ -36,11 +36,11 @@ class ClientReportAggregatorTest extends TestCase
     {
         ini_set('zend.exception_ignore_args', '0');
         StubTransport::$events = [];
-        StubLogger::$logs = [];
         SentrySdk::init(new Client(new Options([
             'logger' => StubLogger::getInstance(),
             'send_client_reports' => true,
         ]), StubTransport::getInstance()));
+        StubLogger::$logs = [];
     }
 
     public function testAddClientReport(): void
@@ -124,6 +124,7 @@ class ClientReportAggregatorTest extends TestCase
         SentrySdk::init(new Client(new Options([
             'logger' => StubLogger::getInstance(),
         ]), StubTransport::getInstance()));
+        StubLogger::$logs = [];
 
         ClientReportAggregator::getInstance()->flush();
 
