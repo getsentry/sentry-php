@@ -138,9 +138,10 @@ class TransactionItem implements EnvelopeItemInterface
 
         $payload['spans'] = array_values(array_map([self::class, 'serializeSpan'], $transactionSpans));
 
-        $sdkMetadata = $event->getSdkMetadata();
-        if (isset($sdkMetadata['transaction_metadata']) && $sdkMetadata['transaction_metadata'] instanceof TransactionMetadata) {
-            $payload['transaction_info']['source'] = (string) $sdkMetadata['transaction_metadata']->getSource();
+        /** @var TransactionMetadata|null $transactionMetadata */
+        $transactionMetadata = $event->getSdkMetadata('transaction_metadata');
+        if ($transactionMetadata instanceof TransactionMetadata) {
+            $payload['transaction_info']['source'] = (string) $transactionMetadata->getSource();
         }
 
         if (\count($genAiSpans) > 0) {
