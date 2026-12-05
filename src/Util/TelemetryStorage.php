@@ -93,7 +93,10 @@ class TelemetryStorage implements \Countable
      */
     public static function unbounded(): self
     {
-        return new self();
+        /** @var self<T> $storage */
+        $storage = new self();
+
+        return $storage;
     }
 
     /**
