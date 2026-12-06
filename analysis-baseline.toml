@@ -1129,12 +1129,6 @@ message = "Argument #1 passed to function `get_debug_type` has type `never`, mea
 count = 1
 
 [[issues]]
-file = "src/StacktraceBuilder.php"
-code = "possibly-invalid-argument"
-message = '''Possible argument type mismatch for argument #1 of `Sentry\StacktraceBuilder::buildFromBacktrace`: expected `list<array{'args'?: array<array-key, mixed>, 'class'?: class-string, 'file'?: string, 'function'?: string, 'line'?: int, 'type'?: string}>`, but possibly received `array<array-key, mixed>`.'''
-count = 1
-
-[[issues]]
 file = "src/State/Hub.php"
 code = "possibly-null-operand"
 message = "Left operand in `<` comparison might be `null` (type `float|null`)."
