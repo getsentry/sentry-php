@@ -206,8 +206,8 @@ final class FrameBuilder
         if ($reflectionFunction !== null) {
             $argumentValues = $this->getFunctionArgumentValues($reflectionFunction, $backtraceFrame['args']);
         } else {
-            foreach ($backtraceFrame['args'] as $parameterPosition => $parameterValue) {
-                $argumentValues['param' . $parameterPosition] = $parameterValue;
+            foreach (array_keys($backtraceFrame['args']) as $parameterPosition) {
+                $argumentValues['param' . $parameterPosition] = $backtraceFrame['args'][$parameterPosition];
             }
         }
 
@@ -215,11 +215,7 @@ final class FrameBuilder
             return $filter->filterKeyValueData($argumentValues, [$this->representationSerializer, 'representationSerialize']) ?? [];
         }
 
-        foreach ($argumentValues as $argumentName => $argumentValue) {
-            $argumentValues[$argumentName] = $this->representationSerializer->representationSerialize($argumentValue);
-        }
-
-        return $argumentValues;
+        return array_map([$this->representationSerializer, 'representationSerialize'], $argumentValues);
     }
 
     /**
