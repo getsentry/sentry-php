@@ -170,12 +170,6 @@ count = 1
 
 [[issues]]
 file = "src/ErrorHandler.php"
-code = "possibly-invalid-argument"
-message = '''Possible argument type mismatch for argument #1 of `Sentry\ErrorHandler::cleanBacktraceFromErrorHandlerFrames`: expected `list<array{'args'?: array<array-key, mixed>, 'class'?: class-string, 'file'?: string, 'function'?: string, 'line'?: int, 'type'?: string}>`, but possibly received `array<array-key, mixed>`.'''
-count = 1
-
-[[issues]]
-file = "src/ErrorHandler.php"
 code = "redundant-comparison"
 message = "Redundant `>=` comparison: left-hand side is always greater than or equal to right-hand side."
 count = 1
