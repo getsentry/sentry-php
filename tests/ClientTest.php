@@ -66,12 +66,9 @@ final class ClientTest extends TestCase
             new Options([
                 'default_integrations' => false,
                 'integrations' => [$integration],
+                'logger' => $logger,
             ]),
-            $this->createMock(TransportInterface::class),
-            null,
-            null,
-            null,
-            $logger
+            $this->createMock(TransportInterface::class)
         );
 
         $client->captureEvent(Event::createEvent(), null, new IsolationScope());
@@ -769,9 +766,8 @@ final class ClientTest extends TestCase
                    })
                );
 
-        $client = ClientBuilder::create(['sample_rate' => 0])
+        $client = ClientBuilder::create(['sample_rate' => 0, 'logger' => $logger])
                                ->setTransport($transport)
-                               ->setLogger($logger)
                                ->getClient();
 
         $client->captureEvent(Event::createEvent());
@@ -791,9 +787,8 @@ final class ClientTest extends TestCase
                    })
                );
 
-        $client = ClientBuilder::create(['sample_rate' => 0, 'attach_stacktrace' => true])
+        $client = ClientBuilder::create(['sample_rate' => 0, 'attach_stacktrace' => true, 'logger' => $logger])
                                ->setTransport($this->createMock(TransportInterface::class))
-                               ->setLogger($logger)
                                ->getClient();
 
         $client->captureException(new \Exception('foo'));
@@ -854,11 +849,11 @@ final class ClientTest extends TestCase
 
         $options = [
             'ignore_exceptions' => $ignorePatterns,
+            'logger' => $logger,
         ];
 
         $client = ClientBuilder::create($options)
                                ->setTransport($transport)
-                               ->setLogger($logger)
                                ->getClient();
 
         $client->captureException($exception);
@@ -993,11 +988,11 @@ final class ClientTest extends TestCase
 
         $options = [
             'ignore_transactions' => $ignorePatterns,
+            'logger' => $logger,
         ];
 
         $client = ClientBuilder::create($options)
                                ->setTransport($transport)
-                               ->setLogger($logger)
                                ->getClient();
 
         $client->captureEvent($event);
@@ -1071,7 +1066,9 @@ final class ClientTest extends TestCase
                       });
         }
 
-        $options = [];
+        $options = [
+            'logger' => $logger,
+        ];
 
         if ($ignoredStatusCodes !== null) {
             $options['trace_ignore_status_codes'] = $ignoredStatusCodes;
@@ -1079,7 +1076,6 @@ final class ClientTest extends TestCase
 
         $client = ClientBuilder::create($options)
                                ->setTransport($transport)
-                               ->setLogger($logger)
                                ->getClient();
 
         $client->captureEvent($event);
@@ -1261,10 +1257,10 @@ final class ClientTest extends TestCase
             'before_send' => static function () {
                 return null;
             },
+            'logger' => $logger,
         ];
 
         $client = ClientBuilder::create($options)
-                               ->setLogger($logger)
                                ->getClient();
 
         $client->captureEvent(Event::createEvent());
@@ -1287,10 +1283,10 @@ final class ClientTest extends TestCase
             'before_send_transaction' => static function () {
                 return null;
             },
+            'logger' => $logger,
         ];
 
         $client = ClientBuilder::create($options)
-                               ->setLogger($logger)
                                ->getClient();
 
         $client->captureEvent(Event::createTransaction());
@@ -1313,10 +1309,10 @@ final class ClientTest extends TestCase
             'before_send_check_in' => static function () {
                 return null;
             },
+            'logger' => $logger,
         ];
 
         $client = ClientBuilder::create($options)
-                               ->setLogger($logger)
                                ->getClient();
 
         $client->captureEvent(Event::createCheckIn());
@@ -1357,8 +1353,7 @@ final class ClientTest extends TestCase
                    })
                );
 
-        $client = ClientBuilder::create([])
-                               ->setLogger($logger)
+        $client = ClientBuilder::create(['logger' => $logger])
                                ->getClient();
 
         $scope = new IsolationScope();

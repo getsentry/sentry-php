@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Sentry\Transport;
 
 use Psr\Log\LoggerInterface;
-use Psr\Log\NullLogger;
 use Sentry\ClientReport\ClientReportAggregator;
 use Sentry\ClientReport\Reason;
 use Sentry\Event;
@@ -49,18 +48,16 @@ class HttpTransport implements TransportInterface
      * @param Options                    $options           The options
      * @param HttpClientInterface        $httpClient        The HTTP client
      * @param PayloadSerializerInterface $payloadSerializer The event serializer
-     * @param LoggerInterface|null       $logger            An instance of a PSR-3 logger
      */
     public function __construct(
         Options $options,
         HttpClientInterface $httpClient,
-        PayloadSerializerInterface $payloadSerializer,
-        ?LoggerInterface $logger = null
+        PayloadSerializerInterface $payloadSerializer
     ) {
         $this->options = $options;
         $this->httpClient = $httpClient;
         $this->payloadSerializer = $payloadSerializer;
-        $this->logger = $logger ?? new NullLogger();
+        $this->logger = $options->getLoggerOrNullLogger();
         $this->rateLimiter = new RateLimiter($this->logger);
     }
 

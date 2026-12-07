@@ -261,6 +261,24 @@ $scope->setContext('user', ['segment' => 'premium']);
 
 `UserDataBag::getSegment()` and `UserDataBag::setSegment()` have been removed as well. A `segment` key passed to `UserDataBag::createFromArray()` or to `setUser()` is stored as user metadata instead.
 
+### Logger Configured Exclusively Through `Options`
+
+`ClientBuilder::setLogger()` and `ClientBuilder::getLogger()` have been removed, and the `$logger` constructor parameter has been removed from `Sentry\Client` and `Sentry\Transport\HttpTransport`. Configure the SDK's PSR-3 logger through the `logger` option on `Sentry\Options` instead so that every part of the SDK uses the same logger:
+
+```php
+// Before (4.x)
+$clientBuilder = \Sentry\ClientBuilder::create(['dsn' => '__YOUR_DSN__']);
+$clientBuilder->setLogger($logger);
+$client = $clientBuilder->getClient();
+
+// After (5.0)
+$clientBuilder = \Sentry\ClientBuilder::create([
+    'dsn' => '__YOUR_DSN__',
+    'logger' => $logger,
+]);
+$client = $clientBuilder->getClient();
+```
+
 ### Deprecated Methods Removed
 
 The following deprecated methods have been removed:

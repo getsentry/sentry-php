@@ -233,6 +233,7 @@ final class ContinuousProfilerTest extends TestCase
             'profile_session_sample_rate' => 1.0,
             'logger' => StubLogger::getInstance(),
         ]);
+        StubLogger::$logs = [];
 
         $profiler = new ContinuousProfiler();
         $profiler->startForRootSpan('span-1');
@@ -258,6 +259,7 @@ final class ContinuousProfilerTest extends TestCase
             'profile_session_sample_rate' => 1.0,
             'logger' => StubLogger::getInstance(),
         ]);
+        StubLogger::$logs = [];
 
         $profiler = new ContinuousProfiler();
         $profiler->start();
