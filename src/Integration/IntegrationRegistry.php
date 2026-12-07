@@ -141,6 +141,7 @@ final class IntegrationRegistry
         }
 
         $integrations = [
+            new DedupeIntegration(),
             new RequestIntegration(),
             new TransactionIntegration(),
             new FrameContextifierIntegration(),

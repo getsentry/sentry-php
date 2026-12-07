@@ -472,6 +472,23 @@ When the callback passed to `\Sentry\trace()` throws, the span gets the status `
 
 `\Sentry\flush()`, `SentrySdk::flush()` and the end of a runtime context (`endContext()` and `withContext()`) send the pending client reports, when `send_client_reports` is enabled. Code that sent them with `ClientReportAggregator::getInstance()->flush()` right before one of these calls no longer has to do so.
 
+### Duplicate Exceptions Are Discarded By Default
+
+`Sentry\Integration\DedupeIntegration` is now enabled as a default integration. Capturing the same `\Throwable` instance more than once within the same runtime context discards subsequent captures instead of sending duplicate error events.
+
+If you rely on capturing the same exception object multiple times within the same runtime context, remove `DedupeIntegration` through the `integrations` callback:
+
+```php
+\Sentry\init([
+    'dsn' => '__YOUR_DSN__',
+    'integrations' => static function (array $integrations): array {
+        return array_values(array_filter($integrations, static function (\Sentry\Integration\IntegrationInterface $integration): bool {
+            return !$integration instanceof \Sentry\Integration\DedupeIntegration;
+        }));
+    },
+]);
+```
+
 ### Dependencies Removed
 
 The SDK no longer requires the `symfony/options-resolver` and `jean85/pretty-package-versions` packages. Packages that were only installed as their dependencies, for example `symfony/deprecation-contracts` or the Symfony PHP polyfills, are no longer installed with the SDK. If your code relies on them, require them in your own `composer.json`.
