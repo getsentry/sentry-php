@@ -607,7 +607,7 @@ final class ErrorHandler
             try {
                 $listener($throwable);
             } catch (\Throwable $exception) {
-                if ($propagateCancellation && isCancellation($exception)) {
+                if ($propagateCancellation && SentrySdk::isCancellation($exception)) {
                     throw $exception;
                 }
 

@@ -22,8 +22,6 @@ use Sentry\Transport\DataCategory;
 use Sentry\Unit;
 use Sentry\Util\TelemetryStorage;
 
-use function Sentry\isCancellation;
-
 /**
  * @internal
  */
@@ -136,7 +134,7 @@ final class MetricsAggregator
                     return;
                 }
             } catch (\Throwable $exception) {
-                if (isCancellation($exception)) {
+                if (SentrySdk::isCancellation($exception)) {
                     throw $exception;
                 }
 

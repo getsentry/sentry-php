@@ -16,8 +16,6 @@ use Sentry\SentrySdk;
 use Sentry\State\HubInterface;
 use Sentry\Transport\DataCategory;
 
-use function Sentry\isCancellation;
-
 /**
  * This class stores all the information about a Transaction.
  */
@@ -222,7 +220,7 @@ final class Transaction extends Span
 
             return $this->sampled === true ? $profiler->getProfile() : null;
         } catch (\Throwable $exception) {
-            if (isCancellation($exception)) {
+            if (SentrySdk::isCancellation($exception)) {
                 throw $exception;
             }
 

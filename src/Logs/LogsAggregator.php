@@ -18,8 +18,6 @@ use Sentry\Util\Arr;
 use Sentry\Util\Str;
 use Sentry\Util\TelemetryStorage;
 
-use function Sentry\isCancellation;
-
 /**
  * @internal
  */
@@ -143,7 +141,7 @@ final class LogsAggregator
         try {
             $log = ($options->getBeforeSendLogCallback())($log);
         } catch (\Throwable $exception) {
-            if (isCancellation($exception)) {
+            if (SentrySdk::isCancellation($exception)) {
                 throw $exception;
             }
 

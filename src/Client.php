@@ -200,7 +200,7 @@ class Client implements ClientInterface
                 return $event->getId();
             }
         } catch (\Throwable $exception) {
-            if (isCancellation($exception)) {
+            if (SentrySdk::isCancellation($exception)) {
                 throw $exception;
             }
 
@@ -563,7 +563,7 @@ class Client implements ClientInterface
                 try {
                     return ($this->options->getBeforeSendCallback())($event, $hint);
                 } catch (\Throwable $exception) {
-                    if (isCancellation($exception)) {
+                    if (SentrySdk::isCancellation($exception)) {
                         throw $exception;
                     }
 
@@ -575,7 +575,7 @@ class Client implements ClientInterface
                 try {
                     return ($this->options->getBeforeSendTransactionCallback())($event, $hint);
                 } catch (\Throwable $exception) {
-                    if (isCancellation($exception)) {
+                    if (SentrySdk::isCancellation($exception)) {
                         throw $exception;
                     }
 
@@ -587,7 +587,7 @@ class Client implements ClientInterface
                 try {
                     return ($this->options->getBeforeSendCheckInCallback())($event, $hint);
                 } catch (\Throwable $exception) {
-                    if (isCancellation($exception)) {
+                    if (SentrySdk::isCancellation($exception)) {
                         throw $exception;
                     }
 

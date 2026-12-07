@@ -17,13 +17,12 @@ use Sentry\Integration\IntegrationInterface;
 use Sentry\MonitorConfig;
 use Sentry\Profiling\ProfileChunk;
 use Sentry\Profiling\Profiles;
+use Sentry\SentrySdk;
 use Sentry\Severity;
 use Sentry\Tracing\SamplingContext;
 use Sentry\Tracing\Span;
 use Sentry\Tracing\Transaction;
 use Sentry\Tracing\TransactionContext;
-
-use function Sentry\isCancellation;
 
 /**
  * This class is a basic implementation of the {@see HubInterface} interface.
@@ -236,7 +235,7 @@ class Hub implements HubInterface
         try {
             $breadcrumb = $beforeBreadcrumbCallback($breadcrumb);
         } catch (\Throwable $exception) {
-            if (isCancellation($exception)) {
+            if (SentrySdk::isCancellation($exception)) {
                 throw $exception;
             }
 
@@ -317,7 +316,7 @@ class Hub implements HubInterface
                     $sampleRate = $tracesSampler($samplingContext);
                     $sampleSource = 'config:traces_sampler';
                 } catch (\Throwable $exception) {
-                    if (isCancellation($exception)) {
+                    if (SentrySdk::isCancellation($exception)) {
                         throw $exception;
                     }
 
@@ -401,7 +400,7 @@ class Hub implements HubInterface
                     $profilesSampleRate = $profilesSampler($samplingContext);
                     $profilesSampleSource = 'config:profiles_sampler';
                 } catch (\Throwable $exception) {
-                    if (isCancellation($exception)) {
+                    if (SentrySdk::isCancellation($exception)) {
                         throw $exception;
                     }
 
@@ -424,7 +423,7 @@ class Hub implements HubInterface
                     $transaction->initProfiler()->start();
                 } catch (\Throwable $exception) {
                     $transaction->detachProfiler();
-                    if (isCancellation($exception)) {
+                    if (SentrySdk::isCancellation($exception)) {
                         throw $exception;
                     }
 

@@ -10,14 +10,13 @@ use Sentry\Event;
 use Sentry\EventHint;
 use Sentry\EventType;
 use Sentry\Options;
+use Sentry\SentrySdk;
 use Sentry\Severity;
 use Sentry\Tracing\DynamicSamplingContext;
 use Sentry\Tracing\PropagationContext;
 use Sentry\Tracing\Span;
 use Sentry\Tracing\Transaction;
 use Sentry\UserDataBag;
-
-use function Sentry\isCancellation;
 
 /**
  * The scope holds data that should implicitly be sent with Sentry events. It
@@ -266,7 +265,7 @@ class Scope
         try {
             $resolvedUser = $userResolver();
         } catch (\Throwable $exception) {
-            if (isCancellation($exception)) {
+            if (SentrySdk::isCancellation($exception)) {
                 throw $exception;
             }
 
@@ -472,7 +471,7 @@ class Scope
         try {
             $context = $callback();
         } catch (\Throwable $exception) {
-            if (isCancellation($exception)) {
+            if (SentrySdk::isCancellation($exception)) {
                 throw $exception;
             }
 
@@ -628,7 +627,7 @@ class Scope
             try {
                 $event = $processor($event, $hint);
             } catch (\Throwable $exception) {
-                if (isCancellation($exception)) {
+                if (SentrySdk::isCancellation($exception)) {
                     throw $exception;
                 }
 

@@ -8,8 +8,7 @@ use Sentry\HttpClient\HttpClientInterface;
 use Sentry\HttpClient\Request;
 use Sentry\HttpClient\Response;
 use Sentry\Options;
-
-use function Sentry\isCancellation;
+use Sentry\SentrySdk;
 
 class AgentClient implements HttpClientInterface
 {
@@ -205,7 +204,7 @@ class AgentClient implements HttpClientInterface
         try {
             $fallbackClient = ($this->fallbackClientFactory)();
         } catch (\Throwable $exception) {
-            if (isCancellation($exception)) {
+            if (SentrySdk::isCancellation($exception)) {
                 throw $exception;
             }
 
@@ -261,7 +260,7 @@ class AgentClient implements HttpClientInterface
             try {
                 return $fallbackClient->sendRequest($request, $options);
             } catch (\Throwable $exception) {
-                if (isCancellation($exception)) {
+                if (SentrySdk::isCancellation($exception)) {
                     throw $exception;
                 }
 

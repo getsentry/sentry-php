@@ -8,9 +8,8 @@ use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Sentry\ErrorHandler;
 use Sentry\Profiling\Profiles;
+use Sentry\SentrySdk;
 use Sentry\Tracing\PropagationContext;
-
-use function Sentry\isCancellation;
 
 /**
  * Manages runtime-local SDK state across different execution models.
@@ -157,7 +156,7 @@ final class RuntimeContextManager
         try {
             $runtimeContext->getLogsAggregator()->flush($hub);
         } catch (\Throwable $exception) {
-            if (isCancellation($exception)) {
+            if (SentrySdk::isCancellation($exception)) {
                 throw $exception;
             }
 
@@ -171,7 +170,7 @@ final class RuntimeContextManager
         try {
             $runtimeContext->getMetricsAggregator()->flush($hub);
         } catch (\Throwable $exception) {
-            if (isCancellation($exception)) {
+            if (SentrySdk::isCancellation($exception)) {
                 throw $exception;
             }
 
@@ -191,7 +190,7 @@ final class RuntimeContextManager
         try {
             $client->flush($timeout);
         } catch (\Throwable $exception) {
-            if (isCancellation($exception)) {
+            if (SentrySdk::isCancellation($exception)) {
                 throw $exception;
             }
 

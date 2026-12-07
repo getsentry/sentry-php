@@ -21,8 +21,7 @@ declare(strict_types=1);
 namespace Sentry\Serializer;
 
 use Sentry\Options;
-
-use function Sentry\isCancellation;
+use Sentry\SentrySdk;
 
 /**
  * This helper is based on code from Facebook's Phabricator project.
@@ -111,7 +110,7 @@ abstract class AbstractSerializer
                     return $this->serializeCallable($value);
                 }
             } catch (\Throwable $exception) {
-                if (isCancellation($exception)) {
+                if ($this->isCancellation($exception)) {
                     throw $exception;
                 }
 
@@ -150,7 +149,7 @@ abstract class AbstractSerializer
                             ];
                         }
                     } catch (\Throwable $e) {
-                        if (isCancellation($e)) {
+                        if ($this->isCancellation($e)) {
                             throw $e;
                         }
 
@@ -173,7 +172,7 @@ abstract class AbstractSerializer
 
             return $this->serializeValue($value);
         } catch (\Throwable $error) {
-            if (isCancellation($error)) {
+            if ($this->isCancellation($error)) {
                 throw $error;
             }
 
@@ -336,7 +335,7 @@ abstract class AbstractSerializer
                 try {
                     $objectId = $getIdMethod->invoke($getIdMethod->isStatic() ? null : $value);
                 } catch (\Throwable $e) {
-                    if (isCancellation($e)) {
+                    if ($this->isCancellation($e)) {
                         throw $e;
                     }
 
@@ -356,7 +355,7 @@ abstract class AbstractSerializer
                 return $this->serializeCallable($value);
             }
         } catch (\Throwable $exception) {
-            if (isCancellation($exception)) {
+            if ($this->isCancellation($exception)) {
                 throw $exception;
             }
 
@@ -482,5 +481,11 @@ abstract class AbstractSerializer
     public function getSerializeAllObjects(): bool
     {
         return $this->serializeAllObjects;
+    }
+
+    private function isCancellation(\Throwable $exception): bool
+    {
+        // Catch blocks here handle throwing autoloaders (#1112); an unloaded SDK has no detector.
+        return class_exists(SentrySdk::class, false) && SentrySdk::isCancellation($exception);
     }
 }

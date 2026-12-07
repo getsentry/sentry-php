@@ -4,10 +4,9 @@ declare(strict_types=1);
 
 namespace Sentry\Attributes;
 
+use Sentry\SentrySdk;
 use Sentry\Serializer\SerializableInterface;
 use Sentry\Util\JSON;
-
-use function Sentry\isCancellation;
 
 /**
  * @phpstan-type AttributeType 'string'|'boolean'|'integer'|'double'
@@ -92,7 +91,7 @@ class Attribute
             try {
                 return new self(JSON::encode($value->toSentry()), 'string');
             } catch (\Throwable $e) {
-                if (isCancellation($e)) {
+                if (SentrySdk::isCancellation($e)) {
                     throw $e;
                 }
 
@@ -107,7 +106,7 @@ class Attribute
         try {
             return new self(JSON::encode($value), 'string');
         } catch (\Throwable $e) {
-            if (isCancellation($e)) {
+            if (SentrySdk::isCancellation($e)) {
                 throw $e;
             }
 
