@@ -76,6 +76,29 @@ final class TraceMetricsTest extends TestCase
         $this->assertArrayHasKey('foo', $metric->getAttributes()->toSimpleArray());
     }
 
+    /**
+     * @dataProvider nonFiniteValuesProvider
+     */
+    public function testNonFiniteValuesAreDiscarded(float $value): void
+    {
+        traceMetrics()->count('test-count', $value);
+        traceMetrics()->gauge('test-gauge', $value);
+        traceMetrics()->distribution('test-distribution', $value);
+        traceMetrics()->flush();
+
+        $this->assertCount(0, StubTransport::$events);
+    }
+
+    /**
+     * @return iterable<string, array{float}>
+     */
+    public static function nonFiniteValuesProvider(): iterable
+    {
+        yield 'NAN' => [\NAN];
+        yield 'INF' => [\INF];
+        yield '-INF' => [-\INF];
+    }
+
     public function testFlushesImmediatelyWhenMetricFlushThresholdIsReached(): void
     {
         HubAdapter::getInstance()->bindClient(new Client(new Options([
