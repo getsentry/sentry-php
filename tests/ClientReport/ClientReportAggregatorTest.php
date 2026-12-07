@@ -24,6 +24,9 @@ use Sentry\Tracing\Span;
 use Sentry\Tracing\SpanId;
 use Sentry\Tracing\TraceId;
 use Sentry\Transport\DataCategory;
+use Sentry\Transport\Result;
+use Sentry\Transport\ResultStatus;
+use Sentry\Transport\TransportInterface;
 use Sentry\Unit;
 
 use function Sentry\captureMessage;
@@ -235,6 +238,181 @@ class ClientReportAggregatorTest extends TestCase
         ClientReportAggregator::getInstance()->add(DataCategory::error(), Reason::beforeSend(), 1);
         ClientReportAggregator::getInstance()->addEvent(Event::createEvent(), Reason::beforeSend());
 
+        $this->assertClientReports([]);
+    }
+
+    public function testFlushPreservesDiscardsRecordedDuringInFlightUpload(): void
+    {
+        $quantities = [];
+        $inFlightTriggered = false;
+
+        $transport = new class($quantities, $inFlightTriggered) implements TransportInterface {
+            /**
+             * @var int[]
+             */
+            private $quantities;
+
+            /**
+             * @var bool
+             */
+            private $inFlightTriggered;
+
+            /**
+             * @param int[] $quantities
+             */
+            public function __construct(array &$quantities, bool &$inFlightTriggered)
+            {
+                $this->quantities = &$quantities;
+                $this->inFlightTriggered = &$inFlightTriggered;
+            }
+
+            public function send(Event $event): Result
+            {
+                $reports = $event->getClientReports();
+                $this->quantities[] = $reports[0]->getQuantity();
+
+                if (!$this->inFlightTriggered) {
+                    $this->inFlightTriggered = true;
+                    ClientReportAggregator::getInstance()->add(DataCategory::error(), Reason::sampleRate(), 1);
+                }
+
+                return new Result(ResultStatus::success(), $event);
+            }
+
+            public function close(?int $timeout = null): Result
+            {
+                return new Result(ResultStatus::success());
+            }
+        };
+
+        SentrySdk::init(new Client(new Options([
+            'send_client_reports' => true,
+        ]), $transport));
+
+        ClientReportAggregator::getInstance()->add(DataCategory::error(), Reason::sampleRate(), 1);
+        ClientReportAggregator::getInstance()->flush();
+        ClientReportAggregator::getInstance()->flush();
+
+        $this->assertSame([1, 1], $quantities);
+        $this->assertClientReports([]);
+    }
+
+    public function testOverlappingFlushDoesNotDoubleCountInFlightDiscards(): void
+    {
+        $quantities = [];
+        $inFlightTriggered = false;
+
+        $transport = new class($quantities, $inFlightTriggered) implements TransportInterface {
+            /**
+             * @var int[]
+             */
+            private $quantities;
+
+            /**
+             * @var bool
+             */
+            private $inFlightTriggered;
+
+            /**
+             * @param int[] $quantities
+             */
+            public function __construct(array &$quantities, bool &$inFlightTriggered)
+            {
+                $this->quantities = &$quantities;
+                $this->inFlightTriggered = &$inFlightTriggered;
+            }
+
+            public function send(Event $event): Result
+            {
+                $reports = $event->getClientReports();
+                $this->quantities[] = $reports[0]->getQuantity();
+
+                if (!$this->inFlightTriggered) {
+                    $this->inFlightTriggered = true;
+                    ClientReportAggregator::getInstance()->add(DataCategory::error(), Reason::sampleRate(), 1);
+                    ClientReportAggregator::getInstance()->flush();
+                }
+
+                return new Result(ResultStatus::success(), $event);
+            }
+
+            public function close(?int $timeout = null): Result
+            {
+                return new Result(ResultStatus::success());
+            }
+        };
+
+        SentrySdk::init(new Client(new Options([
+            'send_client_reports' => true,
+        ]), $transport));
+
+        ClientReportAggregator::getInstance()->add(DataCategory::error(), Reason::sampleRate(), 1);
+        ClientReportAggregator::getInstance()->flush();
+        ClientReportAggregator::getInstance()->flush();
+
+        $this->assertSame([1, 1], $quantities);
+        $this->assertClientReports([]);
+    }
+
+    public function testFailedFlushMergesPendingReportsBackWithNewDiscards(): void
+    {
+        $quantities = [];
+        $attempt = 0;
+
+        $transport = new class($quantities, $attempt) implements TransportInterface {
+            /**
+             * @var int[]
+             */
+            private $quantities;
+
+            /**
+             * @var int
+             */
+            private $attempt;
+
+            /**
+             * @param int[] $quantities
+             */
+            public function __construct(array &$quantities, int &$attempt)
+            {
+                $this->quantities = &$quantities;
+                $this->attempt = &$attempt;
+            }
+
+            public function send(Event $event): Result
+            {
+                ++$this->attempt;
+
+                if ($this->attempt === 1) {
+                    ClientReportAggregator::getInstance()->add(DataCategory::error(), Reason::sampleRate(), 1);
+
+                    return new Result(ResultStatus::failed());
+                }
+
+                $reports = $event->getClientReports();
+                $this->quantities[] = $reports[0]->getQuantity();
+
+                return new Result(ResultStatus::success(), $event);
+            }
+
+            public function close(?int $timeout = null): Result
+            {
+                return new Result(ResultStatus::success());
+            }
+        };
+
+        SentrySdk::init(new Client(new Options([
+            'send_client_reports' => true,
+        ]), $transport));
+
+        ClientReportAggregator::getInstance()->add(DataCategory::error(), Reason::sampleRate(), 1);
+        ClientReportAggregator::getInstance()->flush();
+
+        $this->assertClientReports(['error' => ['sample_rate' => 2]]);
+
+        ClientReportAggregator::getInstance()->flush();
+
+        $this->assertSame([2], $quantities);
         $this->assertClientReports([]);
     }
 }
