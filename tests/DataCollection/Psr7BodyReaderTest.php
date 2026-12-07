@@ -160,6 +160,28 @@ final class Psr7BodyReaderTest extends TestCase
         Psr7BodyReader::read($stream, 10);
     }
 
+    public function testCanceledReadPropagatesWhenRestoreFails(): void
+    {
+        $cancellation = new \RuntimeException('Read canceled');
+        SentrySdk::setCancellationDetector(static function (\Throwable $exception) use ($cancellation): bool {
+            return $exception === $cancellation;
+        });
+        $stream = $this->createMock(StreamInterface::class);
+        $stream->method('isReadable')->willReturn(true);
+        $stream->method('isSeekable')->willReturn(true);
+        $stream->method('tell')->willReturn(3);
+        $stream->method('eof')->willReturn(false);
+        $stream->method('read')->willThrowException($cancellation);
+        $stream->expects($this->once())->method('seek')->with(3)->willThrowException(new \RuntimeException('Stream closed'));
+
+        try {
+            Psr7BodyReader::read($stream, 10);
+            $this->fail('Expected the cancellation to propagate.');
+        } catch (\RuntimeException $exception) {
+            $this->assertSame($cancellation, $exception);
+        }
+    }
+
     public function testUnlimitedBodyIsReadAndOriginalPositionIsRestored(): void
     {
         $body = str_repeat('a', 100001);
