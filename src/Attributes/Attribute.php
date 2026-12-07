@@ -83,7 +83,8 @@ class Attribute
         }
 
         if (\is_float($value)) {
-            return new self($value, 'double');
+            // NaN and infinity have no JSON representation and would be sent as 0
+            return is_finite($value) ? new self($value, 'double') : null;
         }
 
         if ($value instanceof SerializableInterface) {
