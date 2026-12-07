@@ -134,6 +134,7 @@ final class ClientTest extends TestCase
                   ->method('send')
                   ->with($this->callback(function (Event $event) use ($exception): bool {
                       $this->assertCount(1, $event->getExceptions());
+                      $this->assertEquals(Severity::error(), $event->getLevel());
 
                       $exceptionData = $event->getExceptions()[0];
 
@@ -151,6 +152,33 @@ final class ClientTest extends TestCase
                                ->getClient();
 
         $this->assertNotNull($client->captureException($exception));
+    }
+
+    public function testCaptureEventWithExceptionKeepsLevelAlreadySet(): void
+    {
+        /** @var TransportInterface&MockObject $transport */
+        $transport = $this->createMock(TransportInterface::class);
+        $transport->expects($this->once())
+                  ->method('send')
+                  ->with($this->callback(function (Event $event): bool {
+                      $this->assertEquals(Severity::warning(), $event->getLevel());
+
+                      return true;
+                  }))
+                  ->willReturnCallback(static function (Event $event): Result {
+                      return new Result(ResultStatus::success(), $event);
+                  });
+
+        $client = ClientBuilder::create()
+                               ->setTransport($transport)
+                               ->getClient();
+
+        $event = Event::createEvent();
+        $event->setLevel(Severity::warning());
+
+        $this->assertNotNull($client->captureEvent($event, EventHint::fromArray([
+            'exception' => new \Exception('Some foo error'),
+        ])));
     }
 
     /**
