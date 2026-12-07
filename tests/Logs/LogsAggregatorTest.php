@@ -24,7 +24,14 @@ use Sentry\Tracing\Span;
 use Sentry\Tracing\SpanContext;
 use Sentry\Tracing\SpanId;
 use Sentry\Tracing\TraceId;
+use Sentry\Transport\Result;
+use Sentry\Transport\ResultStatus;
+use Sentry\Transport\TransportInterface;
 use Sentry\UserDataBag;
+
+use function Sentry\logger;
+use function Sentry\withContext;
+use function Sentry\withIsolationScope;
 
 final class LogsAggregatorTest extends TestCase
 {
@@ -338,10 +345,13 @@ final class LogsAggregatorTest extends TestCase
             ->willReturn(new Options());
         $fallbackClient->expects($this->never())
             ->method('captureEvent');
-        SentrySdk::init($fallbackClient);
+
+        SentrySdk::init($client);
 
         $aggregator = new LogsAggregator();
         $aggregator->add(LogLevel::info(), 'Test message');
+
+        SentrySdk::init($fallbackClient);
 
         $client->expects($this->once())
             ->method('captureEvent')
@@ -354,6 +364,73 @@ final class LogsAggregatorTest extends TestCase
             );
 
         $aggregator->flush($client);
+    }
+
+    public function testBufferedLogsAreFlushedToClientActiveWhenRecorded(): void
+    {
+        $innerTransport = $this->createRecordingTransport();
+        $outerTransport = $this->createRecordingTransport();
+
+        $outerClient = new Client(new Options(['release' => 'outer']), $outerTransport);
+        $innerClient = new Client(new Options(['release' => 'inner']), $innerTransport);
+
+        SentrySdk::init($outerClient);
+
+        withContext(static function () use ($innerClient): void {
+            logger()->info('outer-before');
+
+            withIsolationScope(static function (IsolationScope $scope) use ($innerClient): void {
+                $scope->setClient($innerClient);
+                logger()->info('inner-log');
+                logger()->flush();
+            });
+
+            withIsolationScope(static function (IsolationScope $scope) use ($innerClient): void {
+                $scope->setClient($innerClient);
+                logger()->info('inner-teardown');
+            });
+
+            logger()->info('outer-after');
+        });
+
+        $innerBodies = [];
+        foreach ($innerTransport->events as $event) {
+            foreach ($event->getLogs() as $log) {
+                $innerBodies[] = $log->getBody();
+            }
+        }
+
+        $outerBodies = [];
+        foreach ($outerTransport->events as $event) {
+            foreach ($event->getLogs() as $log) {
+                $outerBodies[] = $log->getBody();
+            }
+        }
+
+        $this->assertSame(['inner-log', 'inner-teardown'], $innerBodies);
+        $this->assertSame(['outer-before', 'outer-after'], $outerBodies);
+    }
+
+    private function createRecordingTransport(): TransportInterface
+    {
+        return new class implements TransportInterface {
+            /**
+             * @var Event[]
+             */
+            public $events = [];
+
+            public function send(Event $event): Result
+            {
+                $this->events[] = $event;
+
+                return new Result(ResultStatus::success(), $event);
+            }
+
+            public function close(?int $timeout = null): Result
+            {
+                return new Result(ResultStatus::success());
+            }
+        };
     }
 
     public function testDoesNotFlushImmediatelyWhenThresholdIsNull(): void
