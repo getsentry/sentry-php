@@ -90,21 +90,6 @@ final class ClientBuilderTest extends TestCase
         $this->assertInstanceOf(HttpTransport::class, $clientBuilder->getTransport());
     }
 
-    public function testSettingCustomLogger(): void
-    {
-        $logger = new CustomLogger();
-
-        $clientBuilder = new ClientBuilder();
-        $clientBuilder->setLogger($logger);
-
-        $this->assertSame($logger, $clientBuilder->getLogger());
-
-        $client = $clientBuilder->getClient();
-
-        $this->assertInstanceOf(Client::class, $client);
-        $this->assertSame($logger, $client->getLogger());
-    }
-
     public function testSettingCustomLoggerFromOptions(): void
     {
         $logger = new CustomLogger();
@@ -113,8 +98,6 @@ final class ClientBuilderTest extends TestCase
             'logger' => $logger,
         ]);
         $clientBuilder = new ClientBuilder($options);
-
-        $this->assertSame($logger, $clientBuilder->getLogger());
 
         $client = $clientBuilder->getClient();
 

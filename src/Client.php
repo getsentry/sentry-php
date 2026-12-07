@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Sentry;
 
 use Psr\Log\LoggerInterface;
-use Psr\Log\NullLogger;
 use Sentry\ClientReport\ClientReportAggregator;
 use Sentry\ClientReport\Reason;
 use Sentry\Integration\IntegrationInterface;
@@ -55,11 +54,6 @@ class Client implements ClientInterface
     private $transport;
 
     /**
-     * @var LoggerInterface The PSR-3 logger
-     */
-    private $logger;
-
-    /**
      * @var array<string, IntegrationInterface> The stack of integrations
      *
      * @phpstan-var array<class-string<IntegrationInterface>, IntegrationInterface>
@@ -89,24 +83,21 @@ class Client implements ClientInterface
      * @param string|null                            $sdkIdentifier            The Sentry SDK identifier
      * @param string|null                            $sdkVersion               The Sentry SDK version
      * @param RepresentationSerializerInterface|null $representationSerializer The serializer for function arguments
-     * @param LoggerInterface|null                   $logger                   The PSR-3 logger
      */
     public function __construct(
         Options $options,
         TransportInterface $transport,
         ?string $sdkIdentifier = null,
         ?string $sdkVersion = null,
-        ?RepresentationSerializerInterface $representationSerializer = null,
-        ?LoggerInterface $logger = null
+        ?RepresentationSerializerInterface $representationSerializer = null
     ) {
         $this->options = $options;
         $this->transport = $transport;
         $this->sdkIdentifier = $sdkIdentifier ?? self::SDK_IDENTIFIER;
         $this->sdkVersion = $sdkVersion ?? self::SDK_VERSION;
         $this->stacktraceBuilder = new StacktraceBuilder($options, $representationSerializer ?? new RepresentationSerializer($this->options));
-        $this->logger = $logger ?? new NullLogger();
 
-        $this->integrations = IntegrationRegistry::getInstance()->setupIntegrations($options, $this->logger);
+        $this->integrations = IntegrationRegistry::getInstance()->setupIntegrations($options, $this->getLogger());
     }
 
     /**
@@ -160,7 +151,7 @@ class Client implements ClientInterface
     {
         $className = \get_class($exception);
         if ($this->shouldIgnoreException($className)) {
-            $this->logger->info(
+            $this->getLogger()->info(
                 'The exception will be discarded because it matches an entry in "ignore_exceptions".',
                 ['className' => $className]
             );
@@ -201,7 +192,7 @@ class Client implements ClientInterface
                 return $event->getId();
             }
         } catch (\Throwable $exception) {
-            $this->logger->error(
+            $this->getLogger()->error(
                 \sprintf('Failed to send the event to Sentry. Reason: "%s".', $exception->getMessage()),
                 ['exception' => $exception, 'event' => $event]
             );
@@ -258,7 +249,7 @@ class Client implements ClientInterface
      */
     public function getLogger(): LoggerInterface
     {
-        return $this->logger;
+        return $this->options->getLoggerOrNullLogger();
     }
 
     /**
@@ -293,7 +284,7 @@ class Client implements ClientInterface
         $sampleRate = $this->options->getSampleRate();
 
         if (EventType::event() === $event->getType() && $sampleRate < 1 && Random::int(1, 100) / 100.0 > $sampleRate) {
-            $this->logger->info(\sprintf('The %s will be discarded because it has been sampled.', $this->getEventDescription($event)), ['event' => $event]);
+            $this->getLogger()->info(\sprintf('The %s will be discarded because it has been sampled.', $this->getEventDescription($event)), ['event' => $event]);
 
             ClientReportAggregator::getInstance()->addEvent($event, Reason::sampleRate(), $this);
 
@@ -344,7 +335,7 @@ class Client implements ClientInterface
             $event = $globalScope->merge($scope)->applyToEvent($event, $hint, $this->options);
 
             if ($event === null) {
-                $this->logger->info(
+                $this->getLogger()->info(
                     \sprintf('The %s will be discarded because one of the event processors returned "null".', $eventDescription),
                     ['event' => $beforeEventProcessors]
                 );
@@ -362,7 +353,7 @@ class Client implements ClientInterface
         $event = $this->applyBeforeSendCallback($event, $hint);
 
         if ($event === null) {
-            $this->logger->info(
+            $this->getLogger()->info(
                 \sprintf(
                     'The %s will be discarded because the "%s" callback returned "null".',
                     $eventDescription,
@@ -416,7 +407,7 @@ class Client implements ClientInterface
                     }
                 } catch (\Throwable $e) {
                     // Invalid regex pattern, log and skip
-                    $this->logger->warning(
+                    $this->getLogger()->warning(
                         \sprintf('Invalid regex pattern in ignore_exceptions: "%s". Error: %s', $pattern, $e->getMessage())
                     );
                     continue;
@@ -448,7 +439,7 @@ class Client implements ClientInterface
                     }
                 } catch (\Throwable $e) {
                     // Invalid regex pattern, log and skip
-                    $this->logger->warning(
+                    $this->getLogger()->warning(
                         \sprintf('Invalid regex pattern in ignore_transactions: "%s". Error: %s', $pattern, $e->getMessage())
                     );
                     continue;
@@ -515,7 +506,7 @@ class Client implements ClientInterface
 
             foreach ($exceptions as $exception) {
                 if ($this->shouldIgnoreException($exception->getType())) {
-                    $this->logger->info(
+                    $this->getLogger()->info(
                         \sprintf('The %s will be discarded because it matches an entry in "ignore_exceptions".', $eventDescription),
                         ['event' => $event]
                     );
@@ -531,7 +522,7 @@ class Client implements ClientInterface
             $transactionName = $event->getTransaction();
 
             if ($transactionName !== null && $this->shouldIgnoreTransaction($transactionName)) {
-                $this->logger->info(
+                $this->getLogger()->info(
                     \sprintf('The %s will be discarded because it matches a entry in "ignore_transactions".', $eventDescription),
                     ['event' => $event]
                 );
@@ -544,7 +535,7 @@ class Client implements ClientInterface
             $statusCode = $this->getTransactionHttpStatusCode($event);
 
             if ($statusCode !== null && $this->shouldIgnoreStatusCode($statusCode)) {
-                $this->logger->info(
+                $this->getLogger()->info(
                     \sprintf('The %s will be discarded because its HTTP status code %d matches an entry in "trace_ignore_status_codes".', $eventDescription, $statusCode),
                     ['event' => $event]
                 );
@@ -565,7 +556,7 @@ class Client implements ClientInterface
                 try {
                     return ($this->options->getBeforeSendCallback())($event, $hint);
                 } catch (\Throwable $exception) {
-                    $this->logger->error(\sprintf('The "before_send" callback failed with exception: "%s".', $exception->getMessage()));
+                    $this->getLogger()->error(\sprintf('The "before_send" callback failed with exception: "%s".', $exception->getMessage()));
 
                     return null;
                 }
@@ -573,7 +564,7 @@ class Client implements ClientInterface
                 try {
                     return ($this->options->getBeforeSendTransactionCallback())($event, $hint);
                 } catch (\Throwable $exception) {
-                    $this->logger->error(\sprintf('The "before_send_transaction" callback failed with exception: "%s".', $exception->getMessage()));
+                    $this->getLogger()->error(\sprintf('The "before_send_transaction" callback failed with exception: "%s".', $exception->getMessage()));
 
                     return null;
                 }
@@ -581,7 +572,7 @@ class Client implements ClientInterface
                 try {
                     return ($this->options->getBeforeSendCheckInCallback())($event, $hint);
                 } catch (\Throwable $exception) {
-                    $this->logger->error(\sprintf('The "before_send_check_in" callback failed with exception: "%s".', $exception->getMessage()));
+                    $this->getLogger()->error(\sprintf('The "before_send_check_in" callback failed with exception: "%s".', $exception->getMessage()));
 
                     return null;
                 }

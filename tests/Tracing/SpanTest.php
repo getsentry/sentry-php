@@ -232,6 +232,18 @@ final class SpanTest extends TestCase
         $this->assertSame(['flag.evaluation.feature' => true], $span->getData());
     }
 
+    public function testFlagIgnoresNonBooleanValues(): void
+    {
+        $span = new Span();
+
+        $span->setFlag('boolean-off', false);
+        $span->setFlag('text-false', 'false');
+        $span->setFlag('integer-one', 1);
+        $span->setFlag('null-value', null);
+
+        $this->assertSame(['flag.evaluation.boolean-off' => false], $span->getData());
+    }
+
     public function testFlagLimitRecorded(): void
     {
         $span = new Span();

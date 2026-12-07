@@ -27,9 +27,9 @@ final class LogsAggregator
     private const LOGS_BUFFER_SIZE = 1000;
 
     /**
-     * @var TelemetryStorage<Log>|null
+     * @var array<int, array{client: ClientInterface, logs: TelemetryStorage<Log>}>
      */
-    private $logs;
+    private $logs = [];
 
     /**
      * @param string                       $message    see sprintf for a description of format
@@ -158,7 +158,7 @@ final class LogsAggregator
         }
 
         $logFlushThreshold = $options->getLogFlushThreshold();
-        $logs = $this->getStorage($logFlushThreshold);
+        $logs = $this->getStorage($client, $logFlushThreshold);
 
         $logCount = \count($logs);
         $logs->push($log);
@@ -175,17 +175,50 @@ final class LogsAggregator
 
     public function flush(?ClientInterface $client = null, ?IsolationScope $isolationScope = null): ?EventId
     {
-        $logs = $this->logs;
-
-        if ($logs === null || $logs->isEmpty()) {
+        if (empty($this->logs)) {
             return null;
         }
 
         $isolationScope = $isolationScope ?? SentrySdk::getIsolationScope();
-        $client = $client ?? SentrySdk::getClient($isolationScope);
-        $event = Event::createLogs()->setLogs($logs->drain());
 
-        return $client->captureEvent($event, null, $isolationScope);
+        if ($client !== null) {
+            $clientId = spl_object_id($client);
+
+            if (!isset($this->logs[$clientId])) {
+                return null;
+            }
+
+            $logs = $this->logs[$clientId]['logs'];
+            unset($this->logs[$clientId]);
+
+            if ($logs->isEmpty()) {
+                return null;
+            }
+
+            $event = Event::createLogs()->setLogs($logs->drain());
+
+            return $client->captureEvent($event, null, $isolationScope);
+        }
+
+        $buffers = $this->logs;
+        $this->logs = [];
+
+        $lastEventId = null;
+
+        foreach ($buffers as $buffer) {
+            if ($buffer['logs']->isEmpty()) {
+                continue;
+            }
+
+            $event = Event::createLogs()->setLogs($buffer['logs']->drain());
+            $eventId = $buffer['client']->captureEvent($event, null, $isolationScope);
+
+            if ($eventId !== null) {
+                $lastEventId = $eventId;
+            }
+        }
+
+        return $lastEventId;
     }
 
     /**
@@ -193,7 +226,17 @@ final class LogsAggregator
      */
     public function all(): array
     {
-        return $this->logs !== null ? $this->logs->toArray() : [];
+        if (empty($this->logs)) {
+            return [];
+        }
+
+        $chunks = [];
+
+        foreach ($this->logs as $buffer) {
+            $chunks[] = $buffer['logs']->toArray();
+        }
+
+        return \count($chunks) === 1 ? $chunks[0] : array_merge(...$chunks);
     }
 
     /**
@@ -227,17 +270,22 @@ final class LogsAggregator
     /**
      * @return TelemetryStorage<Log>
      */
-    private function getStorage(?int $logFlushThreshold = null): TelemetryStorage
+    private function getStorage(ClientInterface $client, ?int $logFlushThreshold = null): TelemetryStorage
     {
-        if ($this->logs === null) {
+        $clientId = spl_object_id($client);
+
+        if (!isset($this->logs[$clientId])) {
             /** @var TelemetryStorage<Log> $logs */
             $logs = $logFlushThreshold !== null
                 ? TelemetryStorage::unbounded()
                 : TelemetryStorage::bounded(self::LOGS_BUFFER_SIZE);
 
-            $this->logs = $logs;
+            $this->logs[$clientId] = [
+                'client' => $client,
+                'logs' => $logs,
+            ];
         }
 
-        return $this->logs;
+        return $this->logs[$clientId]['logs'];
     }
 }

@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Sentry;
 
-use Psr\Log\LoggerInterface;
 use Sentry\HttpClient\HttpClient;
 use Sentry\HttpClient\HttpClientInterface;
 use Sentry\Serializer\PayloadSerializer;
@@ -36,11 +35,6 @@ final class ClientBuilder
      * @var RepresentationSerializerInterface|null The representation serializer to be injected in the client
      */
     private $representationSerializer;
-
-    /**
-     * @var LoggerInterface|null A PSR-3 logger to log internal errors and debug messages
-     */
-    private $logger;
 
     /**
      * @var string The SDK identifier, to be used in {@see Event} and {@see SentryAuth}
@@ -82,18 +76,6 @@ final class ClientBuilder
         return $this;
     }
 
-    public function getLogger(): ?LoggerInterface
-    {
-        return $this->logger ?? $this->options->getLogger();
-    }
-
-    public function setLogger(LoggerInterface $logger): self
-    {
-        $this->logger = $logger;
-
-        return $this;
-    }
-
     public function setSdkIdentifier(string $sdkIdentifier): self
     {
         $this->sdkIdentifier = $sdkIdentifier;
@@ -115,8 +97,7 @@ final class ClientBuilder
             ?? new HttpTransport(
                 $this->options,
                 $this->getHttpClient(),
-                new PayloadSerializer($this->options),
-                $this->getLogger()
+                new PayloadSerializer($this->options)
             );
     }
 
@@ -148,8 +129,7 @@ final class ClientBuilder
             $this->getTransport(),
             $this->sdkIdentifier,
             $this->sdkVersion,
-            $this->representationSerializer,
-            $this->getLogger()
+            $this->representationSerializer
         );
     }
 }

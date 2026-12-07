@@ -350,12 +350,19 @@ class Span
     }
 
     /**
-     * Sets a feature flag associated to this span.
+     * Sets a feature flag associated to this span. Non-boolean values are ignored.
+     *
+     * @param bool $result The boolean evaluation result
      *
      * @return $this
      */
-    public function setFlag(string $key, bool $result)
+    public function setFlag(string $key, $result)
     {
+        // @mago-expect analysis:redundant-type-comparison
+        if (!\is_bool($result)) {
+            return $this;
+        }
+
         if (\count($this->flags) < self::MAX_FLAGS) {
             $this->flags[$key] = $result;
         }

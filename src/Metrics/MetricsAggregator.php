@@ -39,9 +39,9 @@ final class MetricsAggregator
     ];
 
     /**
-     * @var TelemetryStorage<Metric>|null
+     * @var array<int, array{client: ClientInterface, metrics: TelemetryStorage<Metric>}>
      */
-    private $metrics;
+    private $metrics = [];
 
     /**
      * @param int|float                                 $value
@@ -119,7 +119,7 @@ final class MetricsAggregator
             return;
         }
 
-        $metrics = $this->getStorage($metricFlushThreshold);
+        $metrics = $this->getStorage($client, $metricFlushThreshold);
         $metricCount = \count($metrics);
         $metrics->push($metric);
 
@@ -135,17 +135,50 @@ final class MetricsAggregator
 
     public function flush(?ClientInterface $client = null, ?IsolationScope $isolationScope = null): ?EventId
     {
-        $metrics = $this->metrics;
-
-        if ($metrics === null || $metrics->isEmpty()) {
+        if (empty($this->metrics)) {
             return null;
         }
 
         $isolationScope = $isolationScope ?? SentrySdk::getIsolationScope();
-        $client = $client ?? SentrySdk::getClient($isolationScope);
-        $event = Event::createMetrics()->setMetrics($metrics->drain());
 
-        return $client->captureEvent($event, null, $isolationScope);
+        if ($client !== null) {
+            $clientId = spl_object_id($client);
+
+            if (!isset($this->metrics[$clientId])) {
+                return null;
+            }
+
+            $metrics = $this->metrics[$clientId]['metrics'];
+            unset($this->metrics[$clientId]);
+
+            if ($metrics->isEmpty()) {
+                return null;
+            }
+
+            $event = Event::createMetrics()->setMetrics($metrics->drain());
+
+            return $client->captureEvent($event, null, $isolationScope);
+        }
+
+        $buffers = $this->metrics;
+        $this->metrics = [];
+
+        $lastEventId = null;
+
+        foreach ($buffers as $buffer) {
+            if ($buffer['metrics']->isEmpty()) {
+                continue;
+            }
+
+            $event = Event::createMetrics()->setMetrics($buffer['metrics']->drain());
+            $eventId = $buffer['client']->captureEvent($event, null, $isolationScope);
+
+            if ($eventId !== null) {
+                $lastEventId = $eventId;
+            }
+        }
+
+        return $lastEventId;
     }
 
     /**
@@ -170,17 +203,22 @@ final class MetricsAggregator
     /**
      * @return TelemetryStorage<Metric>
      */
-    private function getStorage(?int $metricFlushThreshold = null): TelemetryStorage
+    private function getStorage(ClientInterface $client, ?int $metricFlushThreshold = null): TelemetryStorage
     {
-        if ($this->metrics === null) {
+        $clientId = spl_object_id($client);
+
+        if (!isset($this->metrics[$clientId])) {
             /** @var TelemetryStorage<Metric> $metrics */
             $metrics = $metricFlushThreshold !== null
                 ? TelemetryStorage::unbounded()
                 : TelemetryStorage::bounded(self::METRICS_BUFFER_SIZE);
 
-            $this->metrics = $metrics;
+            $this->metrics[$clientId] = [
+                'client' => $client,
+                'metrics' => $metrics,
+            ];
         }
 
-        return $this->metrics;
+        return $this->metrics[$clientId]['metrics'];
     }
 }

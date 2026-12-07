@@ -117,20 +117,20 @@ class ClientReportAggregator
     public function flush(?ClientInterface $client = null): void
     {
         $client = $client ?? SentrySdk::getClient();
-        $clientReports = $this->reports[$client] ?? [];
+        $pendingReports = $this->reports[$client] ?? [];
 
-        if (empty($clientReports)) {
+        if (empty($pendingReports)) {
             return;
         }
 
-        if (!$this->isEnabled($client)) {
-            unset($this->reports[$client]);
+        unset($this->reports[$client]);
 
+        if (!$this->isEnabled($client)) {
             return;
         }
 
         $reports = [];
-        foreach ($clientReports as $category => $reasons) {
+        foreach ($pendingReports as $category => $reasons) {
             foreach ($reasons as $reason => $quantity) {
                 $reports[] = new DiscardedEvent($category, $reason, $quantity);
             }
@@ -138,11 +138,41 @@ class ClientReportAggregator
         $event = Event::createClientReport();
         $event->setClientReports($reports);
 
-        // Reset the client reports only if we successfully sent an event. If it fails it
-        // can be sent on the next flush, or it gets discarded anyway.
-        if ($client->captureEvent($event) !== null) {
-            unset($this->reports[$client]);
+        // Restore the pending reports if sending fails so they can be merged with any
+        // newly recorded discards and retried on the next flush.
+        try {
+            $capturedEventId = $client->captureEvent($event);
+        } catch (\Throwable $exception) {
+            $this->restoreReports($client, $pendingReports);
+
+            throw $exception;
         }
+
+        if ($capturedEventId === null) {
+            $this->restoreReports($client, $pendingReports);
+        }
+    }
+
+    /**
+     * @param array<string, array<string, int>> $pendingReports
+     */
+    private function restoreReports(ClientInterface $client, array $pendingReports): void
+    {
+        $clientReports = $this->reports[$client] ?? [];
+
+        if (empty($clientReports)) {
+            $this->reports[$client] = $pendingReports;
+
+            return;
+        }
+
+        foreach ($pendingReports as $category => $reasons) {
+            foreach ($reasons as $reason => $quantity) {
+                $clientReports[$category][$reason] = ($clientReports[$category][$reason] ?? 0) + $quantity;
+            }
+        }
+
+        $this->reports[$client] = $clientReports;
     }
 
     private function isEnabled(ClientInterface $client): bool
