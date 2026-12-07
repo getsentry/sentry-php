@@ -987,6 +987,84 @@ final class SentrySdkTest extends TestCase
         $this->assertSame($globalScope, SentrySdk::getIsolationScope());
     }
 
+    public function testSentrySdkMethodsHaveMatchingNamespaceFunctions(): void
+    {
+        $sentrySdkReflection = new \ReflectionClass(SentrySdk::class);
+        $sdkOnlyMethods = [
+            'getCurrentRuntimeContext',
+            'setRuntimeContextStorage',
+        ];
+
+        $sdkMethods = [];
+        foreach ($sentrySdkReflection->getMethods(\ReflectionMethod::IS_PUBLIC) as $method) {
+            if (!$method->isStatic() || \in_array($method->getName(), $sdkOnlyMethods, true)) {
+                continue;
+            }
+
+            $sdkMethods[$method->getName()] = $method;
+        }
+
+        $namespaceFunctions = [];
+        foreach (get_defined_functions()['user'] as $functionName) {
+            if (strpos($functionName, 'sentry\\') !== 0) {
+                continue;
+            }
+
+            $reflection = new \ReflectionFunction($functionName);
+            if ($reflection->getFileName() !== realpath(__DIR__ . '/../src/functions.php')) {
+                continue;
+            }
+
+            $namespaceFunctions[$reflection->getShortName()] = $reflection;
+        }
+
+        foreach ($sdkMethods as $name => $method) {
+            $this->assertArrayHasKey(
+                $name,
+                $namespaceFunctions,
+                \sprintf('Expected Sentry\\%s() to exist for SentrySdk::%s().', $name, $name)
+            );
+
+            if ($name === 'init') {
+                continue;
+            }
+
+            $function = $namespaceFunctions[$name];
+
+            $this->assertSame(
+                $this->describeSignature($method),
+                $this->describeSignature($function),
+                \sprintf('Signature mismatch between SentrySdk::%s() and Sentry\\%s().', $name, $name)
+            );
+        }
+    }
+
+    /**
+     * @return array{parameters: list<array<string, mixed>>, returnType: ?string}
+     */
+    private function describeSignature(\ReflectionFunctionAbstract $reflection): array
+    {
+        $parameters = [];
+
+        foreach ($reflection->getParameters() as $parameter) {
+            $type = $parameter->getType();
+            $parameters[] = [
+                'name' => $parameter->getName(),
+                'type' => $type instanceof \ReflectionNamedType ? ($type->allowsNull() ? '?' : '') . $type->getName() : null,
+                'optional' => $parameter->isOptional(),
+                'hasDefault' => $parameter->isDefaultValueAvailable(),
+                'default' => $parameter->isDefaultValueAvailable() ? $parameter->getDefaultValue() : null,
+            ];
+        }
+
+        $returnType = $reflection->getReturnType();
+
+        return [
+            'parameters' => $parameters,
+            'returnType' => $returnType instanceof \ReflectionNamedType ? ($returnType->allowsNull() ? '?' : '') . $returnType->getName() : null,
+        ];
+    }
+
     private function getCurrentScopeTraceparent(): string
     {
         $traceparent = '';

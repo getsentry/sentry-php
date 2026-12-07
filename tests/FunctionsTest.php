@@ -16,6 +16,8 @@ use Sentry\EventHint;
 use Sentry\EventId;
 use Sentry\EventType;
 use Sentry\Integration\OTLPIntegration;
+use Sentry\Logs\Logs;
+use Sentry\Metrics\Metrics;
 use Sentry\MonitorConfig;
 use Sentry\MonitorSchedule;
 use Sentry\NoOpClient;
@@ -47,14 +49,23 @@ use function Sentry\captureEvent;
 use function Sentry\captureException;
 use function Sentry\captureLastError;
 use function Sentry\captureMessage;
-use function Sentry\configureScope;
+use function Sentry\configureIsolationScope;
 use function Sentry\continueTrace;
 use function Sentry\endContext;
+use function Sentry\flush;
 use function Sentry\getBaggage;
+use function Sentry\getClient;
+use function Sentry\getGlobalScope;
+use function Sentry\getIsolationScope;
+use function Sentry\getLastEventId;
 use function Sentry\getOtlpTracesEndpointUrl;
 use function Sentry\getTraceparent;
 use function Sentry\init;
+use function Sentry\logger;
+use function Sentry\metrics;
+use function Sentry\popIsolationScope;
 use function Sentry\profiler;
+use function Sentry\pushIsolationScope;
 use function Sentry\startContext;
 use function Sentry\startTransaction;
 use function Sentry\trace;
@@ -680,7 +691,7 @@ final class FunctionsTest extends TestCase
         $this->assertSame($previousScope, SentrySdk::getIsolationScope());
     }
 
-    public function testConfigureScopeMutatesCurrentIsolationScopeOnly(): void
+    public function testConfigureIsolationScopeMutatesCurrentIsolationScopeOnly(): void
     {
         $globalScope = SentrySdk::getGlobalScope();
         $globalScope->setTag('scope', 'global');
@@ -690,7 +701,7 @@ final class FunctionsTest extends TestCase
 
         $callbackScope = null;
 
-        configureScope(static function (IsolationScope $scope) use (&$callbackScope): void {
+        configureIsolationScope(static function (IsolationScope $scope) use (&$callbackScope): void {
             $callbackScope = $scope;
             $scope->setTag('scope', 'isolation');
         });
@@ -704,6 +715,80 @@ final class FunctionsTest extends TestCase
         $globalEvent = $globalScope->merge(new IsolationScope())->applyToEvent(Event::createEvent());
         $this->assertNotNull($globalEvent);
         $this->assertSame(['scope' => 'global'], $globalEvent->getTags());
+    }
+
+    public function testGetGlobalScopeAndGetIsolationScope(): void
+    {
+        SentrySdk::init();
+
+        $this->assertSame(SentrySdk::getGlobalScope(), getGlobalScope());
+        $this->assertSame(SentrySdk::getIsolationScope(), getIsolationScope());
+    }
+
+    public function testGetClientReturnsCurrentAndGivenScopeClient(): void
+    {
+        $globalClient = $this->createMock(ClientInterface::class);
+        $customClient = $this->createMock(ClientInterface::class);
+
+        SentrySdk::init($globalClient);
+
+        $customScope = new IsolationScope();
+        $customScope->setClient($customClient);
+
+        $this->assertSame($globalClient, getClient());
+        $this->assertSame($customClient, getClient($customScope));
+    }
+
+    public function testGetLastEventId(): void
+    {
+        $eventId = EventId::generate();
+        $client = $this->createMock(ClientInterface::class);
+        $this->setClientAndIsolationScope($client);
+
+        $this->assertNull(getLastEventId());
+
+        $client->expects($this->once())
+            ->method('captureMessage')
+            ->willReturn($eventId);
+
+        captureMessage('foo');
+
+        $this->assertSame($eventId, getLastEventId());
+    }
+
+    public function testPushAndPopIsolationScope(): void
+    {
+        SentrySdk::init();
+
+        $previousScope = getIsolationScope();
+        $previousScope->setTag('baseline', 'yes');
+
+        $pushedScope = pushIsolationScope();
+        $pushedScope->setTag('pushed', 'yes');
+
+        $this->assertNotSame($previousScope, $pushedScope);
+        $this->assertSame($pushedScope, getIsolationScope());
+
+        $this->assertTrue(popIsolationScope());
+        $this->assertSame($previousScope, getIsolationScope());
+        $this->assertFalse(popIsolationScope());
+    }
+
+    public function testLoggerMetricsProfilerAndFlush(): void
+    {
+        $client = $this->createMock(ClientInterface::class);
+        $client->expects($this->once())
+            ->method('flush')
+            ->with(null)
+            ->willReturn(new Result(ResultStatus::success()));
+
+        SentrySdk::init($client);
+
+        $this->assertSame(Logs::getInstance(), logger());
+        $this->assertSame(Metrics::getInstance(), metrics());
+        $this->assertSame(Profiles::getInstance(), profiler());
+
+        flush();
     }
 
     public function testAddFeatureFlagMutatesCurrentIsolationScopeOnly(): void
@@ -791,7 +876,7 @@ final class FunctionsTest extends TestCase
         withContext(function () use (&$outerScope, &$innerScope, $globalScope): void {
             $outerScope = SentrySdk::getIsolationScope();
 
-            configureScope(static function (IsolationScope $scope): void {
+            configureIsolationScope(static function (IsolationScope $scope): void {
                 $scope->setTag('outer', 'yes');
             });
 
@@ -801,7 +886,7 @@ final class FunctionsTest extends TestCase
 
             $event = Event::createEvent();
 
-            configureScope(static function (IsolationScope $scope) use (&$event): void {
+            configureIsolationScope(static function (IsolationScope $scope) use (&$event): void {
                 $event = SentrySdk::getGlobalScope()->merge($scope)->applyToEvent($event);
             });
 

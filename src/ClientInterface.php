@@ -25,7 +25,7 @@ interface ClientInterface
      *
      * @param string              $message The message (primary description) for the event
      * @param Severity|null       $level   The level of the message to be sent
-     * @param IsolationScope|null $scope   An optional scope keeping the state
+     * @param IsolationScope|null $scope   An optional scope keeping the state; defaults to the current isolation scope when null
      * @param EventHint|null      $hint    Object that can contain additional information about the event
      */
     public function captureMessage(string $message, ?Severity $level = null, ?IsolationScope $scope = null, ?EventHint $hint = null): ?EventId;
@@ -34,7 +34,7 @@ interface ClientInterface
      * Logs an exception.
      *
      * @param \Throwable          $exception The exception object
-     * @param IsolationScope|null $scope     An optional scope keeping the state
+     * @param IsolationScope|null $scope     An optional scope keeping the state; defaults to the current isolation scope when null
      * @param EventHint|null      $hint      Object that can contain additional information about the event
      */
     public function captureException(\Throwable $exception, ?IsolationScope $scope = null, ?EventHint $hint = null): ?EventId;
@@ -42,7 +42,7 @@ interface ClientInterface
     /**
      * Logs the most recent error (obtained with {@link error_get_last}).
      *
-     * @param IsolationScope|null $scope An optional scope keeping the state
+     * @param IsolationScope|null $scope An optional scope keeping the state; defaults to the current isolation scope when null
      * @param EventHint|null      $hint  Object that can contain additional information about the event
      */
     public function captureLastError(?IsolationScope $scope = null, ?EventHint $hint = null): ?EventId;
@@ -52,7 +52,7 @@ interface ClientInterface
      *
      * @param Event               $event The event being captured
      * @param EventHint|null      $hint  May contain additional information about the event
-     * @param IsolationScope|null $scope An optional scope keeping the state
+     * @param IsolationScope|null $scope An optional scope keeping the state; defaults to the current isolation scope when null
      */
     public function captureEvent(Event $event, ?EventHint $hint = null, ?IsolationScope $scope = null): ?EventId;
 
