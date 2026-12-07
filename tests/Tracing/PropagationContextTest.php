@@ -363,8 +363,32 @@ final class PropagationContextTest extends TestCase
         yield ['0'];
         yield ['no'];
         yield ['off'];
-        yield ['f'];
-        yield ['n'];
+    }
+
+    /**
+     * @backupGlobals enabled
+     *
+     * @dataProvider nonFalseUseEnvironmentDataProvider
+     */
+    public function testFromEnvironmentVariablesStaysEnabledForEmptyOrNonFalseUseEnvironment(string $useEnvironment): void
+    {
+        $_SERVER['SENTRY_TRACE'] = '771a43a4192642f0b136d5159a501700-1234567890abcdef-1';
+        $_SERVER['SENTRY_BAGGAGE'] = 'sentry-trace_id=771a43a4192642f0b136d5159a501700';
+        $_SERVER['SENTRY_USE_ENVIRONMENT'] = $useEnvironment;
+
+        $context = PropagationContext::fromEnvironmentVariables();
+
+        $this->assertNotNull($context);
+        $this->assertSame('771a43a4192642f0b136d5159a501700', (string) $context->getTraceId());
+    }
+
+    public static function nonFalseUseEnvironmentDataProvider(): iterable
+    {
+        yield [''];
+        yield ['   '];
+        yield ['true'];
+        yield ['1'];
+        yield ['invalid'];
     }
 
     /**

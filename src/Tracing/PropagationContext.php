@@ -13,8 +13,6 @@ final class PropagationContext
 {
     use TraceHeaderParserTrait;
 
-    private const FALSE_ENV_VALUES = ['false', 'f', '0', 'no', 'n', 'off'];
-
     /**
      * @var TraceId The trace id
      */
@@ -94,7 +92,11 @@ final class PropagationContext
     public static function fromEnvironmentVariables(): ?self
     {
         $useEnvironment = self::readEnvVar('SENTRY_USE_ENVIRONMENT');
-        if ($useEnvironment !== null && \in_array(strtolower(trim($useEnvironment)), self::FALSE_ENV_VALUES, true)) {
+        if (
+            $useEnvironment !== null
+            && trim($useEnvironment) !== ''
+            && filter_var($useEnvironment, \FILTER_VALIDATE_BOOLEAN, \FILTER_NULL_ON_FAILURE) === false
+        ) {
             return null;
         }
 
