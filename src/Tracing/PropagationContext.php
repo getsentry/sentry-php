@@ -13,6 +13,8 @@ final class PropagationContext
 {
     use TraceHeaderParserTrait;
 
+    private const FALSE_ENV_VALUES = ['false', 'f', '0', 'no', 'n', 'off'];
+
     /**
      * @var TraceId The trace id
      */
@@ -34,6 +36,11 @@ final class PropagationContext
     private $parentSampled;
 
     /**
+     * @var float|null The parent's sampling rate
+     */
+    private $parentSamplingRate;
+
+    /**
      * @var float|null
      */
     private $sampleRand;
@@ -42,6 +49,11 @@ final class PropagationContext
      * @var DynamicSamplingContext|null The dynamic sampling context
      */
     private $dynamicSamplingContext;
+
+    /**
+     * @var bool Whether this propagation context was populated from incoming trace data
+     */
+    private $hasIncomingTrace = false;
 
     private function __construct()
     {
@@ -55,8 +67,10 @@ final class PropagationContext
         $context->spanId = SpanId::generate();
         $context->parentSpanId = null;
         $context->parentSampled = null;
+        $context->parentSamplingRate = null;
         $context->sampleRand = round(Random::float(), 6);
         $context->dynamicSamplingContext = null;
+        $context->hasIncomingTrace = false;
 
         return $context;
     }
@@ -69,6 +83,30 @@ final class PropagationContext
     public static function fromEnvironment(string $sentryTrace, string $baggage): self
     {
         return self::parseTraceparentAndBaggage($sentryTrace, $baggage);
+    }
+
+    /**
+     * Creates a propagation context from the SENTRY_TRACE and SENTRY_BAGGAGE
+     * environment variables when present and not disabled via SENTRY_USE_ENVIRONMENT.
+     *
+     * @internal
+     */
+    public static function fromEnvironmentVariables(): ?self
+    {
+        $useEnvironment = self::readEnvVar('SENTRY_USE_ENVIRONMENT');
+        if ($useEnvironment !== null && \in_array(strtolower(trim($useEnvironment)), self::FALSE_ENV_VALUES, true)) {
+            return null;
+        }
+
+        $sentryTrace = self::readEnvVar('SENTRY_TRACE');
+        if ($sentryTrace === null || trim($sentryTrace) === '') {
+            return null;
+        }
+
+        $baggage = self::readEnvVar('SENTRY_BAGGAGE') ?? '';
+        $context = self::fromEnvironment($sentryTrace, $baggage);
+
+        return $context->hasIncomingTrace() ? $context : null;
     }
 
     /**
@@ -167,6 +205,48 @@ final class PropagationContext
         return $this;
     }
 
+    public function getParentSampled(): ?bool
+    {
+        return $this->parentSampled;
+    }
+
+    public function setParentSampled(?bool $parentSampled): self
+    {
+        $this->parentSampled = $parentSampled;
+
+        return $this;
+    }
+
+    public function getParentSamplingRate(): ?float
+    {
+        return $this->parentSamplingRate;
+    }
+
+    public function setParentSamplingRate(?float $parentSamplingRate): self
+    {
+        $this->parentSamplingRate = $parentSamplingRate;
+
+        return $this;
+    }
+
+    /**
+     * @internal
+     */
+    public function hasIncomingTrace(): bool
+    {
+        return $this->hasIncomingTrace;
+    }
+
+    /**
+     * @internal
+     */
+    public function markAsIncomingTrace(): self
+    {
+        $this->hasIncomingTrace = true;
+
+        return $this;
+    }
+
     private static function parseTraceparentAndBaggage(string $traceparent, string $baggage): self
     {
         $context = self::fromDefaults();
@@ -174,6 +254,7 @@ final class PropagationContext
 
         if ($parsedData['traceId'] !== null) {
             $context->traceId = $parsedData['traceId'];
+            $context->hasIncomingTrace = true;
         }
 
         if ($parsedData['parentSpanId'] !== null) {
@@ -182,6 +263,10 @@ final class PropagationContext
 
         if ($parsedData['parentSampled'] !== null) {
             $context->parentSampled = $parsedData['parentSampled'];
+        }
+
+        if ($parsedData['parentSamplingRate'] !== null) {
+            $context->parentSamplingRate = $parsedData['parentSamplingRate'];
         }
 
         if ($parsedData['dynamicSamplingContext'] !== null) {
@@ -193,5 +278,20 @@ final class PropagationContext
         }
 
         return $context;
+    }
+
+    private static function readEnvVar(string $name): ?string
+    {
+        if (\array_key_exists($name, $_SERVER)) {
+            return \is_string($_SERVER[$name]) ? $_SERVER[$name] : null;
+        }
+
+        if (\array_key_exists($name, $_ENV)) {
+            return \is_string($_ENV[$name]) ? $_ENV[$name] : null;
+        }
+
+        $value = getenv($name);
+
+        return \is_string($value) ? $value : null;
     }
 }

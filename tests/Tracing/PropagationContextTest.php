@@ -280,7 +280,116 @@ final class PropagationContextTest extends TestCase
             ['getTraceId', 'setTraceId', new TraceId('566e3688a61d4bc888951642d6f14a19')],
             ['getParentSpanId', 'setParentSpanId', new SpanId('566e3688a61d4bc8')],
             ['getSpanId', 'setSpanId', new SpanId('8c2df92a922b4efe')],
+            ['getParentSampled', 'setParentSampled', true],
+            ['getParentSamplingRate', 'setParentSamplingRate', 0.5],
             ['getDynamicSamplingContext', 'setDynamicSamplingContext', $dynamicSamplingContext],
         ];
+    }
+
+    /**
+     * @backupGlobals enabled
+     */
+    public function testFromEnvironmentVariablesReadsFromServerEnvAndGetenv(): void
+    {
+        unset(
+            $_SERVER['SENTRY_TRACE'],
+            $_SERVER['SENTRY_BAGGAGE'],
+            $_SERVER['SENTRY_USE_ENVIRONMENT'],
+            $_ENV['SENTRY_TRACE'],
+            $_ENV['SENTRY_BAGGAGE'],
+            $_ENV['SENTRY_USE_ENVIRONMENT']
+        );
+
+        $_SERVER['SENTRY_TRACE'] = '771a43a4192642f0b136d5159a501700-1234567890abcdef-1';
+        $_SERVER['SENTRY_BAGGAGE'] = 'sentry-trace_id=771a43a4192642f0b136d5159a501700,sentry-sample_rate=0.75';
+
+        $fromServer = PropagationContext::fromEnvironmentVariables();
+
+        $this->assertNotNull($fromServer);
+        $this->assertTrue($fromServer->hasIncomingTrace());
+        $this->assertSame('771a43a4192642f0b136d5159a501700', (string) $fromServer->getTraceId());
+        $this->assertSame('1234567890abcdef', (string) $fromServer->getParentSpanId());
+        $this->assertTrue($fromServer->getParentSampled());
+        $this->assertSame(0.75, $fromServer->getParentSamplingRate());
+        $this->assertNotNull($fromServer->getDynamicSamplingContext());
+        $this->assertTrue($fromServer->getDynamicSamplingContext()->isFrozen());
+
+        unset($_SERVER['SENTRY_TRACE'], $_SERVER['SENTRY_BAGGAGE']);
+        $_ENV['SENTRY_TRACE'] = '771a43a4192642f0b136d5159a501700-1234567890abcdef-0';
+        $_ENV['SENTRY_BAGGAGE'] = 'sentry-trace_id=771a43a4192642f0b136d5159a501700';
+
+        $fromEnv = PropagationContext::fromEnvironmentVariables();
+
+        $this->assertNotNull($fromEnv);
+        $this->assertSame('771a43a4192642f0b136d5159a501700', (string) $fromEnv->getTraceId());
+        $this->assertFalse($fromEnv->getParentSampled());
+
+        unset($_ENV['SENTRY_TRACE'], $_ENV['SENTRY_BAGGAGE']);
+
+        putenv('SENTRY_TRACE=771a43a4192642f0b136d5159a501700-1234567890abcdef-1');
+        putenv('SENTRY_BAGGAGE=sentry-trace_id=771a43a4192642f0b136d5159a501700');
+
+        try {
+            $fromGetenv = PropagationContext::fromEnvironmentVariables();
+        } finally {
+            putenv('SENTRY_TRACE');
+            putenv('SENTRY_BAGGAGE');
+        }
+
+        $this->assertNotNull($fromGetenv);
+        $this->assertSame('771a43a4192642f0b136d5159a501700', (string) $fromGetenv->getTraceId());
+        $this->assertSame('1234567890abcdef', (string) $fromGetenv->getParentSpanId());
+    }
+
+    /**
+     * @backupGlobals enabled
+     *
+     * @dataProvider falseUseEnvironmentDataProvider
+     */
+    public function testFromEnvironmentVariablesRespectsSentryUseEnvironmentFalse(string $useEnvironment): void
+    {
+        $_SERVER['SENTRY_TRACE'] = '771a43a4192642f0b136d5159a501700-1234567890abcdef-1';
+        $_SERVER['SENTRY_BAGGAGE'] = 'sentry-trace_id=771a43a4192642f0b136d5159a501700';
+        $_SERVER['SENTRY_USE_ENVIRONMENT'] = $useEnvironment;
+
+        $this->assertNull(PropagationContext::fromEnvironmentVariables());
+    }
+
+    public static function falseUseEnvironmentDataProvider(): iterable
+    {
+        yield ['false'];
+        yield ['FALSE'];
+        yield [' false '];
+        yield ['0'];
+        yield ['no'];
+        yield ['off'];
+        yield ['f'];
+        yield ['n'];
+    }
+
+    /**
+     * @backupGlobals enabled
+     */
+    public function testFromEnvironmentVariablesReturnsNullWhenTraceIsMissingOrInvalid(): void
+    {
+        unset(
+            $_SERVER['SENTRY_TRACE'],
+            $_SERVER['SENTRY_BAGGAGE'],
+            $_SERVER['SENTRY_USE_ENVIRONMENT'],
+            $_ENV['SENTRY_TRACE'],
+            $_ENV['SENTRY_BAGGAGE'],
+            $_ENV['SENTRY_USE_ENVIRONMENT']
+        );
+
+        $this->assertNull(PropagationContext::fromEnvironmentVariables());
+
+        $_SERVER['SENTRY_TRACE'] = '';
+        $this->assertNull(PropagationContext::fromEnvironmentVariables());
+
+        $_SERVER['SENTRY_TRACE'] = [];
+        $this->assertNull(PropagationContext::fromEnvironmentVariables());
+
+        $_SERVER['SENTRY_TRACE'] = 'not-a-valid-trace';
+        $this->assertNull(PropagationContext::fromEnvironmentVariables());
     }
 }

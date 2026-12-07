@@ -987,6 +987,78 @@ final class SentrySdkTest extends TestCase
         $this->assertSame($globalScope, SentrySdk::getIsolationScope());
     }
 
+    /**
+     * @backupGlobals enabled
+     */
+    public function testGlobalContextReadsTraceFromEnvironmentVariables(): void
+    {
+        $_SERVER['SENTRY_TRACE'] = '771a43a4192642f0b136d5159a501700-1234567890abcdef-1';
+        $_SERVER['SENTRY_BAGGAGE'] = 'sentry-trace_id=771a43a4192642f0b136d5159a501700';
+
+        SentrySdk::init(new Client(new Options(), StubTransport::getInstance()));
+
+        $propagationContext = SentrySdk::getIsolationScope()->getPropagationContext();
+
+        $this->assertSame('771a43a4192642f0b136d5159a501700', (string) $propagationContext->getTraceId());
+        $this->assertSame('1234567890abcdef', (string) $propagationContext->getParentSpanId());
+        $this->assertTrue($propagationContext->getParentSampled());
+        $this->assertNotNull($propagationContext->getDynamicSamplingContext());
+        $this->assertSame('771a43a4192642f0b136d5159a501700', $propagationContext->getDynamicSamplingContext()->get('trace_id'));
+    }
+
+    /**
+     * @backupGlobals enabled
+     */
+    public function testGlobalContextAppliesStrictTraceContinuationWhenClientBoundAfterGetClientCheck(): void
+    {
+        $_SERVER['SENTRY_TRACE'] = '771a43a4192642f0b136d5159a501700-1234567890abcdef-1';
+        $_SERVER['SENTRY_BAGGAGE'] = 'sentry-trace_id=771a43a4192642f0b136d5159a501700,sentry-org_id=2';
+
+        SentrySdk::init(new NoOpClient());
+
+        // Simulates framework bootstrap (e.g. sentry-laravel) checking getClient() before binding the client on GlobalScope.
+        $this->assertInstanceOf(NoOpClient::class, SentrySdk::getClient());
+
+        SentrySdk::getGlobalScope()->setClient(new Client(new Options([
+            'strict_trace_continuation' => true,
+            'org_id' => 1,
+        ]), StubTransport::getInstance()));
+
+        $propagationContext = SentrySdk::getIsolationScope()->getPropagationContext();
+
+        $this->assertNotSame('771a43a4192642f0b136d5159a501700', (string) $propagationContext->getTraceId());
+        $this->assertNull($propagationContext->getParentSpanId());
+        $this->assertNull($propagationContext->getDynamicSamplingContext());
+    }
+
+    /**
+     * @backupGlobals enabled
+     */
+    public function testStartContextDoesNotInheritStartupEnvironmentTrace(): void
+    {
+        $_SERVER['SENTRY_TRACE'] = '771a43a4192642f0b136d5159a501700-1234567890abcdef-1';
+        $_SERVER['SENTRY_BAGGAGE'] = 'sentry-trace_id=771a43a4192642f0b136d5159a501700';
+
+        SentrySdk::init(new Client(new Options(['traces_sample_rate' => 1.0]), StubTransport::getInstance()));
+
+        $this->assertSame(
+            '771a43a4192642f0b136d5159a501700',
+            (string) SentrySdk::getIsolationScope()->getPropagationContext()->getTraceId()
+        );
+
+        SentrySdk::withContext(function (): void {
+            $contextPropagation = SentrySdk::getIsolationScope()->getPropagationContext();
+
+            $this->assertNotSame('771a43a4192642f0b136d5159a501700', (string) $contextPropagation->getTraceId());
+            $this->assertNull($contextPropagation->getParentSpanId());
+
+            $transaction = startTransaction(TransactionContext::make()->setName('GET /worker-request'));
+
+            $this->assertNotSame('771a43a4192642f0b136d5159a501700', (string) $transaction->getTraceId());
+            $this->assertNull($transaction->getParentSpanId());
+        });
+    }
+
     private function getCurrentScopeTraceparent(): string
     {
         $traceparent = '';
