@@ -375,7 +375,9 @@ final class ErrorHandler
                 $errorAsException = new \ErrorException(self::ERROR_LEVELS_DESCRIPTION[$level] . ': ' . $message, 0, $level, $file, $line);
             }
 
-            $backtrace = $this->cleanBacktraceFromErrorHandlerFrames($errorAsException->getTrace(), $errorAsException->getFile(), $errorAsException->getLine());
+            /** @var list<StacktraceFrame> $trace */
+            $trace = $errorAsException->getTrace();
+            $backtrace = $this->cleanBacktraceFromErrorHandlerFrames($trace, $errorAsException->getFile(), $errorAsException->getLine());
 
             $this->exceptionReflection->setValue($errorAsException, $backtrace);
 
