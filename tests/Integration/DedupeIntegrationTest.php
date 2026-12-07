@@ -12,6 +12,7 @@ use Sentry\SentrySdk;
 use Sentry\Tests\StubLogger;
 use Sentry\Tests\StubTransport;
 use Sentry\Tracing\TransactionContext;
+
 use function Sentry\captureException;
 use function Sentry\captureMessage;
 use function Sentry\startTransaction;
