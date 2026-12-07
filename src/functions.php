@@ -512,8 +512,11 @@ function profiler(): Profiles
 /**
  * Adds a feature flag evaluation to the current scope.
  * When invoked repeatedly for the same name, the most recent value is used.
+ * Non-boolean values are ignored.
+ *
+ * @param bool $result The boolean evaluation result
  */
-function addFeatureFlag(string $name, bool $result): void
+function addFeatureFlag(string $name, $result): void
 {
     SentrySdk::getIsolationScope()->addFeatureFlag($name, $result);
 }
