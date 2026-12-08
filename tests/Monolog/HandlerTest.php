@@ -58,8 +58,8 @@ final class HandlerTest extends TestCase
 
         $handler = new Handler(new Hub($client, new Scope()), Logger::DEBUG, false);
 
-        $this->assertFalse($handler->handle(RecordFactory::create('foo bar', Logger::WARNING, 'channel.foo', ['sentry' => false], [])));
-        $this->assertFalse($handler->handle(RecordFactory::create('foo bar', Logger::ERROR, 'channel.foo', ['exception' => new \RuntimeException('boom'), 'sentry' => false], [])));
+        $this->assertFalse($handler->handle(RecordFactory::create('foo bar', Logger::WARNING, 'channel.foo', ['sentry_ignore' => true], [])));
+        $this->assertFalse($handler->handle(RecordFactory::create('foo bar', Logger::ERROR, 'channel.foo', ['exception' => new \RuntimeException('boom'), 'sentry_ignore' => true], [])));
     }
 
     public static function handleDataProvider(): iterable

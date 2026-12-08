@@ -58,7 +58,8 @@ final class Handler extends AbstractProcessingHandler
      */
     public function handle($record): bool
     {
-        if (self::isSentryIssueDisabled($this->getArrayFieldFromRecord($record, 'context'))) {
+        /** @phpstan-ignore-next-line */
+        if (!$this->isHandling($record) || self::isSentryIssueDisabled($record)) {
             return false;
         }
 
@@ -100,20 +101,6 @@ final class Handler extends AbstractProcessingHandler
 
             $this->hub->captureEvent($event, $hint);
         });
-    }
-
-    /**
-     * @param array<string, mixed>|LogRecord $record
-     *
-     * @return mixed[]
-     */
-    private function getArrayFieldFromRecord($record, string $field): array
-    {
-        if (isset($record[$field]) && \is_array($record[$field])) {
-            return $record[$field];
-        }
-
-        return [];
     }
 
     /**

@@ -687,6 +687,12 @@ count = 2
 [[issues]]
 file = "src/Monolog/Handler.php"
 code = "possibly-invalid-argument"
+message = 'Possible argument type mismatch for argument #1 of `Monolog\Handler\AbstractHandler::isHandling`: expected `Monolog\LogRecord`, but possibly received `Monolog\LogRecord|array<string, mixed>`.'
+count = 1
+
+[[issues]]
+file = "src/Monolog/Handler.php"
+code = "possibly-invalid-argument"
 message = 'Possible argument type mismatch for argument #1 of `Monolog\Handler\AbstractProcessingHandler::handle`: expected `Monolog\LogRecord`, but possibly received `Monolog\LogRecord|array<string, mixed>`.'
 count = 1
 

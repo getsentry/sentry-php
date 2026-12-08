@@ -152,18 +152,18 @@ final class LogToSentryIssueHandlerTest extends TestCase
             ->method('captureEvent');
 
         $handler = new LogToSentryIssueHandler(new Hub($client, new Scope()), Logger::DEBUG, false);
-        $record = RecordFactory::create('foo bar', Logger::WARNING, 'channel.foo', ['sentry' => false], []);
+        $record = RecordFactory::create('foo bar', Logger::WARNING, 'channel.foo', ['sentry_ignore' => true], []);
 
         $this->assertTrue($handler->isHandling($record));
         $this->assertFalse($handler->handle($record));
     }
 
     /**
-     * @dataProvider nonFalseSentryContextValueDataProvider
+     * @dataProvider nonTrueSentryIgnoreContextValueDataProvider
      *
      * @param mixed $value
      */
-    public function testHandleCapturesRecordsWhenSentryContextIsNotFalse($value): void
+    public function testHandleCapturesRecordsWhenSentryIgnoreContextIsNotTrue($value): void
     {
         /** @var ClientInterface&MockObject $client */
         $client = $this->createMock(ClientInterface::class);
@@ -171,7 +171,7 @@ final class LogToSentryIssueHandlerTest extends TestCase
             ->method('captureEvent');
 
         $handler = new LogToSentryIssueHandler(new Hub($client, new Scope()), Logger::DEBUG, false);
-        $record = RecordFactory::create('foo bar', Logger::WARNING, 'channel.foo', ['sentry' => $value], []);
+        $record = RecordFactory::create('foo bar', Logger::WARNING, 'channel.foo', ['sentry_ignore' => $value], []);
 
         $this->assertTrue($handler->handle($record));
     }
@@ -179,13 +179,15 @@ final class LogToSentryIssueHandlerTest extends TestCase
     /**
      * @return iterable<array{mixed}>
      */
-    public static function nonFalseSentryContextValueDataProvider(): iterable
+    public static function nonTrueSentryIgnoreContextValueDataProvider(): iterable
     {
-        yield [true];
+        yield [false];
         yield [null];
+        yield [1];
+        yield ['1'];
+        yield ['true'];
         yield [0];
         yield [''];
-        yield ['false'];
     }
 
     public function testRecordWithSentryDisabledIsStillRecordedAsBreadcrumb(): void
@@ -201,8 +203,8 @@ final class LogToSentryIssueHandlerTest extends TestCase
             new BreadcrumbHandler($hub),
         ]);
 
-        $logger->warning('ignored warning', ['sentry' => false]);
-        $logger->error('ignored exception', ['exception' => new \RuntimeException('boom'), 'sentry' => false]);
+        $logger->warning('ignored warning', ['sentry_ignore' => true]);
+        $logger->error('ignored exception', ['exception' => new \RuntimeException('boom'), 'sentry_ignore' => true]);
 
         $this->assertCount(0, StubTransport::$events);
 

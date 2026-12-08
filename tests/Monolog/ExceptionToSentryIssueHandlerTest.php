@@ -166,7 +166,7 @@ final class ExceptionToSentryIssueHandlerTest extends TestCase
             'channel.foo',
             [
                 'exception' => new \RuntimeException('boom'),
-                'sentry' => false,
+                'sentry_ignore' => true,
             ],
             []
         );

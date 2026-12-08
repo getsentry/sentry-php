@@ -50,12 +50,8 @@ class LogToSentryIssueHandler extends AbstractProcessingHandler
      */
     public function handle($record): bool
     {
-        if (self::isSentryIssueDisabled($this->getArrayFieldFromRecord($record, 'context'))) {
-            return false;
-        }
-
         /** @phpstan-ignore-next-line */
-        if (!$this->isHandling($record) || $this->hasThrowable($record)) {
+        if (!$this->isHandling($record) || self::isSentryIssueDisabled($record) || $this->hasThrowable($record)) {
             return false;
         }
 

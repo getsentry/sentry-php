@@ -40,10 +40,8 @@ class ExceptionToSentryIssueHandler extends AbstractProcessingHandler
      */
     public function handle($record): bool
     {
-        $exception = $this->getExceptionFromRecord($record);
-
         /** @phpstan-ignore-next-line */
-        if ($exception === null || !$this->isHandling($record) || self::isSentryIssueDisabled($this->getContextFromRecord($record))) {
+        if (!$this->isHandling($record) || self::isSentryIssueDisabled($record) || $this->getExceptionFromRecord($record) === null) {
             return false;
         }
 
