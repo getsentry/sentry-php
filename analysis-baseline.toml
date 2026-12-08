@@ -289,12 +289,6 @@ message = 'Argument #2 of method `Sentry\Integration\FrameContextifierIntegratio
 count = 1
 
 [[issues]]
-file = "src/Integration/FrameContextifierIntegration.php"
-code = "possibly-null-argument"
-message = 'Argument #2 of method `Sentry\Integration\FrameContextifierIntegration::getSourceCodeExcerpt` is possibly `null`, but parameter type `string` does not accept it.'
-count = 1
-
-[[issues]]
 file = "src/Integration/IntegrationRegistry.php"
 code = "impossible-condition"
 message = "This condition (type `false`) will always evaluate to false."
