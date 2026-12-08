@@ -59,8 +59,11 @@ class HttpClient implements HttpClientInterface
             \extension_loaded('zlib')
             && $options->isHttpCompressionEnabled()
         ) {
-            $requestData = gzcompress($requestData, -1, \ZLIB_ENCODING_GZIP);
-            $requestHeaders[] = 'Content-Encoding: gzip';
+            $compressedRequestData = gzcompress($requestData, -1, \ZLIB_ENCODING_GZIP);
+            if ($compressedRequestData !== false) {
+                $requestData = $compressedRequestData;
+                $requestHeaders[] = 'Content-Encoding: gzip';
+            }
         }
 
         $responseHeaders = [];

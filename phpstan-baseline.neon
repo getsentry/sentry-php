@@ -13,12 +13,6 @@ parameters:
 			path: src/HttpClient/HttpClient.php
 
 		-
-			message: '#^Parameter \#3 \$value of function curl_setopt expects array\|string, string\|false given\.$#'
-			identifier: argument.type
-			count: 1
-			path: src/HttpClient/HttpClient.php
-
-		-
 			message: '#^Parameter \#3 \$value of function curl_setopt expects non\-empty\-string, string given\.$#'
 			identifier: argument.type
 			count: 2
