@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Sentry\State;
 
-use Sentry\Breadcrumb;
 use Sentry\ClientInterface;
 use Sentry\NoOpClient;
 use Sentry\UserDataBag;
@@ -54,16 +53,6 @@ abstract class Scope
     public function getUser(): ?UserDataBag
     {
         return $this->scopeData->getUser();
-    }
-
-    /**
-     * Gets the breadcrumbs.
-     *
-     * @return Breadcrumb[]
-     */
-    public function getBreadcrumbs(): array
-    {
-        return $this->scopeData->getBreadcrumbs();
     }
 
     public static function registerExternalPropagationContext(callable $callback): void

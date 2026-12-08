@@ -129,6 +129,8 @@ The following changed along with it:
 
 - **`Scope::applyToEvent()`** - Has been removed, the client applies the global and the isolation scope to the events it captures
 
+- **Breadcrumbs** - `addBreadcrumb()`, `clearBreadcrumbs()` and `getBreadcrumbs()` are only available on `IsolationScope`, not `GlobalScope`. `IsolationScope::addBreadcrumb()` now applies the client's `before_breadcrumb` callback and `max_breadcrumbs` option
+
 - **`DynamicSamplingContext::fromOptions()`** - Takes an `IsolationScope` instead of a `Scope`
 
 - **`ClientInterface`** - `captureMessage()`, `captureException()`, `captureLastError()` and `captureEvent()` take an `IsolationScope` instead of a `Scope`. Custom implementations of the interface have to change their method signatures accordingly
