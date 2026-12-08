@@ -18,6 +18,7 @@ use Sentry\State\Scope;
 class ExceptionToSentryIssueHandler extends AbstractProcessingHandler
 {
     use CompatibilityProcessingHandlerTrait;
+    use SentryContextFlagTrait;
 
     /**
      * @var HubInterface
@@ -39,10 +40,8 @@ class ExceptionToSentryIssueHandler extends AbstractProcessingHandler
      */
     public function handle($record): bool
     {
-        $exception = $this->getExceptionFromRecord($record);
-
         /** @phpstan-ignore-next-line */
-        if ($exception === null || !$this->isHandling($record)) {
+        if (!$this->isHandling($record) || self::isSentryIssueDisabled($record) || $this->getExceptionFromRecord($record) === null) {
             return false;
         }
 
