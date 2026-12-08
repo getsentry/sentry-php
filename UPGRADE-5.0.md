@@ -8,7 +8,7 @@ This guide provides details on how to upgrade from SDK version 4.x to 5.0.
 
 The deprecated `Sentry\Monolog\Handler` class has been removed.
 
-Use `Sentry\Monolog\LogsHandler` to capture Monolog records as Sentry logs:
+Use `Sentry\Monolog\LogsHandler` to capture Monolog records as Sentry logs. Because `LogsHandler` intentionally skips records containing a `\Throwable` in `context['exception']`, pair it with `Sentry\Monolog\ExceptionToSentryIssueHandler` if you also want logged exceptions captured as Sentry issues:
 
 ```php
 \Sentry\init([
@@ -16,9 +16,10 @@ Use `Sentry\Monolog\LogsHandler` to capture Monolog records as Sentry logs:
 ]);
 
 $logger->pushHandler(new \Sentry\Monolog\LogsHandler());
+$logger->pushHandler(new \Sentry\Monolog\ExceptionToSentryIssueHandler());
 ```
 
-To continue sending Monolog records to Sentry issues instead, use `Sentry\Monolog\LogToSentryIssueHandler` for log messages or `Sentry\Monolog\ExceptionToSentryIssueHandler` for exceptions.
+To continue sending Monolog log messages to Sentry issues instead of Sentry logs, use `Sentry\Monolog\LogToSentryIssueHandler` alongside `Sentry\Monolog\ExceptionToSentryIssueHandler` (like `LogsHandler`, `LogToSentryIssueHandler` skips records with a `\Throwable` in `context['exception']`).
 
 ### Monolog Handlers No Longer Accept A Hub
 

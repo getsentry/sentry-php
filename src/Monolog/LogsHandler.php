@@ -7,6 +7,7 @@ namespace Sentry\Monolog;
 use Monolog\Formatter\FormatterInterface;
 use Monolog\Formatter\LineFormatter;
 use Monolog\Handler\HandlerInterface;
+use Monolog\Logger;
 use Monolog\LogRecord;
 use Sentry\Logs\LogLevel;
 use Sentry\Logs\Logs;
@@ -39,12 +40,18 @@ class LogsHandler implements HandlerInterface
     /**
      * Creates a new Monolog handler that converts Monolog logs to Sentry logs.
      *
-     * @param LogLevel|\Monolog\Level|int|null $logLevel       the minimum logging level at which this handler will be triggered and collects the logs
-     * @param bool                             $bubble         whether the messages that are handled can bubble up the stack or not
-     * @param bool                             $includeChannel whether to include the channel name as an attribute in the Sentry logs
+     * @param LogLevel|\Monolog\Level|int|string|null $logLevel       the minimum logging level at which this handler will be triggered and collects the logs
+     * @param bool                                    $bubble         whether the messages that are handled can bubble up the stack or not
+     * @param bool                                    $includeChannel whether to include the channel name as an attribute in the Sentry logs
+     *
+     * @phpstan-param LogLevel|\Monolog\Level|value-of<\Monolog\Level::VALUES>|value-of<\Monolog\Level::NAMES>|\Psr\Log\LogLevel::*|null $logLevel
      */
     public function __construct($logLevel = null, bool $bubble = true, bool $includeChannel = false)
     {
+        if (\is_string($logLevel)) {
+            $logLevel = Logger::toMonologLevel($logLevel);
+        }
+
         $this->logLevel = $logLevel ?? LogLevel::debug();
         $this->bubble = $bubble;
         $this->includeChannel = $includeChannel;
