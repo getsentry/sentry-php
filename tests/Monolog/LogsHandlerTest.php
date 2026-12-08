@@ -7,6 +7,7 @@ namespace Sentry\Tests\Monolog;
 use Monolog\Level;
 use Monolog\Logger;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\InvalidArgumentException;
 use Psr\Log\LogLevel as PsrLogLevel;
 use Sentry\ClientBuilder;
 use Sentry\Logs\Log;
@@ -114,6 +115,14 @@ final class LogsHandlerTest extends TestCase
         }
     }
 
+    public function testInvalidStringThresholdThrowsInvalidArgumentException(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+
+        /** @phpstan-ignore argument.type */
+        new LogsHandler('invalid-level');
+    }
+
     public function testSkipsRecordsContainingThrowableExceptionContext(): void
     {
         $handler = new LogsHandler(LogLevel::debug(), false);
@@ -126,6 +135,22 @@ final class LogsHandlerTest extends TestCase
             []
         )));
         $this->assertSame([], Logs::getInstance()->aggregator()->all());
+    }
+
+    public function testAppliesMonologProcessors(): void
+    {
+        $handler = new LogsHandler();
+        $handler->pushProcessor(static function ($record) {
+            $record['extra'] = array_merge($record['extra'], ['processed' => 'yes']);
+
+            return $record;
+        });
+
+        $handler->handle(RecordFactory::create('Processed log', Logger::INFO, 'channel.foo', [], []));
+
+        $logs = Logs::getInstance()->aggregator()->all();
+        $this->assertCount(1, $logs);
+        $this->assertSame('yes', $logs[0]->attributes()->toSimpleArray()['processed'] ?? null);
     }
 
     public function testLogsHandlerDestructor(): void
@@ -582,6 +607,20 @@ final class LogsHandlerTest extends TestCase
             Logger::ERROR,
             1,
             LogLevel::error(),
+        ];
+
+        yield 'Numeric string 300 drops INFO' => [
+            '300',
+            Logger::INFO,
+            0,
+            null,
+        ];
+
+        yield 'Numeric string 300 keeps WARNING' => [
+            '300',
+            Logger::WARNING,
+            1,
+            LogLevel::warn(),
         ];
     }
 }
