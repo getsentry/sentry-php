@@ -117,6 +117,10 @@ final class LogsHandlerTest extends TestCase
 
     public function testInvalidStringThresholdThrowsInvalidArgumentException(): void
     {
+        if (Logger::API < 2) {
+            $this->markTestSkipped('Monolog 1.x does not validate unknown log level strings.');
+        }
+
         $this->expectException(InvalidArgumentException::class);
 
         /** @phpstan-ignore argument.type */

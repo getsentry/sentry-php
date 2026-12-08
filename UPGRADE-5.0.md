@@ -35,9 +35,9 @@ $logger->pushHandler(new \Sentry\Monolog\BreadcrumbHandler());
 $logger->pushHandler(new \Sentry\Monolog\LogToSentryIssueHandler(\Monolog\Level::Error));
 ```
 
-### Minimum Monolog Version Raised To 1.7
+### Minimum Monolog Version Raised To 1.11
 
-Using the Monolog handlers (including `Sentry\Monolog\LogsHandler`, which now extends `Monolog\Handler\AbstractProcessingHandler`) requires `monolog/monolog` `^1.7|^2.0|^3.0` instead of `^1.6|^2.0|^3.0`.
+Using the Monolog handlers (including `Sentry\Monolog\LogsHandler`, which now extends `Monolog\Handler\AbstractProcessingHandler`) requires `monolog/monolog` `^1.11|^2.0|^3.0` instead of `^1.6|^2.0|^3.0`.
 
 ### Hub APIs Removed
 
