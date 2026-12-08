@@ -17,17 +17,11 @@ use Sentry\UserDataBag;
 /**
  * The scope holds data that should implicitly be sent with Sentry events. It
  * can hold context data, extra parameters, level overrides, fingerprints etc.
+ *
+ * @internal
  */
 abstract class MutableScope extends Scope
 {
-    /**
-     * Returns the client bound to this scope.
-     */
-    public function getClient(): ClientInterface
-    {
-        return $this->scopeData->getClient();
-    }
-
     /**
      * Sets the client bound to this scope.
      *
@@ -260,12 +254,16 @@ abstract class MutableScope extends Scope
     }
 
     /**
-     * Clears event payload data from the scope. The client binding and last
-     * event ID are preserved.
+     * Clears event payload data from the scope. The client binding and event
+     * processors are preserved.
+     *
+     * @return $this
      */
-    public function clear(): void
+    public function clear(): self
     {
         $this->scopeData->clear();
+
+        return $this;
     }
 
     public function __clone()

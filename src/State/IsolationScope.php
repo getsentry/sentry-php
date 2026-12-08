@@ -55,13 +55,17 @@ class IsolationScope extends MutableScope
     }
 
     /**
-     * Clears event payload data from the scope. The client binding and last
-     * event ID are preserved.
+     * Clears event payload data and the active span from the scope. The client
+     * binding and event processors are preserved.
+     *
+     * @return $this
      */
-    public function clear(): void
+    public function clear(): MutableScope
     {
         parent::clear();
         $this->span = null;
+
+        return $this;
     }
 
     /**
