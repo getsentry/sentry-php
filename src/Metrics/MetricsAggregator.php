@@ -142,6 +142,10 @@ final class MetricsAggregator
                     return;
                 }
             } catch (\Throwable $exception) {
+                if (SentrySdk::isCancellation($exception)) {
+                    throw $exception;
+                }
+
                 $client->getOptions()->getLoggerOrNullLogger()->error(\sprintf('The "before_send_metric" callback failed with exception: "%s".', $exception->getMessage()));
                 ClientReportAggregator::getInstance()->add(DataCategory::metric(), Reason::beforeSend(), 1);
 

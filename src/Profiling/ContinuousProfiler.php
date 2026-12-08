@@ -509,6 +509,10 @@ final class ContinuousProfiler
                 $client->captureEvent(Event::createProfileChunk()->setProfileChunk($profileChunk));
             }
         } catch (\Throwable $exception) {
+            if (SentrySdk::isCancellation($exception)) {
+                throw $exception;
+            }
+
             $client->getOptions()->getLoggerOrNullLogger()->error('Failed to send the profile chunks.', ['exception' => $exception]);
         }
     }

@@ -8,6 +8,7 @@ use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Sentry\ErrorHandler;
 use Sentry\Profiling\Profiles;
+use Sentry\SentrySdk;
 use Sentry\Tracing\PropagationContext;
 
 /**
@@ -155,6 +156,10 @@ final class RuntimeContextManager
         try {
             $runtimeContext->getLogsAggregator()->flush($hub);
         } catch (\Throwable $exception) {
+            if (SentrySdk::isCancellation($exception)) {
+                throw $exception;
+            }
+
             $logger->error('Failed to flush logs while ending a runtime context.', [
                 'exception' => $exception,
                 'runtime_context_id' => $runtimeContext->getId(),
@@ -165,6 +170,10 @@ final class RuntimeContextManager
         try {
             $runtimeContext->getMetricsAggregator()->flush($hub);
         } catch (\Throwable $exception) {
+            if (SentrySdk::isCancellation($exception)) {
+                throw $exception;
+            }
+
             $logger->error('Failed to flush trace metrics while ending a runtime context.', [
                 'exception' => $exception,
                 'runtime_context_id' => $runtimeContext->getId(),
@@ -181,6 +190,10 @@ final class RuntimeContextManager
         try {
             $client->flush($timeout);
         } catch (\Throwable $exception) {
+            if (SentrySdk::isCancellation($exception)) {
+                throw $exception;
+            }
+
             $logger->error('Failed to flush the client transport while ending a runtime context.', [
                 'exception' => $exception,
                 'runtime_context_id' => $runtimeContext->getId(),

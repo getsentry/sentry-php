@@ -12,6 +12,7 @@ use Sentry\Event;
 use Sentry\HttpClient\HttpClientInterface;
 use Sentry\HttpClient\Request;
 use Sentry\Options;
+use Sentry\SentrySdk;
 use Sentry\Serializer\PayloadSerializerInterface;
 use Sentry\Spotlight\SpotlightClient;
 
@@ -134,6 +135,10 @@ class HttpTransport implements TransportInterface
         try {
             $payload = $this->payloadSerializer->serialize($event);
         } catch (\Throwable $exception) {
+            if (SentrySdk::isCancellation($exception)) {
+                throw $exception;
+            }
+
             $this->logger->error(
                 \sprintf('Failed to serialize %s. Reason: "%s".', $eventDescription, $exception->getMessage()),
                 ['exception' => $exception, 'event' => $event]
@@ -150,6 +155,10 @@ class HttpTransport implements TransportInterface
         try {
             $response = $this->httpClient->sendRequest($request, $this->options);
         } catch (\Throwable $exception) {
+            if (SentrySdk::isCancellation($exception)) {
+                throw $exception;
+            }
+
             $this->logger->error(
                 \sprintf('Failed to send %s to %s. Reason: "%s".', $eventDescription, $targetDescription, $exception->getMessage()),
                 ['exception' => $exception, 'event' => $event]
@@ -241,6 +250,10 @@ class HttpTransport implements TransportInterface
                 );
             }
         } catch (\Throwable $exception) {
+            if (SentrySdk::isCancellation($exception)) {
+                throw $exception;
+            }
+
             $this->logger->info(
                 \sprintf('Failed to send the event to Spotlight. Reason: "%s".', $exception->getMessage()),
                 ['exception' => $exception, 'event' => $event]

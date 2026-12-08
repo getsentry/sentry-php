@@ -10,6 +10,7 @@ use Sentry\Event;
 use Sentry\EventHint;
 use Sentry\EventType;
 use Sentry\Options;
+use Sentry\SentrySdk;
 use Sentry\Severity;
 use Sentry\Tracing\DynamicSamplingContext;
 use Sentry\Tracing\PropagationContext;
@@ -264,6 +265,10 @@ class Scope
         try {
             $resolvedUser = $userResolver();
         } catch (\Throwable $exception) {
+            if (SentrySdk::isCancellation($exception)) {
+                throw $exception;
+            }
+
             $resolvedUser = null;
         } finally {
             $this->userResolver = $userResolver;
@@ -466,6 +471,10 @@ class Scope
         try {
             $context = $callback();
         } catch (\Throwable $exception) {
+            if (SentrySdk::isCancellation($exception)) {
+                throw $exception;
+            }
+
             return null;
         }
 
@@ -618,6 +627,10 @@ class Scope
             try {
                 $event = $processor($event, $hint);
             } catch (\Throwable $exception) {
+                if (SentrySdk::isCancellation($exception)) {
+                    throw $exception;
+                }
+
                 if ($options !== null) {
                     $options->getLoggerOrNullLogger()->error(\sprintf('The event processor failed with exception: "%s".', $exception->getMessage()));
                 }

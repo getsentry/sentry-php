@@ -186,6 +186,10 @@ final class FrameContextifierIntegration implements IntegrationInterface
 
             $this->excerptCache[$cacheKey] = $frame;
         } catch (\Throwable $exception) {
+            if (SentrySdk::isCancellation($exception)) {
+                throw $exception;
+            }
+
             $this->logger->warning(
                 \sprintf('Failed to get the source code excerpt for the file "%s".', $filePath),
                 ['exception' => $exception]

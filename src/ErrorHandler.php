@@ -381,7 +381,7 @@ final class ErrorHandler
 
             $this->exceptionReflection->setValue($errorAsException, $backtrace);
 
-            $this->invokeListeners($this->errorListeners, $errorAsException);
+            $this->invokeListeners($this->errorListeners, $errorAsException, true);
         }
 
         if ($this->previousErrorHandler !== null) {
@@ -603,12 +603,16 @@ final class ErrorHandler
      * @param callable[] $listeners The array of listeners to be called
      * @param \Throwable $throwable The exception to be passed onto listeners
      */
-    private function invokeListeners(array $listeners, \Throwable $throwable): void
+    private function invokeListeners(array $listeners, \Throwable $throwable, bool $propagateCancellation = false): void
     {
         foreach ($listeners as $listener) {
             try {
                 $listener($throwable);
             } catch (\Throwable $exception) {
+                if ($propagateCancellation && SentrySdk::isCancellation($exception)) {
+                    throw $exception;
+                }
+
                 // Do nothing as this should be as transparent as possible
             }
         }

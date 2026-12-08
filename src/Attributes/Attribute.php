@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Sentry\Attributes;
 
+use Sentry\SentrySdk;
 use Sentry\Serializer\SerializableInterface;
 use Sentry\Util\JSON;
 
@@ -90,6 +91,10 @@ class Attribute
             try {
                 return new self(JSON::encode($value->toSentry()), 'string');
             } catch (\Throwable $e) {
+                if (SentrySdk::isCancellation($e)) {
+                    throw $e;
+                }
+
                 // Ignore the exception and continue trying other methods
             }
         }
@@ -101,6 +106,10 @@ class Attribute
         try {
             return new self(JSON::encode($value), 'string');
         } catch (\Throwable $e) {
+            if (SentrySdk::isCancellation($e)) {
+                throw $e;
+            }
+
             // Ignore the exception
         }
 
