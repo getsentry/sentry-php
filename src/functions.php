@@ -32,21 +32,23 @@ use Sentry\Transport\TransportInterface;
  *     before_send?: callable,
  *     before_send_check_in?: callable,
  *     before_send_log?: callable,
+ *     before_send_metric?: callable,
  *     before_send_transaction?: callable,
  *     capture_silenced_errors?: bool,
+ *     class_serializers?: array<string, callable>,
  *     data_collection?: DataCollection\DataCollectionOptions|array{
  *         user_info?: bool,
- *         cookies?: array{mode?: "off"|"denyList"|"allowList", terms?: array<string>},
+ *         cookies?: DataCollection\KeyValueCollectionBehavior|array{mode?: "off"|"denyList"|"allowList", terms?: array<string>},
  *         http_headers?: array{mode?: "off"|"denyList"|"allowList", terms?: array<string>}|array{
- *             request?: array{mode?: "off"|"denyList"|"allowList", terms?: array<string>},
- *             response?: array{mode?: "off"|"denyList"|"allowList", terms?: array<string>},
+ *             request?: DataCollection\KeyValueCollectionBehavior|array{mode?: "off"|"denyList"|"allowList", terms?: array<string>},
+ *             response?: DataCollection\KeyValueCollectionBehavior|array{mode?: "off"|"denyList"|"allowList", terms?: array<string>},
  *         },
  *         http_bodies?: array<"incomingRequest"|"outgoingRequest"|"incomingResponse"|"outgoingResponse">|DataCollection\HttpMessageType[],
- *         url_query_params?: array{mode?: "off"|"denyList"|"allowList", terms?: array<string>},
+ *         url_query_params?: DataCollection\KeyValueCollectionBehavior|array{mode?: "off"|"denyList"|"allowList", terms?: array<string>},
  *         gen_ai?: array{inputs?: bool, outputs?: bool},
  *         database_query_data?: bool,
  *         queues?: bool,
- *         stack_frame_variables?: bool|array{mode?: "off"|"denyList"|"allowList", terms?: array<string>},
+ *         stack_frame_variables?: bool|DataCollection\KeyValueCollectionBehavior|array{mode?: "off"|"denyList"|"allowList", terms?: array<string>},
  *         frame_context_lines?: int,
  *     },
  *     default_integrations?: bool,
@@ -56,22 +58,23 @@ use Sentry\Transport\TransportInterface;
  *     http_client?: HttpClientInterface|null,
  *     http_compression?: bool,
  *     http_connect_timeout?: int|float,
+ *     http_enable_curl_share_handle?: bool,
  *     http_proxy?: string|null,
  *     http_proxy_authentication?: string|null,
+ *     http_ssl_native_ca?: bool,
  *     http_ssl_verify_peer?: bool,
  *     http_timeout?: int|float,
- *     http_enable_curl_share_handle?: bool,
- *     ignore_exceptions?: array<class-string>,
+ *     ignore_exceptions?: array<string>,
  *     ignore_transactions?: array<string>,
  *     in_app_exclude?: array<string>,
  *     in_app_include?: array<string>,
  *     integrations?: IntegrationInterface[]|callable(IntegrationInterface[]): IntegrationInterface[],
- *     logger?: LoggerInterface|null,
  *     log_flush_threshold?: int|null,
- *     metric_flush_threshold?: int|null,
+ *     logger?: LoggerInterface|null,
  *     max_breadcrumbs?: int,
  *     max_breadth?: int|null,
  *     max_request_body_size?: "never"|"small"|"medium"|"always",
+ *     metric_flush_threshold?: int|null,
  *     org_id?: int|null,
  *     prefixes?: array<string>,
  *     profile_lifecycle?: "manual"|"trace",
@@ -81,12 +84,11 @@ use Sentry\Transport\TransportInterface;
  *     profiles_sampler?: callable|null,
  *     release?: string|null,
  *     sample_rate?: float|int,
- *     send_attempts?: int,
  *     send_client_reports?: bool,
  *     server_name?: string,
- *     spotlight?: bool,
+ *     spotlight?: bool|string|null,
  *     strict_trace_continuation?: bool,
- *     tags?: array<string>,
+ *     tags?: array<string, string>,
  *     trace_ignore_status_codes?: array<int|array{int, int}>,
  *     trace_propagation_targets?: array<string>|null,
  *     traces_sample_rate?: float|int|null,
@@ -101,16 +103,25 @@ function init(array $options = []): void
     SentrySdk::init($client);
 }
 
+/**
+ * Gets the process-global scope.
+ */
 function getGlobalScope(): GlobalScope
 {
     return SentrySdk::getGlobalScope();
 }
 
+/**
+ * Gets the current isolation scope.
+ */
 function getIsolationScope(): IsolationScope
 {
     return SentrySdk::getIsolationScope();
 }
 
+/**
+ * Gets the active client for the current isolation scope, falling back to the global scope.
+ */
 function getClient(): ClientInterface
 {
     return SentrySdk::getClient();
@@ -181,7 +192,13 @@ function captureCheckIn(string $slug, CheckInStatus $status, $duration = null, ?
  * @param callable           $callback      The callable that is going to be monitored
  * @param MonitorConfig|null $monitorConfig Configuration of the Monitor
  *
+ * @phpstan-template T
+ *
+ * @phpstan-param callable(): T $callback
+ *
  * @return mixed
+ *
+ * @phpstan-return T
  */
 function withMonitor(string $slug, callable $callback, ?MonitorConfig $monitorConfig = null)
 {
@@ -496,6 +513,9 @@ function logger(): Logs
     return Logs::getInstance();
 }
 
+/**
+ * Get the Sentry Metrics client.
+ */
 function metrics(): Metrics
 {
     return Metrics::getInstance();
