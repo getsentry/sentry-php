@@ -29,12 +29,13 @@ abstract class MutableScope extends Scope
     }
 
     /**
-     * Sets the client bound to this scope.
+     * Sets the client bound to this scope. Passing null binds a {@see NoOpClient}.
      *
      * @return $this
      */
-    public function setClient(ClientInterface $client): self
+    public function setClient(?ClientInterface $client = null): self
     {
+        $client = $client ?? new NoOpClient();
         $this->scopeData->setClient($client);
 
         if (!$client instanceof NoOpClient) {

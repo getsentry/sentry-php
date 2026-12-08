@@ -89,6 +89,22 @@ final class SentrySdkTest extends TestCase
         $this->assertSame($isolationClient, SentrySdk::getClient());
     }
 
+    public function testSettingNullClientOnIsolationScopeFallsBackToGlobalScopeClient(): void
+    {
+        $globalClient = $this->createMock(ClientInterface::class);
+        $isolationClient = $this->createMock(ClientInterface::class);
+
+        SentrySdk::init($globalClient);
+        SentrySdk::getIsolationScope()->setClient($isolationClient);
+
+        $this->assertSame($isolationClient, SentrySdk::getClient());
+
+        SentrySdk::getIsolationScope()->setClient(null);
+
+        $this->assertInstanceOf(NoOpClient::class, SentrySdk::getIsolationScope()->getClient());
+        $this->assertSame($globalClient, SentrySdk::getClient());
+    }
+
     public function testStartContextUsesSeparateIsolationScope(): void
     {
         $globalIsolationScope = SentrySdk::getIsolationScope();
@@ -111,6 +127,20 @@ final class SentrySdkTest extends TestCase
         SentrySdk::init($client);
 
         $this->assertSame($client, SentrySdk::getClient());
+    }
+
+    public function testInitWithoutClientResetsGlobalScopeClientToNoOpClient(): void
+    {
+        $client = $this->createMock(ClientInterface::class);
+
+        SentrySdk::init($client);
+
+        $this->assertSame($client, SentrySdk::getClient());
+
+        SentrySdk::init();
+
+        $this->assertInstanceOf(NoOpClient::class, SentrySdk::getClient());
+        $this->assertInstanceOf(NoOpClient::class, SentrySdk::getGlobalScope()->getClient());
     }
 
     public function testInitDoesNotResetGlobalScope(): void
