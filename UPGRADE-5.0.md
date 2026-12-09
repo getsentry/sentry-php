@@ -2,6 +2,67 @@
 
 This guide provides details on how to upgrade from SDK version 4.x to 5.0.
 
+<details>
+<summary>Upgrading with an AI coding agent? Use this prompt.</summary>
+
+```text
+Upgrade this project from version 4 to version 5 of the Sentry PHP SDK (sentry/sentry).
+
+Before you change anything, check composer.json. If the project requires sentry/sentry-laravel or
+sentry/sentry-symfony, stop and tell me: those packages decide which version of sentry/sentry is
+installed, so they have to be upgraded instead.
+
+Otherwise:
+
+1. Run `composer require "sentry/sentry:^5.0@RC"`.
+2. Read vendor/sentry/sentry/UPGRADE-5.0.md completely. It is the source of truth for every breaking
+   change. Version 5 is newer than what you know about this SDK, so do not rely on your memory of its
+   API. When the guide does not cover something, read the code in vendor/sentry/sentry/src instead of
+   guessing.
+3. Search the whole project for usages of the SDK, not only the place where \Sentry\init() is called:
+   everything from the Sentry\ namespace, the \Sentry\...() helper functions, the options passed to
+   init() (they may live in config files or environment-specific overrides), the Monolog handler
+   setup, custom integrations, event processors, and classes that implement or extend SDK types.
+4. Apply the changes from the guide to every usage you found.
+5. Run the static analysis and the tests of the project, if it has them, and fix what the upgrade
+   broke.
+
+Some changes do not cause an error, so nothing will point you to them. Check each of these explicitly:
+
+- Removed options and changed option values (such as max_request_body_size 'none' -> 'never', or
+  Spotlight URLs with a path no longer having /stream appended) are ignored or behave differently
+  without raising an error. Compare every option passed to init() with the guide.
+- The send_default_pii option is gone, and the defaults of the data_collection option collect more
+  data than before, whichever value send_default_pii had. What gets collected is a privacy decision
+  that is mine to make: apply the restrictive configuration from the guide, which is the closest to
+  the old behavior, and list what I could enable on top of it. This only applies if the project
+  does not set the data_collection option yet. If it already does, send_default_pii was already
+  ignored and the existing data_collection configuration keeps applying, so only remove
+  send_default_pii.
+- The client is never null anymore. Remove the null checks, and tell me where one of them was used
+  to detect that the SDK is not initialized.
+- Sentry\Metrics\Metrics and \Sentry\metrics() still exist, but they are a different API now. Code
+  that calls them still has to be migrated.
+- Scope data that is set before startContext() or withContext() is no longer inherited by the
+  context. If this project runs long-lived workers (FrankenPHP, RoadRunner, Swoole, queue workers),
+  move the data that should apply to every request or job to the global scope.
+- Event processors no longer run for check-ins, logs and metrics. If one of them filters or scrubs
+  that data, move the logic to before_send_check_in, before_send_log or before_send_metric.
+- Sentry\Monolog\LogsHandler and Sentry\Monolog\LogToSentryIssueHandler skip records that contain a
+  Throwable in context['exception']. When replacing the removed Sentry\Monolog\Handler, pair them
+  with Sentry\Monolog\ExceptionToSentryIssueHandler so logged exceptions are not silently dropped.
+- Do not pass SentrySdk::getIsolationScope() into long-lived factories or middleware such as
+  GuzzleTracingMiddleware::trace(), as that pins a single scope across requests; omit the argument
+  so the active isolation scope is resolved per request.
+
+When you are done, give me a summary of what you changed and a separate list of what I have to
+decide or check myself. Include the changes that affect what shows up in Sentry: transactions with
+a 404 status are no longer sent, error events can get a different transaction name, and logs carry
+a span_id instead of the sentry.trace.parent_span_id attribute.
+```
+
+</details>
+
 ## Breaking Changes
 
 ### Deprecated Monolog Handler Removed
@@ -70,7 +131,7 @@ Use `SentrySdk::getClient()` or `\Sentry\getClient()` for the active client, `Se
 
 Use `configureIsolationScope()` to mutate the current isolation scope, `withIsolationScope()` to run code with a temporary forked scope, and `startTransaction()` to start manual tracing instrumentation.
 
-`SentrySdk::init()` no longer returns a Hub instance. It now returns `void`.
+`SentrySdk::init()` no longer returns a Hub instance. It now returns `void`, resets the active runtime context, and binds the provided client (or a `NoOpClient` when omitted) to the global scope. Other data on `GlobalScope` (such as tags or event processors) is preserved across `init()` calls; call `SentrySdk::getGlobalScope()->clear()` in tests if you need a clean global scope.
 
 The other Hub methods have the following replacements:
 
@@ -104,7 +165,7 @@ The other Hub methods have the following replacements:
 The following APIs took a Hub and changed their signature:
 
 - `startContext()` and `SentrySdk::startContext()` - Accept an `IsolationScope` instead of a `HubInterface`
-- `getTraceparent()`, `getBaggage()`, `PropagationContext::toBaggage()` and `GuzzleTracingMiddleware::trace()` - Accept an `IsolationScope` instead of a `HubInterface`
+- `getTraceparent()`, `getBaggage()`, `PropagationContext::toBaggage()` and `GuzzleTracingMiddleware::trace()` - Accept an optional `IsolationScope` instead of a `HubInterface` (omit the argument in `GuzzleTracingMiddleware::trace()` so the active isolation scope is resolved per request instead of pinning a single scope)
 - `DynamicSamplingContext::fromTransaction()` - Takes a `ClientInterface` instead of a `HubInterface`
 - `AbstractErrorListenerIntegration::captureException()` - No longer takes a `HubInterface`, only the exception
 
