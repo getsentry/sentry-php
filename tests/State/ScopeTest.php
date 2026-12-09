@@ -978,7 +978,7 @@ final class ScopeTest extends TestCase
         $scope->setUserResolver(static function (): UserDataBag {
             return UserDataBag::createFromUserIdentifier('resolved_id');
         });
-        $scope->clear();
+        $this->assertSame($scope, $scope->clear());
 
         $event = $this->applyScope($scope, Event::createEvent());
 
@@ -1003,7 +1003,7 @@ final class ScopeTest extends TestCase
 
             return $event;
         });
-        $globalScope->clear();
+        $this->assertSame($globalScope, $globalScope->clear());
 
         $isolationScope = new IsolationScope();
         $isolationScope->addEventProcessor(static function (Event $event) use (&$calls): Event {
@@ -1011,7 +1011,7 @@ final class ScopeTest extends TestCase
 
             return $event;
         });
-        $isolationScope->clear();
+        $this->assertSame($isolationScope, $isolationScope->clear());
 
         $event = $globalScope->merge($isolationScope)->applyToEvent(Event::createEvent());
 

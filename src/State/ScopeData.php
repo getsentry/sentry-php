@@ -424,42 +424,9 @@ class ScopeData
 
         $merged->level = $other->level ?? $this->level;
         $merged->fingerprint = array_merge($this->fingerprint, $other->fingerprint);
-        $merged->flags = self::mergeFlags($this->flags, $other->flags);
         $merged->attachments = array_merge($this->attachments, $other->attachments);
         $merged->eventProcessors = array_merge($this->eventProcessors, $other->eventProcessors);
 
         return $merged;
-    }
-
-    /**
-     * @param array<int, array<string, bool>> $globalFlags
-     * @param array<int, array<string, bool>> $isolationFlags
-     *
-     * @return array<int, array<string, bool>>
-     */
-    private static function mergeFlags(array $globalFlags, array $isolationFlags): array
-    {
-        $flagsByKey = [];
-
-        foreach (array_merge($globalFlags, $isolationFlags) as $flag) {
-            $flagKey = key($flag);
-
-            if ($flagKey === null) {
-                continue;
-            }
-
-            unset($flagsByKey[$flagKey]);
-            $flagsByKey[$flagKey] = current($flag);
-        }
-
-        $flagsByKey = \array_slice($flagsByKey, -Scope::MAX_FLAGS, Scope::MAX_FLAGS, true);
-
-        $flags = [];
-
-        foreach ($flagsByKey as $flagKey => $flagResult) {
-            $flags[] = [$flagKey => $flagResult];
-        }
-
-        return $flags;
     }
 }

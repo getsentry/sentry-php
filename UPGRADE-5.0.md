@@ -130,8 +130,6 @@ The following changed along with it:
   \Sentry\SentrySdk::getGlobalScope()->addEventProcessor($eventProcessor);
   ```
 
-- **`Scope::clear()`** - Returns `void` instead of the scope and can no longer be chained
-
 - **`Scope::applyToEvent()`** - Has been removed, the client applies the global and the isolation scope to the events it captures
 
 - **Breadcrumbs** - `addBreadcrumb()`, `clearBreadcrumbs()` and `getBreadcrumbs()` are only available on `IsolationScope`, not `GlobalScope`. `IsolationScope::addBreadcrumb()` now applies the client's `before_breadcrumb` callback and `max_breadcrumbs` option
