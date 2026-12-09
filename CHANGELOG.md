@@ -1,5 +1,25 @@
 # CHANGELOG
 
+## 4.40.0
+
+The Sentry SDK team is happy to announce the immediate availability of Sentry PHP SDK v4.40.0.
+
+### Features
+
+- Allow skipping Sentry issue reporting for individual Monolog log records by setting `'sentry_ignore' => true` in the log context. [(#2400)](https://github.com/getsentry/sentry-php/pull/2400)
+- Add `SentrySdk::setCancellationDetector()` so async runtimes can propagate cancellation exceptions through the SDK instead of having them swallowed as callback or delivery failures. [(#2420)](https://github.com/getsentry/sentry-php/pull/2420)
+
+### Bug Fixes
+
+- Preserve an existing dynamic sampling context on events instead of overwriting it when applying the scope. [(#2402)](https://github.com/getsentry/sentry-php/pull/2402)
+- Keep profiling transactions that start while the continuous profiler is sending its final chunks. [(#2419)](https://github.com/getsentry/sentry-php/pull/2419)
+- Make `Breadcrumb::withoutMetadata()` also remove keys whose value is `null`. [(#2455)](https://github.com/getsentry/sentry-php/pull/2455)
+- Keep numeric tag and extra names on events instead of renumbering them. [(#2458)](https://github.com/getsentry/sentry-php/pull/2458)
+- Use sub-second precision when tracking `X-Sentry-Rate-Limits` backoffs in `RateLimiter`. [(#2463)](https://github.com/getsentry/sentry-php/pull/2463)
+- Default the level of captured exception events to `error`. [(#2468)](https://github.com/getsentry/sentry-php/pull/2468)
+- Discard `NaN` and infinite metric values. [(#2474)](https://github.com/getsentry/sentry-php/pull/2474)
+- Discard `NaN` and infinite attribute values. [(#2479)](https://github.com/getsentry/sentry-php/pull/2479)
+
 ## 4.39.0
 
 The Sentry SDK team is happy to announce the immediate availability of Sentry PHP SDK v4.39.0.
