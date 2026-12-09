@@ -70,6 +70,21 @@ final class AttributeTest extends TestCase
         ];
 
         yield [
+            \NAN,
+            null,
+        ];
+
+        yield [
+            \INF,
+            null,
+        ];
+
+        yield [
+            -\INF,
+            null,
+        ];
+
+        yield [
             true,
             [
                 'type' => 'boolean',
