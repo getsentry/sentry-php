@@ -229,12 +229,6 @@ message = "Too many arguments provided for function `curl_share_init_persistent`
 count = 1
 
 [[issues]]
-file = "src/Integration/FrameContextifierIntegration.php"
-code = "possibly-null-argument"
-message = 'Argument #2 of method `Sentry\Integration\FrameContextifierIntegration::addContextToStacktraceFrames` is possibly `null`, but parameter type `Sentry\Stacktrace` does not accept it.'
-count = 1
-
-[[issues]]
 file = "src/Integration/IntegrationRegistry.php"
 code = "less-specific-return-statement"
 message = 'Returned type `array<array-key, Sentry\Integration\IntegrationInterface>|list<class-string|non-empty-string|object>` is less specific than the declared return type `array<array-key, Sentry\Integration\IntegrationInterface>` for function `Sentry\Integration\IntegrationRegistry::getIntegrationsToSetup`.'
@@ -844,12 +838,6 @@ count = 1
 file = "src/Options.php"
 code = "mixed-return-statement"
 message = 'Could not infer a precise return type for function `Sentry\Options::shouldSendClientReports`. Saw type `mixed`.'
-count = 1
-
-[[issues]]
-file = "src/Profiling/ContinuousProfiler.php"
-code = "mixed-argument"
-message = 'Invalid argument type for argument #1 of `Sentry\Profiling\ContinuousProfiler::completeChunks`: expected `iterable<mixed, ExcimerLogEntry>`, but found `mixed`.'
 count = 1
 
 [[issues]]
