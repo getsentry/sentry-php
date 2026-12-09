@@ -330,25 +330,24 @@ class Client implements ClientInterface
             return null;
         }
 
-        if ($scope !== null) {
-            $beforeEventProcessors = $event;
-            $spanCountBeforeEventProcessors = \count($event->getSpans());
-            $globalScope = SentrySdk::getGlobalScope();
-            $event = $globalScope->merge($scope)->applyToEvent($event, $hint, $this->options);
+        $beforeEventProcessors = $event;
+        $spanCountBeforeEventProcessors = \count($event->getSpans());
+        $globalScope = SentrySdk::getGlobalScope();
+        $scope = $scope ?? SentrySdk::getIsolationScope();
+        $event = $globalScope->merge($scope)->applyToEvent($event, $hint, $this->options);
 
-            if ($event === null) {
-                $this->getLogger()->info(
-                    \sprintf('The %s will be discarded because one of the event processors returned "null".', $eventDescription),
-                    ['event' => $beforeEventProcessors]
-                );
+        if ($event === null) {
+            $this->getLogger()->info(
+                \sprintf('The %s will be discarded because one of the event processors returned "null".', $eventDescription),
+                ['event' => $beforeEventProcessors]
+            );
 
-                ClientReportAggregator::getInstance()->addEvent($beforeEventProcessors, Reason::eventProcessor(), $this);
+            ClientReportAggregator::getInstance()->addEvent($beforeEventProcessors, Reason::eventProcessor(), $this);
 
-                return null;
-            }
-
-            $this->recordRemovedSpans($spanCountBeforeEventProcessors, $event, Reason::eventProcessor());
+            return null;
         }
+
+        $this->recordRemovedSpans($spanCountBeforeEventProcessors, $event, Reason::eventProcessor());
 
         $beforeSendCallback = $event;
         $spanCountBeforeSendCallback = \count($event->getSpans());

@@ -24,6 +24,7 @@ use Sentry\Severity;
 use Sentry\Stacktrace;
 use Sentry\State\IsolationScope;
 use Sentry\Tests\ClientReport\ClientReportAssertions;
+use Sentry\Tracing\DynamicSamplingContext;
 use Sentry\Tracing\Span;
 use Sentry\Transport\Result;
 use Sentry\Transport\ResultStatus;
@@ -226,6 +227,14 @@ final class ClientTest extends TestCase
      */
     public function testCaptureEvent(array $options, Event $event, Event $expectedEvent): void
     {
+        $optionsObject = new Options($options);
+        $propagationContext = SentrySdk::getIsolationScope()->getPropagationContext();
+        $expectedEvent->setContext('trace', $propagationContext->getTraceContext());
+        $expectedEvent->setSdkMetadata(
+            'dynamic_sampling_context',
+            DynamicSamplingContext::fromOptionsAndPropagationContext($optionsObject, $propagationContext)
+        );
+
         $transport = $this->createMock(TransportInterface::class);
         $transport->expects($this->once())
                   ->method('send')
@@ -234,11 +243,86 @@ final class ClientTest extends TestCase
                       return new Result(ResultStatus::success(), $event);
                   });
 
-        $client = ClientBuilder::create($options)
+        $client = (new ClientBuilder($optionsObject))
                                ->setTransport($transport)
                                ->getClient();
 
         $this->assertSame($event->getId(), $client->captureEvent($event));
+    }
+
+    public function testCaptureExceptionWithoutScopeAppliesGlobalAndCurrentIsolationScope(): void
+    {
+        $capturedEvent = null;
+
+        /** @var TransportInterface&MockObject $transport */
+        $transport = $this->createMock(TransportInterface::class);
+        $transport->expects($this->once())
+            ->method('send')
+            ->willReturnCallback(static function (Event $event) use (&$capturedEvent): Result {
+                $capturedEvent = $event;
+
+                return new Result(ResultStatus::success(), $event);
+            });
+
+        $client = ClientBuilder::create(['default_integrations' => false])
+            ->setTransport($transport)
+            ->getClient();
+
+        SentrySdk::init($client);
+        SentrySdk::getGlobalScope()->setTag('global_tag', 'yes');
+        SentrySdk::getGlobalScope()->addEventProcessor(static function (Event $event): Event {
+            $event->setExtra(['global_processor' => true]);
+
+            return $event;
+        });
+        SentrySdk::getIsolationScope()->setTag('isolation_tag', 'yes');
+
+        $eventId = $client->captureException(new \RuntimeException('boom'));
+
+        $this->assertNotNull($eventId);
+        $this->assertNotNull($capturedEvent);
+        $this->assertSame(['global_tag' => 'yes', 'isolation_tag' => 'yes'], $capturedEvent->getTags());
+        $this->assertSame(['global_processor' => true], $capturedEvent->getExtra());
+        $this->assertSame(
+            SentrySdk::getIsolationScope()->getPropagationContext()->getTraceContext(),
+            $capturedEvent->getContexts()['trace']
+        );
+    }
+
+    public function testCaptureExceptionWithExplicitScopeOverridesCurrentIsolationScope(): void
+    {
+        $capturedEvent = null;
+
+        /** @var TransportInterface&MockObject $transport */
+        $transport = $this->createMock(TransportInterface::class);
+        $transport->expects($this->once())
+            ->method('send')
+            ->willReturnCallback(static function (Event $event) use (&$capturedEvent): Result {
+                $capturedEvent = $event;
+
+                return new Result(ResultStatus::success(), $event);
+            });
+
+        $client = ClientBuilder::create(['default_integrations' => false])
+            ->setTransport($transport)
+            ->getClient();
+
+        SentrySdk::init($client);
+        SentrySdk::getGlobalScope()->setTag('global_tag', 'yes');
+        SentrySdk::getIsolationScope()->setTag('current_isolation_tag', 'yes');
+
+        $explicitScope = new IsolationScope();
+        $explicitScope->setTag('explicit_isolation_tag', 'yes');
+
+        $eventId = $client->captureException(new \RuntimeException('boom'), $explicitScope);
+
+        $this->assertNotNull($eventId);
+        $this->assertNotNull($capturedEvent);
+        $this->assertSame(['global_tag' => 'yes', 'explicit_isolation_tag' => 'yes'], $capturedEvent->getTags());
+        $this->assertSame(
+            $explicitScope->getPropagationContext()->getTraceContext(),
+            $capturedEvent->getContexts()['trace']
+        );
     }
 
     public static function captureEventDataProvider(): \Generator

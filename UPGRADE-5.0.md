@@ -61,14 +61,14 @@ The SDK now exposes runtime state directly through `SentrySdk`, global helpers, 
 });
 
 // After (5.0)
-\Sentry\configureScope(static function (\Sentry\State\IsolationScope $scope): void {
+\Sentry\configureIsolationScope(static function (\Sentry\State\IsolationScope $scope): void {
     $scope->setTag('feature', 'checkout');
 });
 ```
 
-Use `SentrySdk::getClient()` for the active client, `SentrySdk::getGlobalScope()` for process-global data, and `SentrySdk::getIsolationScope()` for the current runtime isolation scope. Use the capture helpers such as `captureMessage()`, `captureException()`, and `captureEvent()` to send events.
+Use `SentrySdk::getClient()` or `\Sentry\getClient()` for the active client, `SentrySdk::getGlobalScope()` or `\Sentry\getGlobalScope()` for process-global data, and `SentrySdk::getIsolationScope()` or `\Sentry\getIsolationScope()` for the current runtime isolation scope. Use the capture helpers such as `captureMessage()`, `captureException()`, and `captureEvent()` to send events.
 
-Use `configureScope()` to mutate the current isolation scope, `withIsolationScope()` to run code with a temporary forked scope, and `startTransaction()` to start manual tracing instrumentation.
+Use `configureIsolationScope()` to mutate the current isolation scope, `withIsolationScope()` to run code with a temporary forked scope, and `startTransaction()` to start manual tracing instrumentation.
 
 `SentrySdk::init()` no longer returns a Hub instance. It now returns `void`.
 
@@ -95,9 +95,9 @@ The other Hub methods have the following replacements:
 
 - **`getIntegration()`** - Use `SentrySdk::getClient()->getIntegration()` instead
 
-- **`getLastEventId()`** - Use `SentrySdk::getLastEventId()` instead
+- **`getLastEventId()`** - Use `SentrySdk::getLastEventId()` or `\Sentry\getLastEventId()` instead
 
-- **`pushScope()`** and **`popScope()`** - Use `SentrySdk::pushIsolationScope()` and `SentrySdk::popIsolationScope()` instead
+- **`pushScope()`** and **`popScope()`** - Use `SentrySdk::pushIsolationScope()` / `\Sentry\pushIsolationScope()` and `SentrySdk::popIsolationScope()` / `\Sentry\popIsolationScope()` instead
 
 - **`getSpan()`**, **`setSpan()`** and **`getTransaction()`** - Use the methods of the same name on `SentrySdk::getIsolationScope()` instead
 
@@ -113,13 +113,15 @@ The following APIs took a Hub and changed their signature:
 `Sentry\State\Scope` is now an abstract class and can no longer be instantiated. Its data is held by two scopes instead:
 
 - `Sentry\State\GlobalScope` - Holds data for the whole process and is applied to every event. Use `SentrySdk::getGlobalScope()` or `\Sentry\getGlobalScope()` to access it
-- `Sentry\State\IsolationScope` - Holds data for the current runtime context, for example a single request. Use `SentrySdk::getIsolationScope()`, `\Sentry\getIsolationScope()` or `\Sentry\configureScope()` to access it
+- `Sentry\State\IsolationScope` - Holds data for the current runtime context, for example a single request. Use `SentrySdk::getIsolationScope()`, `\Sentry\getIsolationScope()` or `\Sentry\configureIsolationScope()` to access it
 
 The following changed along with it:
 
 - **`new Scope()`** - Use `new IsolationScope()` instead
 
-- **Scope type declarations** - `configureScope()` and `trace()` pass an `IsolationScope` to their callback. The methods that modify a scope, such as `setTag()` or `setUser()`, are no longer declared on `Scope`, declare the `IsolationScope` type instead
+- **`configureScope()`** - Renamed to `configureIsolationScope()` to make clear that it operates on the isolation scope
+
+- **Scope type declarations** - `configureIsolationScope()`, `withIsolationScope()` and `trace()` pass an `IsolationScope` to their callback. The methods that modify a scope, such as `setTag()` or `setUser()`, are no longer declared on `Scope`, declare the `IsolationScope` type instead
 
 - **`Scope::addGlobalEventProcessor()`** - Add the event processor to the global scope instead
   ```php

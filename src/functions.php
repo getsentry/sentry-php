@@ -104,7 +104,7 @@ function init(array $options = []): void
 }
 
 /**
- * Gets the process-global scope.
+ * Returns the process-global scope.
  */
 function getGlobalScope(): GlobalScope
 {
@@ -112,7 +112,7 @@ function getGlobalScope(): GlobalScope
 }
 
 /**
- * Gets the current isolation scope.
+ * Returns the isolation scope for the current runtime context.
  */
 function getIsolationScope(): IsolationScope
 {
@@ -120,11 +120,20 @@ function getIsolationScope(): IsolationScope
 }
 
 /**
- * Gets the active client for the current isolation scope, falling back to the global scope.
+ * Returns the ID of the last event captured in the current runtime context.
  */
-function getClient(): ClientInterface
+function getLastEventId(): ?EventId
 {
-    return SentrySdk::getClient();
+    return SentrySdk::getLastEventId();
+}
+
+/**
+ * Returns the client bound to the given (or current) isolation scope, or the
+ * global scope client if none is bound to the isolation scope.
+ */
+function getClient(?IsolationScope $isolationScope = null): ClientInterface
+{
+    return SentrySdk::getClient($isolationScope);
 }
 
 /**
@@ -241,12 +250,14 @@ function addBreadcrumb($category, ?string $message = null, array $metadata = [],
 }
 
 /**
- * Calls the given callback passing to it the current scope so that any
- * operation can be run within its context.
+ * Calls the given callback passing to it the current isolation scope so that
+ * any operation can be run within its context.
  *
  * @param callable $callback The callback to be executed
+ *
+ * @phpstan-param callable(IsolationScope): void $callback
  */
-function configureScope(callable $callback): void
+function configureIsolationScope(callable $callback): void
 {
     $callback(SentrySdk::getIsolationScope());
 }
@@ -280,6 +291,26 @@ function withIsolationScope(callable $callback, ?IsolationScope $isolationScope 
     } finally {
         $context->setIsolationScope($previousScope);
     }
+}
+
+/**
+ * Forks the current isolation scope until {@see popIsolationScope()} is called.
+ *
+ * @return IsolationScope The forked isolation scope
+ */
+function pushIsolationScope(): IsolationScope
+{
+    return SentrySdk::pushIsolationScope();
+}
+
+/**
+ * Restores the isolation scope that was active before the last {@see pushIsolationScope()} call.
+ *
+ * @return bool Whether there was a pushed isolation scope to pop
+ */
+function popIsolationScope(): bool
+{
+    return SentrySdk::popIsolationScope();
 }
 
 /**
@@ -537,7 +568,7 @@ function profiler(): Profiles
 }
 
 /**
- * Adds a feature flag evaluation to the current scope.
+ * Adds a feature flag evaluation to the current isolation scope.
  * When invoked repeatedly for the same name, the most recent value is used.
  * Non-boolean values are ignored.
  *
@@ -549,7 +580,7 @@ function addFeatureFlag(string $name, $result): void
 }
 
 /**
- * Adds an attachment to the current scope. For large attachments, it might be helpful
+ * Adds an attachment to the current isolation scope. For large attachments, it might be helpful
  * to use the SDK Sidecar Transport: https://docs.sentry.io/platforms/php/agent/.
  */
 function addAttachment(Attachment $attachment): void
