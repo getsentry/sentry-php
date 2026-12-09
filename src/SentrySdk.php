@@ -45,7 +45,7 @@ final class SentrySdk
 
     /**
      * Initializes the SDK by binding the client to the global scope and resetting
-     * the current local runtime state.
+     * the current local runtime state. Passing null binds a {@see NoOpClient}.
      */
     public static function init(?ClientInterface $client = null): void
     {
@@ -53,9 +53,7 @@ final class SentrySdk
             self::$runtimeContextManager->discardActiveContext();
         }
 
-        if ($client !== null) {
-            self::getGlobalScope()->setClient($client);
-        }
+        self::getGlobalScope()->setClient($client);
 
         self::$runtimeContextManager = null;
     }

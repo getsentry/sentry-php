@@ -50,6 +50,9 @@ final class ScopeTest extends TestCase
 
         $this->assertSame($scope, $scope->setClient($client));
         $this->assertSame($client, $scope->getClient());
+
+        $this->assertSame($scope, $scope->setClient(null));
+        $this->assertInstanceOf(NoOpClient::class, $scope->getClient());
     }
 
     /**
