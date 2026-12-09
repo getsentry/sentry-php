@@ -7,6 +7,8 @@ namespace Sentry\Tests\Monolog;
 use Monolog\Level;
 use Monolog\Logger;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\InvalidArgumentException;
+use Psr\Log\LogLevel as PsrLogLevel;
 use Sentry\ClientBuilder;
 use Sentry\Logs\Log;
 use Sentry\Logs\LogLevel;
@@ -95,6 +97,64 @@ final class LogsHandlerTest extends TestCase
         if ($expectedMappedLevel !== null) {
             $this->assertEquals($expectedMappedLevel, $logs[0]->getLevel());
         }
+    }
+
+    /**
+     * @dataProvider stringLevelDataProvider
+     */
+    public function testFiltersAndMapsUsingStringThreshold(string $threshold, int $recordLevel, int $expectedCount, ?LogLevel $expectedMappedLevel): void
+    {
+        $handler = new LogsHandler($threshold);
+        $handler->handle(RecordFactory::create('foo bar', $recordLevel, 'channel.foo', [], []));
+
+        $logs = Logs::getInstance()->aggregator()->all();
+        $this->assertCount($expectedCount, $logs);
+
+        if ($expectedMappedLevel !== null) {
+            $this->assertEquals($expectedMappedLevel, $logs[0]->getLevel());
+        }
+    }
+
+    public function testInvalidStringThresholdThrowsInvalidArgumentException(): void
+    {
+        if (Logger::API < 2) {
+            $this->markTestSkipped('Monolog 1.x does not validate unknown log level strings.');
+        }
+
+        $this->expectException(InvalidArgumentException::class);
+
+        /** @phpstan-ignore argument.type */
+        new LogsHandler('invalid-level');
+    }
+
+    public function testSkipsRecordsContainingThrowableExceptionContext(): void
+    {
+        $handler = new LogsHandler(LogLevel::debug(), false);
+
+        $this->assertFalse($handler->handle(RecordFactory::create(
+            'Unhandled error',
+            Logger::ERROR,
+            'channel.foo',
+            ['exception' => new \RuntimeException('boom')],
+            []
+        )));
+        $this->assertSame([], Logs::getInstance()->aggregator()->all());
+    }
+
+    public function testAppliesMonologProcessors(): void
+    {
+        $handler = new LogsHandler();
+        $handler->pushProcessor(static function ($record) {
+            $record['extra'] = array_merge($record['extra'], ['processed' => 'yes']);
+
+            return $record;
+        });
+
+        $handler->handle(RecordFactory::create('Processed log', Logger::INFO, 'channel.foo', [], []));
+
+        $logs = Logs::getInstance()->aggregator()->all();
+        $this->assertCount(1, $logs);
+        $this->assertSame('yes', $logs[0]->attributes()->toSimpleArray()['processed'] ?? null);
     }
 
     public function testLogsHandlerDestructor(): void
@@ -513,6 +573,58 @@ final class LogsHandlerTest extends TestCase
             Level::Emergency,
             1,
             LogLevel::fatal(),
+        ];
+    }
+
+    public static function stringLevelDataProvider(): iterable
+    {
+        yield 'PSR-3 notice drops INFO' => [
+            PsrLogLevel::NOTICE,
+            Logger::INFO,
+            0,
+            null,
+        ];
+
+        yield 'PSR-3 notice keeps NOTICE' => [
+            PsrLogLevel::NOTICE,
+            Logger::NOTICE,
+            1,
+            LogLevel::info(),
+        ];
+
+        yield 'PSR-3 warning keeps WARNING' => [
+            PsrLogLevel::WARNING,
+            Logger::WARNING,
+            1,
+            LogLevel::warn(),
+        ];
+
+        yield 'Uppercase Monolog level name ERROR drops WARNING' => [
+            'ERROR',
+            Logger::WARNING,
+            0,
+            null,
+        ];
+
+        yield 'Uppercase Monolog level name ERROR keeps ERROR' => [
+            'ERROR',
+            Logger::ERROR,
+            1,
+            LogLevel::error(),
+        ];
+
+        yield 'Numeric string 300 drops INFO' => [
+            '300',
+            Logger::INFO,
+            0,
+            null,
+        ];
+
+        yield 'Numeric string 300 keeps WARNING' => [
+            '300',
+            Logger::WARNING,
+            1,
+            LogLevel::warn(),
         ];
     }
 }
