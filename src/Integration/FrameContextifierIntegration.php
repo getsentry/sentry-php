@@ -72,8 +72,10 @@ final class FrameContextifierIntegration implements IntegrationInterface
                 }
 
                 foreach ($event->getExceptions() as $exception) {
-                    if ($exception->getStacktrace() !== null) {
-                        $integration->addContextToStacktraceFrames($maxContextLines, $exception->getStacktrace());
+                    $exceptionStacktrace = $exception->getStacktrace();
+
+                    if ($exceptionStacktrace !== null) {
+                        $integration->addContextToStacktraceFrames($maxContextLines, $exceptionStacktrace);
                     }
                 }
             } finally {

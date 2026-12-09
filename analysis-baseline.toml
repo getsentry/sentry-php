@@ -283,12 +283,6 @@ message = "Too many arguments provided for function `curl_share_init_persistent`
 count = 1
 
 [[issues]]
-file = "src/Integration/FrameContextifierIntegration.php"
-code = "possibly-null-argument"
-message = 'Argument #2 of method `Sentry\Integration\FrameContextifierIntegration::addContextToStacktraceFrames` is possibly `null`, but parameter type `Sentry\Stacktrace` does not accept it.'
-count = 1
-
-[[issues]]
 file = "src/Integration/IntegrationRegistry.php"
 code = "impossible-condition"
 message = "This condition (type `false`) will always evaluate to false."
