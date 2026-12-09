@@ -20,11 +20,13 @@ use Sentry\Tracing\SpanContext;
 use Sentry\Tracing\Transaction;
 use Sentry\Tracing\TransactionContext;
 use Sentry\Transport\TransportInterface;
+use Sentry\Util\AgentHint;
 
 /**
  * Creates a new Client and Hub which will be set as current.
  *
  * @param array{
+ *     agent_setup_complete?: bool,
  *     attach_metric_code_locations?: bool,
  *     attach_stacktrace?: bool,
  *     before_breadcrumb?: callable,
@@ -104,6 +106,8 @@ function init(array $options = []): void
     $client = ClientBuilder::create($options)->getClient();
 
     SentrySdk::init()->bindClient($client);
+
+    AgentHint::show($client->getOptions(), 'sentry/sentry', \dirname(__DIR__) . '/SETUP_CHECKLIST.md');
 }
 
 /**

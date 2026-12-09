@@ -152,6 +152,22 @@ final class Options
     }
 
     /**
+     * Sets whether the setup is complete, so coding agents get no setup hint.
+     */
+    public function setAgentSetupComplete(bool $complete): self
+    {
+        return $this->updateOptions(['agent_setup_complete' => $complete]);
+    }
+
+    /**
+     * Gets whether the setup is complete, so coding agents get no setup hint.
+     */
+    public function isAgentSetupComplete(): bool
+    {
+        return $this->options['agent_setup_complete'] === true;
+    }
+
+    /**
      * Sets if logs should be enabled or not.
      *
      * This option no longer gates the manual logging API or logging integrations.
@@ -1402,6 +1418,7 @@ final class Options
         $resolver->setAllowedTypes('sample_rate', ['int', 'float']);
         $resolver->setAllowedTypes('enable_tracing', ['null', 'bool']);
         $resolver->setAllowedTypes('enable_logs', 'bool');
+        $resolver->setAllowedTypes('agent_setup_complete', 'bool');
         $resolver->setAllowedTypes('log_flush_threshold', ['null', 'int']);
         $resolver->setAllowedTypes('enable_metrics', 'bool');
         $resolver->setAllowedTypes('metric_flush_threshold', ['null', 'int']);
@@ -1496,6 +1513,7 @@ final class Options
             'sample_rate' => 1,
             'enable_tracing' => null,
             'enable_logs' => false,
+            'agent_setup_complete' => false,
             'log_flush_threshold' => null,
             'enable_metrics' => true,
             'metric_flush_threshold' => null,

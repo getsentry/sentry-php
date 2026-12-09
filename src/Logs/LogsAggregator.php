@@ -31,6 +31,16 @@ final class LogsAggregator
     private $logs;
 
     /**
+     * @var bool
+     */
+    private static $addedLog = false;
+
+    public static function hasAddedLog(): bool
+    {
+        return self::$addedLog;
+    }
+
+    /**
      * @param string                       $message    see sprintf for a description of format
      * @param array<int, string|int|float> $values     see sprintf for a description of values
      * @param array<string, mixed>         $attributes additional attributes to add to the log
@@ -50,6 +60,8 @@ final class LogsAggregator
         if ($client === null) {
             return;
         }
+
+        self::$addedLog = true;
 
         $options = $client->getOptions();
         $sdkLogger = $options->getLogger();

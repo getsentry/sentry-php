@@ -107,6 +107,13 @@ final class OptionsTest extends TestCase
         ];
 
         yield [
+            'agent_setup_complete',
+            true,
+            'isAgentSetupComplete',
+            'setAgentSetupComplete',
+        ];
+
+        yield [
             'enable_metrics',
             false,
             'getEnableMetrics',
@@ -641,6 +648,7 @@ final class OptionsTest extends TestCase
             'sample_rate' => 1,
             'enable_tracing' => null,
             'enable_logs' => false,
+            'agent_setup_complete' => false,
             'log_flush_threshold' => null,
             'enable_metrics' => true,
             'metric_flush_threshold' => null,
