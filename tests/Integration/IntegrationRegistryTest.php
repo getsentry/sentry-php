@@ -6,6 +6,7 @@ namespace Sentry\Tests\Integration;
 
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
+use Sentry\Integration\DedupeIntegration;
 use Sentry\Integration\EnvironmentIntegration;
 use Sentry\Integration\ErrorListenerIntegration;
 use Sentry\Integration\ExceptionListenerIntegration;
@@ -81,6 +82,7 @@ final class IntegrationRegistryTest extends TestCase
                 ExceptionListenerIntegration::class => new ExceptionListenerIntegration(),
                 ErrorListenerIntegration::class => ErrorListenerIntegration::make($options),
                 FatalErrorListenerIntegration::class => new FatalErrorListenerIntegration(),
+                DedupeIntegration::class => new DedupeIntegration(),
                 RequestIntegration::class => new RequestIntegration(),
                 TransactionIntegration::class => new TransactionIntegration(),
                 FrameContextifierIntegration::class => new FrameContextifierIntegration(),
@@ -116,6 +118,7 @@ final class IntegrationRegistryTest extends TestCase
                 ExceptionListenerIntegration::class => new ExceptionListenerIntegration(),
                 ErrorListenerIntegration::class => ErrorListenerIntegration::make($options),
                 FatalErrorListenerIntegration::class => new FatalErrorListenerIntegration(),
+                DedupeIntegration::class => new DedupeIntegration(),
                 RequestIntegration::class => new RequestIntegration(),
                 TransactionIntegration::class => new TransactionIntegration(),
                 FrameContextifierIntegration::class => new FrameContextifierIntegration(),
@@ -139,6 +142,7 @@ final class IntegrationRegistryTest extends TestCase
                 ExceptionListenerIntegration::class => new ExceptionListenerIntegration(),
                 ErrorListenerIntegration::class => ErrorListenerIntegration::make($options),
                 FatalErrorListenerIntegration::class => new FatalErrorListenerIntegration(),
+                DedupeIntegration::class => new DedupeIntegration(),
                 RequestIntegration::class => new RequestIntegration(),
                 FrameContextifierIntegration::class => new FrameContextifierIntegration(),
                 EnvironmentIntegration::class => new EnvironmentIntegration(),
@@ -160,6 +164,7 @@ final class IntegrationRegistryTest extends TestCase
                 ExceptionListenerIntegration::class => new ExceptionListenerIntegration(),
                 ErrorListenerIntegration::class => ErrorListenerIntegration::make($options),
                 FatalErrorListenerIntegration::class => new FatalErrorListenerIntegration(),
+                DedupeIntegration::class => new DedupeIntegration(),
                 RequestIntegration::class => new RequestIntegration(),
                 TransactionIntegration::class => new TransactionIntegration(),
                 FrameContextifierIntegration::class => new FrameContextifierIntegration(),
@@ -203,6 +208,7 @@ final class IntegrationRegistryTest extends TestCase
                 ExceptionListenerIntegration::class => new ExceptionListenerIntegration(),
                 ErrorListenerIntegration::class => ErrorListenerIntegration::make($options),
                 FatalErrorListenerIntegration::class => new FatalErrorListenerIntegration(),
+                DedupeIntegration::class => new DedupeIntegration(),
                 RequestIntegration::class => new RequestIntegration(),
                 TransactionIntegration::class => new TransactionIntegration(),
                 FrameContextifierIntegration::class => new FrameContextifierIntegration(),
@@ -220,6 +226,7 @@ final class IntegrationRegistryTest extends TestCase
                 },
             ]),
             [
+                DedupeIntegration::class => new DedupeIntegration(),
                 RequestIntegration::class => new RequestIntegration(),
                 TransactionIntegration::class => new TransactionIntegration(),
                 FrameContextifierIntegration::class => new FrameContextifierIntegration(),

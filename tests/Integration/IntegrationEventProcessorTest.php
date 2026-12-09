@@ -8,6 +8,7 @@ use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use Sentry\ClientInterface;
 use Sentry\Event;
+use Sentry\Integration\DedupeIntegration;
 use Sentry\Integration\EnvironmentIntegration;
 use Sentry\Integration\FrameContextifierIntegration;
 use Sentry\Integration\IntegrationInterface;
@@ -56,6 +57,8 @@ final class IntegrationEventProcessorTest extends TestCase
 
     public static function integrationDataProvider(): \Generator
     {
+        yield [new DedupeIntegration()];
+
         yield [new EnvironmentIntegration()];
 
         yield [new FrameContextifierIntegration()];
