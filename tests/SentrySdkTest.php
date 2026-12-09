@@ -844,6 +844,67 @@ final class SentrySdkTest extends TestCase
         SentrySdk::flush();
     }
 
+    public function testFlushForwardsTimeoutToClientTransport(): void
+    {
+        /** @var ClientInterface&MockObject $client */
+        $client = $this->createMock(ClientInterface::class);
+        $client->expects($this->once())
+            ->method('flush')
+            ->with(5)
+            ->willReturn(new Result(ResultStatus::success()));
+
+        SentrySdk::init($client);
+
+        SentrySdk::flush(5);
+    }
+
+    public function testFlushFlushesResourcesIndependently(): void
+    {
+        StubLogger::$logs = [];
+
+        /** @var ClientInterface&MockObject $client */
+        $client = $this->createMock(ClientInterface::class);
+        $client->expects($this->atLeastOnce())
+            ->method('getOptions')
+            ->willReturn(new Options([
+                'logger' => StubLogger::getInstance(),
+                'send_client_reports' => true,
+            ]));
+        $client->expects($this->exactly(3))
+            ->method('captureEvent')
+            ->willReturnCallback(static function (Event $event): void {
+                throw new \RuntimeException('Failed capturing ' . (string) $event->getType());
+            });
+        $client->expects($this->once())
+            ->method('flush')
+            ->with(3)
+            ->willThrowException(new \RuntimeException('Failed flushing transport'));
+
+        SentrySdk::init($client);
+
+        Logs::getInstance()->info('log');
+        Metrics::getInstance()->count('metric', 1);
+        ClientReportAggregator::getInstance()->add(DataCategory::error(), Reason::beforeSend(), 1);
+
+        SentrySdk::flush(3);
+
+        $errors = array_filter(StubLogger::$logs, static function (array $log): bool {
+            return $log['level'] === 'error';
+        });
+
+        $this->assertSame([
+            'Failed to flush logs.',
+            'Failed to flush metrics.',
+            'Failed to flush client reports.',
+            'Failed to flush the client transport.',
+        ], array_column($errors, 'message'));
+
+        // Drain the restored client report so it does not leak into subsequent tests
+        SentrySdk::init(new Client(new Options(['send_client_reports' => true]), StubTransport::getInstance()));
+        ClientReportAggregator::getInstance()->flush();
+        StubTransport::$events = [];
+    }
+
     public function testFlushSendsClientReports(): void
     {
         SentrySdk::init(new Client(new Options(['send_client_reports' => true]), StubTransport::getInstance()));

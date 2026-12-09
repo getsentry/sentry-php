@@ -50,6 +50,7 @@ use function Sentry\captureMessage;
 use function Sentry\configureScope;
 use function Sentry\continueTrace;
 use function Sentry\endContext;
+use function Sentry\flush;
 use function Sentry\getBaggage;
 use function Sentry\getOtlpTracesEndpointUrl;
 use function Sentry\getTraceparent;
@@ -838,6 +839,21 @@ final class FunctionsTest extends TestCase
         } catch (\RuntimeException $exception) {
             $this->assertSame('callback failed', $exception->getMessage());
         }
+    }
+
+    public function testFlushForwardsOptionalTimeout(): void
+    {
+        /** @var ClientInterface&MockObject $client */
+        $client = $this->createMock(ClientInterface::class);
+        $client->expects($this->exactly(2))
+            ->method('flush')
+            ->withConsecutive([null], [7])
+            ->willReturn(new Result(ResultStatus::success()));
+
+        SentrySdk::init($client);
+
+        flush();
+        flush(7);
     }
 
     public function testStartTransaction(): void

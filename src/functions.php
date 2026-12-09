@@ -561,13 +561,16 @@ function addAttachment(Attachment $attachment): void
  * Flushes all buffered telemetry data.
  *
  * This is a convenience facade that forwards the flush operation to all
- * internally managed components.
+ * internally managed components. Each component is flushed independently so
+ * a failure in one does not prevent the others from flushing.
  *
  * Calling this method is equivalent to invoking `flush()` on each component
  * individually. It does not change flushing behavior, improve performance,
  * or reduce the number of network requests.
+ *
+ * @param int|null $timeout The maximum number of seconds to wait while flushing the client transport
  */
-function flush(): void
+function flush(?int $timeout = null): void
 {
-    SentrySdk::flush();
+    SentrySdk::flush($timeout);
 }
