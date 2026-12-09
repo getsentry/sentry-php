@@ -1,5 +1,5 @@
 --TEST--
-Test that a fatal error converted to an exception by a previous shutdown handler is not captured twice
+Test that a fatal error converted to an ignored exception by a previous shutdown handler is still captured as a fatal error
 --INI--
 display_errors=0
 --FILE--
@@ -27,9 +27,14 @@ require $vendor . '/vendor/autoload.php';
 
 error_reporting(\E_ALL & ~\E_DEPRECATED & ~\E_USER_DEPRECATED);
 
+final class SimulatedFrameworkFatalError extends \Error
+{
+}
+
 // Simulate a framework error handler (such as Symfony's ErrorHandler) registered
 // before Sentry initializes: it registers an exception handler and a shutdown
-// handler that turns fatal errors into exceptions and invokes the active exception handler.
+// handler that turns fatal errors into a framework-specific exception and invokes
+// the active exception handler.
 set_exception_handler(static function (\Throwable $exception): void {
     echo 'Previous exception handler called' . \PHP_EOL;
 });
@@ -45,16 +50,19 @@ register_shutdown_function(static function (): void {
     restore_exception_handler();
 
     if ($exceptionHandler !== null) {
-        $exceptionHandler(new \ErrorException($error['message'], 0, $error['type'], $error['file'], $error['line']));
+        $exceptionHandler(new SimulatedFrameworkFatalError($error['message']));
     }
 });
 
 $transport = new class implements TransportInterface {
     public function send(Event $event): Result
     {
-        echo 'Transport called' . \PHP_EOL;
+        $exceptions = $event->getExceptions();
+        $type = $exceptions !== [] ? $exceptions[0]->getType() : 'unknown';
 
-        return new Result(ResultStatus::success());
+        echo 'Transport called: ' . $type . \PHP_EOL;
+
+        return new Result(ResultStatus::success(), $event);
     }
 
     public function close(?int $timeout = null): Result
@@ -65,6 +73,7 @@ $transport = new class implements TransportInterface {
 
 $client = ClientBuilder::create([
     'dsn' => 'http://public@example.com/sentry/1',
+    'ignore_exceptions' => [SimulatedFrameworkFatalError::class],
 ])
     ->setTransport($transport)
     ->getClient();
@@ -73,7 +82,7 @@ SentrySdk::init($client);
 
 $errorHandler = ErrorHandler::registerOnceFatalErrorHandler();
 $errorHandler->addFatalErrorHandlerListener(static function (): void {
-    echo 'Fatal error listener called (it should not have been)' . \PHP_EOL;
+    echo 'Fatal error listener called' . \PHP_EOL;
 });
 
 $errorHandler = ErrorHandler::registerOnceExceptionHandler();
@@ -86,6 +95,7 @@ final class TestClass implements \JsonSerializable
 }
 ?>
 --EXPECT--
-Transport called
 Exception listener called
 Previous exception handler called
+Transport called: Sentry\Exception\FatalErrorException
+Fatal error listener called
