@@ -9,6 +9,8 @@ use Sentry\Breadcrumb;
 use Sentry\ClientInterface;
 use Sentry\Event;
 use Sentry\EventHint;
+use Sentry\Options;
+use Sentry\SentrySdk;
 use Sentry\Severity;
 use Sentry\Tracing\PropagationContext;
 use Sentry\UserDataBag;
@@ -125,8 +127,14 @@ class ScopeData
         return $this->breadcrumbs;
     }
 
-    public function addBreadcrumb(Breadcrumb $breadcrumb, int $maxBreadcrumbs = 100): void
+    public function addBreadcrumb(Breadcrumb $breadcrumb, int $maxBreadcrumbs = Options::DEFAULT_MAX_BREADCRUMBS): void
     {
+        if ($maxBreadcrumbs <= 0) {
+            $this->breadcrumbs = [];
+
+            return;
+        }
+
         $this->breadcrumbs[] = $breadcrumb;
         if (\count($this->breadcrumbs) > $maxBreadcrumbs) {
             $this->breadcrumbs = \array_slice($this->breadcrumbs, -$maxBreadcrumbs);
@@ -151,6 +159,10 @@ class ScopeData
         try {
             $resolvedUser = $userResolver();
         } catch (\Throwable $exception) {
+            if (SentrySdk::isCancellation($exception)) {
+                throw $exception;
+            }
+
             $resolvedUser = null;
         } finally {
             $this->userResolver = $userResolver;
@@ -398,9 +410,9 @@ class ScopeData
     public function merge(self $other): self
     {
         $merged = clone $other;
-        $merged->tags = array_merge($this->tags, $other->tags);
-        $merged->extra = array_merge($this->extra, $other->extra);
-        $merged->contexts = array_merge($this->contexts, $other->contexts);
+        $merged->tags = array_replace($this->tags, $other->tags);
+        $merged->extra = array_replace($this->extra, $other->extra);
+        $merged->contexts = array_replace($this->contexts, $other->contexts);
 
         if ($this->user !== null && $other->user !== null) {
             $merged->user = (clone $this->user)->merge($other->user);
@@ -412,55 +424,9 @@ class ScopeData
 
         $merged->level = $other->level ?? $this->level;
         $merged->fingerprint = array_merge($this->fingerprint, $other->fingerprint);
-        $merged->breadcrumbs = self::mergeBreadcrumbs($this->breadcrumbs, $other->breadcrumbs);
         $merged->attachments = array_merge($this->attachments, $other->attachments);
         $merged->eventProcessors = array_merge($this->eventProcessors, $other->eventProcessors);
 
         return $merged;
-    }
-
-    /**
-     * @param Breadcrumb[] $globalBreadcrumbs
-     * @param Breadcrumb[] $isolationBreadcrumbs
-     *
-     * @return Breadcrumb[]
-     */
-    private static function mergeBreadcrumbs(array $globalBreadcrumbs, array $isolationBreadcrumbs): array
-    {
-        if (empty($globalBreadcrumbs)) {
-            return $isolationBreadcrumbs;
-        }
-
-        if (empty($isolationBreadcrumbs)) {
-            return $globalBreadcrumbs;
-        }
-
-        // if the last global is before the first isolation, it means that no global breadcrumb was created after
-        // the first isolation was written, so we can just merge them normally
-        if ($globalBreadcrumbs[\count($globalBreadcrumbs) - 1]->getTimestamp() <= $isolationBreadcrumbs[0]->getTimestamp()) {
-            return array_merge($globalBreadcrumbs, $isolationBreadcrumbs);
-        }
-
-        $globalCount = \count($globalBreadcrumbs);
-        $isolationCount = \count($isolationBreadcrumbs);
-        $globalIndex = 0;
-        $isolationIndex = 0;
-        $merged = [];
-
-        // we iterate over both lists as long as both have elements. Once we reached the end of one list,
-        // we can stop iterating and merge the remaining list fully
-        while ($globalIndex < $globalCount && $isolationIndex < $isolationCount) {
-            if ($globalBreadcrumbs[$globalIndex]->getTimestamp() <= $isolationBreadcrumbs[$isolationIndex]->getTimestamp()) {
-                $merged[] = $globalBreadcrumbs[$globalIndex++];
-            } else {
-                $merged[] = $isolationBreadcrumbs[$isolationIndex++];
-            }
-        }
-
-        return array_merge(
-            $merged,
-            \array_slice($globalBreadcrumbs, $globalIndex),
-            \array_slice($isolationBreadcrumbs, $isolationIndex)
-        );
     }
 }

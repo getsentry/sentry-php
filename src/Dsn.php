@@ -108,7 +108,8 @@ final class Dsn
         }
 
         $orgId = null;
-        if (preg_match(self::SENTRY_ORG_ID_REGEX, $parsedDsn['host'], $matches) == 1) {
+        $matches = [];
+        if (preg_match(self::SENTRY_ORG_ID_REGEX, $parsedDsn['host'], $matches) === 1) {
             $orgId = (int) $matches[1];
         }
 

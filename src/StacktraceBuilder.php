@@ -42,7 +42,10 @@ final class StacktraceBuilder
      */
     public function buildFromException(\Throwable $exception): Stacktrace
     {
-        return $this->buildFromBacktrace($exception->getTrace(), $exception->getFile(), $exception->getLine());
+        /** @var list<StacktraceFrame> $backtrace */
+        $backtrace = $exception->getTrace();
+
+        return $this->buildFromBacktrace($backtrace, $exception->getFile(), $exception->getLine());
     }
 
     /**

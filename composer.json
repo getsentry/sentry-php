@@ -34,7 +34,7 @@
         "friendsofphp/php-cs-fixer": "^3.4",
         "guzzlehttp/guzzle": "^7.0|^8.0",
         "guzzlehttp/promises": "^2.0.3|^3.0.0",
-        "monolog/monolog": "^1.6|^2.0|^3.0",
+        "monolog/monolog": "^1.11|^2.0|^3.0",
         "nyholm/psr7": "^1.8",
         "open-telemetry/api": "^1.1",
         "open-telemetry/context": "^1.1",

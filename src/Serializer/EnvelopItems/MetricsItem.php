@@ -36,7 +36,7 @@ class MetricsItem implements EnvelopeItemInterface
                         'name' => $metric->getName(),
                         'value' => $metric->getValue(),
                         'type' => $metric->getType(),
-                        'attributes' => array_map(static function (Attribute $attribute): array {
+                        'attributes' => (object) array_map(static function (Attribute $attribute): array {
                             return [
                                 'type' => $attribute->getType(),
                                 'value' => $attribute->getValue(),

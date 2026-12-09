@@ -6,6 +6,7 @@ namespace Sentry\Tests;
 
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
+use Sentry\Breadcrumb;
 use Sentry\Client;
 use Sentry\ClientInterface;
 use Sentry\ClientReport\ClientReportAggregator;
@@ -26,6 +27,8 @@ use Sentry\Transport\DataCategory;
 use Sentry\Transport\Result;
 use Sentry\Transport\ResultStatus;
 
+use function Sentry\addBreadcrumb;
+use function Sentry\captureEvent;
 use function Sentry\startTransaction;
 
 final class SentrySdkTest extends TestCase
@@ -89,6 +92,22 @@ final class SentrySdkTest extends TestCase
         $this->assertSame($isolationClient, SentrySdk::getClient());
     }
 
+    public function testSettingNullClientOnIsolationScopeFallsBackToGlobalScopeClient(): void
+    {
+        $globalClient = $this->createMock(ClientInterface::class);
+        $isolationClient = $this->createMock(ClientInterface::class);
+
+        SentrySdk::init($globalClient);
+        SentrySdk::getIsolationScope()->setClient($isolationClient);
+
+        $this->assertSame($isolationClient, SentrySdk::getClient());
+
+        SentrySdk::getIsolationScope()->setClient(null);
+
+        $this->assertInstanceOf(NoOpClient::class, SentrySdk::getIsolationScope()->getClient());
+        $this->assertSame($globalClient, SentrySdk::getClient());
+    }
+
     public function testStartContextUsesSeparateIsolationScope(): void
     {
         $globalIsolationScope = SentrySdk::getIsolationScope();
@@ -111,6 +130,20 @@ final class SentrySdkTest extends TestCase
         SentrySdk::init($client);
 
         $this->assertSame($client, SentrySdk::getClient());
+    }
+
+    public function testInitWithoutClientResetsGlobalScopeClientToNoOpClient(): void
+    {
+        $client = $this->createMock(ClientInterface::class);
+
+        SentrySdk::init($client);
+
+        $this->assertSame($client, SentrySdk::getClient());
+
+        SentrySdk::init();
+
+        $this->assertInstanceOf(NoOpClient::class, SentrySdk::getClient());
+        $this->assertInstanceOf(NoOpClient::class, SentrySdk::getGlobalScope()->getClient());
     }
 
     public function testInitDoesNotResetGlobalScope(): void
@@ -814,6 +847,67 @@ final class SentrySdkTest extends TestCase
         SentrySdk::flush();
     }
 
+    public function testFlushForwardsTimeoutToClientTransport(): void
+    {
+        /** @var ClientInterface&MockObject $client */
+        $client = $this->createMock(ClientInterface::class);
+        $client->expects($this->once())
+            ->method('flush')
+            ->with(5)
+            ->willReturn(new Result(ResultStatus::success()));
+
+        SentrySdk::init($client);
+
+        SentrySdk::flush(5);
+    }
+
+    public function testFlushFlushesResourcesIndependently(): void
+    {
+        StubLogger::$logs = [];
+
+        /** @var ClientInterface&MockObject $client */
+        $client = $this->createMock(ClientInterface::class);
+        $client->expects($this->atLeastOnce())
+            ->method('getOptions')
+            ->willReturn(new Options([
+                'logger' => StubLogger::getInstance(),
+                'send_client_reports' => true,
+            ]));
+        $client->expects($this->exactly(3))
+            ->method('captureEvent')
+            ->willReturnCallback(static function (Event $event): void {
+                throw new \RuntimeException('Failed capturing ' . (string) $event->getType());
+            });
+        $client->expects($this->once())
+            ->method('flush')
+            ->with(3)
+            ->willThrowException(new \RuntimeException('Failed flushing transport'));
+
+        SentrySdk::init($client);
+
+        Logs::getInstance()->info('log');
+        Metrics::getInstance()->count('metric', 1);
+        ClientReportAggregator::getInstance()->add(DataCategory::error(), Reason::beforeSend(), 1);
+
+        SentrySdk::flush(3);
+
+        $errors = array_filter(StubLogger::$logs, static function (array $log): bool {
+            return $log['level'] === 'error';
+        });
+
+        $this->assertSame([
+            'Failed to flush logs.',
+            'Failed to flush metrics.',
+            'Failed to flush client reports.',
+            'Failed to flush the client transport.',
+        ], array_column($errors, 'message'));
+
+        // Drain the restored client report so it does not leak into subsequent tests
+        SentrySdk::init(new Client(new Options(['send_client_reports' => true]), StubTransport::getInstance()));
+        ClientReportAggregator::getInstance()->flush();
+        StubTransport::$events = [];
+    }
+
     public function testFlushSendsClientReports(): void
     {
         SentrySdk::init(new Client(new Options(['send_client_reports' => true]), StubTransport::getInstance()));
@@ -866,6 +960,84 @@ final class SentrySdkTest extends TestCase
         $this->assertSame('transaction', $reports[0]->getCategory());
         $this->assertSame('sample_rate', $reports[0]->getReason());
         $this->assertSame(1, $reports[0]->getQuantity());
+    }
+
+    /**
+     * @dataProvider cancellationCallbackDataProvider
+     */
+    public function testCancellationPropagatesFromSdkCallbacks(?string $option, callable $capture): void
+    {
+        $cancellation = new \RuntimeException('Request canceled');
+        SentrySdk::setCancellationDetector(static function (\Throwable $exception) use ($cancellation): bool {
+            return $exception === $cancellation;
+        });
+        $cancel = static function () use ($cancellation): void {
+            throw $cancellation;
+        };
+        $options = ['traces_sample_rate' => 1.0];
+        if ($option !== null) {
+            $options[$option] = $cancel;
+        }
+        SentrySdk::init(new Client(new Options($options), StubTransport::getInstance()));
+
+        try {
+            $capture($cancel);
+            $this->fail('Expected the cancellation to propagate.');
+        } catch (\RuntimeException $exception) {
+            $this->assertSame($cancellation, $exception);
+        }
+    }
+
+    public static function cancellationCallbackDataProvider(): \Generator
+    {
+        yield 'breadcrumb' => ['before_breadcrumb', static function (): void {
+            addBreadcrumb(new Breadcrumb(Breadcrumb::LEVEL_INFO, Breadcrumb::TYPE_DEFAULT, 'test'));
+        }];
+
+        $startTransaction = static function (): void {
+            startTransaction(TransactionContext::make());
+        };
+        yield 'trace sampler' => ['traces_sampler', $startTransaction];
+        yield 'profile sampler' => ['profiles_sampler', $startTransaction];
+
+        yield 'event processor' => [null, static function (callable $cancel): void {
+            SentrySdk::getIsolationScope()->addEventProcessor($cancel);
+            captureEvent(Event::createEvent());
+        }];
+        yield 'user resolver' => [null, static function (callable $cancel): void {
+            SentrySdk::getIsolationScope()->setUserResolver($cancel);
+            captureEvent(Event::createEvent());
+        }];
+        yield 'log' => ['before_send_log', static function (): void {
+            Logs::getInstance()->info('message');
+        }];
+        yield 'metric' => ['before_send_metric', static function (): void {
+            Metrics::getInstance()->count('counter', 1);
+        }];
+    }
+
+    public function testEndContextReleasesTheContextWhenFlushingIsCanceled(): void
+    {
+        $cancellation = new \RuntimeException('Request canceled');
+        SentrySdk::setCancellationDetector(static function (\Throwable $exception) use ($cancellation): bool {
+            return $exception === $cancellation;
+        });
+
+        $client = $this->createMock(ClientInterface::class);
+        $client->method('getOptions')->willReturn(new Options());
+        $client->expects($this->once())->method('flush')->willThrowException($cancellation);
+        SentrySdk::init($client);
+        $isolationScope = SentrySdk::getIsolationScope();
+        SentrySdk::startContext();
+
+        try {
+            SentrySdk::endContext();
+            $this->fail('Expected the cancellation to propagate.');
+        } catch (\RuntimeException $exception) {
+            $this->assertSame($cancellation, $exception);
+        }
+
+        $this->assertSame($isolationScope, SentrySdk::getIsolationScope());
     }
 
     public function testEndContextFlushesResourcesIndependently(): void
@@ -985,6 +1157,78 @@ final class SentrySdkTest extends TestCase
         $this->assertNotNull($callbackScope);
         $this->assertNotSame($globalScope, $callbackScope);
         $this->assertSame($globalScope, SentrySdk::getIsolationScope());
+    }
+
+    /**
+     * @backupGlobals enabled
+     */
+    public function testGlobalContextReadsTraceFromEnvironmentVariables(): void
+    {
+        $_SERVER['SENTRY_TRACE'] = '771a43a4192642f0b136d5159a501700-1234567890abcdef-1';
+        $_SERVER['SENTRY_BAGGAGE'] = 'sentry-trace_id=771a43a4192642f0b136d5159a501700';
+
+        SentrySdk::init(new Client(new Options(), StubTransport::getInstance()));
+
+        $propagationContext = SentrySdk::getIsolationScope()->getPropagationContext();
+
+        $this->assertSame('771a43a4192642f0b136d5159a501700', (string) $propagationContext->getTraceId());
+        $this->assertSame('1234567890abcdef', (string) $propagationContext->getParentSpanId());
+        $this->assertTrue($propagationContext->getParentSampled());
+        $this->assertNotNull($propagationContext->getDynamicSamplingContext());
+        $this->assertSame('771a43a4192642f0b136d5159a501700', $propagationContext->getDynamicSamplingContext()->get('trace_id'));
+    }
+
+    /**
+     * @backupGlobals enabled
+     */
+    public function testGlobalContextAppliesStrictTraceContinuationWhenClientBoundAfterGetClientCheck(): void
+    {
+        $_SERVER['SENTRY_TRACE'] = '771a43a4192642f0b136d5159a501700-1234567890abcdef-1';
+        $_SERVER['SENTRY_BAGGAGE'] = 'sentry-trace_id=771a43a4192642f0b136d5159a501700,sentry-org_id=2';
+
+        SentrySdk::init(new NoOpClient());
+
+        // Simulates framework bootstrap (e.g. sentry-laravel) checking getClient() before binding the client on GlobalScope.
+        $this->assertInstanceOf(NoOpClient::class, SentrySdk::getClient());
+
+        SentrySdk::getGlobalScope()->setClient(new Client(new Options([
+            'strict_trace_continuation' => true,
+            'org_id' => 1,
+        ]), StubTransport::getInstance()));
+
+        $propagationContext = SentrySdk::getIsolationScope()->getPropagationContext();
+
+        $this->assertNotSame('771a43a4192642f0b136d5159a501700', (string) $propagationContext->getTraceId());
+        $this->assertNull($propagationContext->getParentSpanId());
+        $this->assertNull($propagationContext->getDynamicSamplingContext());
+    }
+
+    /**
+     * @backupGlobals enabled
+     */
+    public function testStartContextDoesNotInheritStartupEnvironmentTrace(): void
+    {
+        $_SERVER['SENTRY_TRACE'] = '771a43a4192642f0b136d5159a501700-1234567890abcdef-1';
+        $_SERVER['SENTRY_BAGGAGE'] = 'sentry-trace_id=771a43a4192642f0b136d5159a501700';
+
+        SentrySdk::init(new Client(new Options(['traces_sample_rate' => 1.0]), StubTransport::getInstance()));
+
+        $this->assertSame(
+            '771a43a4192642f0b136d5159a501700',
+            (string) SentrySdk::getIsolationScope()->getPropagationContext()->getTraceId()
+        );
+
+        SentrySdk::withContext(function (): void {
+            $contextPropagation = SentrySdk::getIsolationScope()->getPropagationContext();
+
+            $this->assertNotSame('771a43a4192642f0b136d5159a501700', (string) $contextPropagation->getTraceId());
+            $this->assertNull($contextPropagation->getParentSpanId());
+
+            $transaction = startTransaction(TransactionContext::make()->setName('GET /worker-request'));
+
+            $this->assertNotSame('771a43a4192642f0b136d5159a501700', (string) $transaction->getTraceId());
+            $this->assertNull($transaction->getParentSpanId());
+        });
     }
 
     private function getCurrentScopeTraceparent(): string

@@ -163,6 +163,31 @@ final class ExceptionToSentryIssueHandlerTest extends TestCase
         $this->assertFalse($handler->handle($record));
     }
 
+    public function testHandleIgnoresRecordsWithSentryDisabledInContext(): void
+    {
+        /** @var ClientInterface&MockObject $client */
+        $client = $this->createMock(ClientInterface::class);
+        $client->expects($this->never())
+            ->method('captureException');
+
+        SentrySdk::init($client);
+
+        $handler = new ExceptionToSentryIssueHandler(Logger::DEBUG, false);
+        $record = RecordFactory::create(
+            'foo bar',
+            Logger::ERROR,
+            'channel.foo',
+            [
+                'exception' => new \RuntimeException('boom'),
+                'sentry_ignore' => true,
+            ],
+            []
+        );
+
+        $this->assertTrue($handler->isHandling($record));
+        $this->assertFalse($handler->handle($record));
+    }
+
     public function testHandleIgnoresRecordsBelowThreshold(): void
     {
         $exception = new \RuntimeException('boom');

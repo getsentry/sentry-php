@@ -70,9 +70,13 @@ final class LogsAggregator
 
         $log = (new Log($timestamp, $traceData['trace_id'], $level, $formattedMessage))
             ->setSpanId($traceData['span_id'])
-            ->setAttribute('sentry.release', $options->getRelease())
             ->setAttribute('sentry.environment', $options->getEnvironment() ?? Event::DEFAULT_ENVIRONMENT)
             ->setAttribute('server.address', $options->getServerName());
+
+        $release = $options->getRelease();
+        if ($release !== null) {
+            $log->setAttribute('sentry.release', $release);
+        }
 
         if ($client instanceof Client) {
             $log->setAttribute('sentry.sdk.name', $client->getSdkIdentifier());
@@ -131,8 +135,12 @@ final class LogsAggregator
         try {
             $log = ($options->getBeforeSendLogCallback())($log);
         } catch (\Throwable $exception) {
+            if (SentrySdk::isCancellation($exception)) {
+                throw $exception;
+            }
+
             $options->getLoggerOrNullLogger()->error(\sprintf('The "before_send_log" callback failed with exception: "%s".', $exception->getMessage()));
-            ClientReportAggregator::getInstance()->add(DataCategory::logItem(), Reason::beforeSend(), 1);
+            ClientReportAggregator::getInstance()->add(DataCategory::logItem(), Reason::beforeSend(), 1, $client);
 
             return;
         }
@@ -145,7 +153,7 @@ final class LogsAggregator
                 );
             }
 
-            ClientReportAggregator::getInstance()->add(DataCategory::logItem(), Reason::beforeSend(), 1);
+            ClientReportAggregator::getInstance()->add(DataCategory::logItem(), Reason::beforeSend(), 1, $client);
 
             return;
         }
@@ -165,7 +173,7 @@ final class LogsAggregator
 
         // A full bounded buffer drops its oldest log on push, so the count stays the same
         if (\count($logs) === $logCount) {
-            ClientReportAggregator::getInstance()->add(DataCategory::logItem(), Reason::bufferOverflow(), 1);
+            ClientReportAggregator::getInstance()->add(DataCategory::logItem(), Reason::bufferOverflow(), 1, $client);
         }
 
         if ($logFlushThreshold !== null && \count($logs) >= $logFlushThreshold) {

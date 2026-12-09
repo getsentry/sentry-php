@@ -421,10 +421,8 @@ final class Options
      */
     public function getLoggerOrNullLogger(array $options = []): LoggerInterface
     {
-        $logger = $options['logger'] ?? null;
-
-        if ($logger instanceof LoggerInterface) {
-            return $logger;
+        if (isset($options['logger']) && $options['logger'] instanceof LoggerInterface) {
+            return $options['logger'];
         }
 
         return $this->getLogger() ?? new NullLogger();
@@ -440,7 +438,7 @@ final class Options
 
     public function isSpotlightEnabled(): bool
     {
-        return \is_string($this->options['spotlight']) || $this->options['spotlight'];
+        return \is_string($this->options['spotlight']) || $this->options['spotlight'] === true;
     }
 
     /**
@@ -688,12 +686,12 @@ final class Options
     /**
      * Gets a callback that will be invoked before a metric is added.
      * Returning `null` means that the metric will be discarded.
+     *
+     * @phpstan-return callable(Metric): ?Metric
      */
     public function getBeforeSendMetricCallback(): callable
     {
-        /**
-         * @var callable $callback
-         */
+        /** @var callable(Metric): ?Metric $callback */
         $callback = $this->options['before_send_metric'];
 
         return $callback;
@@ -702,6 +700,10 @@ final class Options
     /**
      * Sets a new callback that is invoked before metrics are sent.
      * Returning `null` means that the metric will be discarded.
+     *
+     * @param callable $callback The callable
+     *
+     * @phpstan-param callable(Metric): ?Metric $callback
      *
      * @return $this
      */

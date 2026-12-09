@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Sentry\State;
 
 use Sentry\Attachment\Attachment;
-use Sentry\Breadcrumb;
 use Sentry\ClientInterface;
 use Sentry\Event;
 use Sentry\EventHint;
@@ -23,12 +22,13 @@ use Sentry\UserDataBag;
 abstract class MutableScope extends Scope
 {
     /**
-     * Sets the client bound to this scope.
+     * Sets the client bound to this scope. Passing null binds a {@see NoOpClient}.
      *
      * @return $this
      */
-    public function setClient(ClientInterface $client): self
+    public function setClient(?ClientInterface $client = null): self
     {
+        $client = $client ?? new NoOpClient();
         $this->scopeData->setClient($client);
 
         if (!$client instanceof NoOpClient) {
@@ -62,7 +62,7 @@ abstract class MutableScope extends Scope
      */
     public function setTags(array $tags): self
     {
-        $this->scopeData->setTags(array_merge($this->scopeData->getTags(), $tags));
+        $this->scopeData->setTags(array_replace($this->scopeData->getTags(), $tags));
 
         return $this;
     }
@@ -136,7 +136,7 @@ abstract class MutableScope extends Scope
      */
     public function setExtras(array $extras): self
     {
-        $this->scopeData->setExtras(array_merge($this->scopeData->getExtra(), $extras));
+        $this->scopeData->setExtras(array_replace($this->scopeData->getExtra(), $extras));
 
         return $this;
     }
@@ -207,33 +207,6 @@ abstract class MutableScope extends Scope
     public function setLevel(?Severity $level): self
     {
         $this->scopeData->setLevel($level);
-
-        return $this;
-    }
-
-    /**
-     * Add the given breadcrumb to the scope.
-     *
-     * @param Breadcrumb $breadcrumb     The breadcrumb to add
-     * @param int        $maxBreadcrumbs The maximum number of breadcrumbs to record
-     *
-     * @return $this
-     */
-    public function addBreadcrumb(Breadcrumb $breadcrumb, int $maxBreadcrumbs = 100): self
-    {
-        $this->scopeData->addBreadcrumb($breadcrumb, $maxBreadcrumbs);
-
-        return $this;
-    }
-
-    /**
-     * Clears all the breadcrumbs.
-     *
-     * @return $this
-     */
-    public function clearBreadcrumbs(): self
-    {
-        $this->scopeData->clearBreadcrumbs();
 
         return $this;
     }

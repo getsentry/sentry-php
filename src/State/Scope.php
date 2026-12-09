@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace Sentry\State;
 
-use Sentry\Breadcrumb;
 use Sentry\ClientInterface;
 use Sentry\NoOpClient;
+use Sentry\SentrySdk;
 use Sentry\UserDataBag;
 
 /**
@@ -56,16 +56,6 @@ abstract class Scope
         return $this->scopeData->getUser();
     }
 
-    /**
-     * Gets the breadcrumbs.
-     *
-     * @return Breadcrumb[]
-     */
-    public function getBreadcrumbs(): array
-    {
-        return $this->scopeData->getBreadcrumbs();
-    }
-
     public static function registerExternalPropagationContext(callable $callback): void
     {
         self::$externalPropagationContextCallback = $callback;
@@ -89,6 +79,10 @@ abstract class Scope
         try {
             $context = $callback();
         } catch (\Throwable $exception) {
+            if (SentrySdk::isCancellation($exception)) {
+                throw $exception;
+            }
+
             return null;
         }
 

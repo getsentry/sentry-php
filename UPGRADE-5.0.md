@@ -8,7 +8,7 @@ This guide provides details on how to upgrade from SDK version 4.x to 5.0.
 
 The deprecated `Sentry\Monolog\Handler` class has been removed.
 
-Use `Sentry\Monolog\LogsHandler` to capture Monolog records as Sentry logs:
+Use `Sentry\Monolog\LogsHandler` to capture Monolog records as Sentry logs. Because `LogsHandler` intentionally skips records containing a `\Throwable` in `context['exception']`, pair it with `Sentry\Monolog\ExceptionToSentryIssueHandler` if you also want logged exceptions captured as Sentry issues:
 
 ```php
 \Sentry\init([
@@ -16,9 +16,10 @@ Use `Sentry\Monolog\LogsHandler` to capture Monolog records as Sentry logs:
 ]);
 
 $logger->pushHandler(new \Sentry\Monolog\LogsHandler());
+$logger->pushHandler(new \Sentry\Monolog\ExceptionToSentryIssueHandler());
 ```
 
-To continue sending Monolog records to Sentry issues instead, use `Sentry\Monolog\LogToSentryIssueHandler` for log messages or `Sentry\Monolog\ExceptionToSentryIssueHandler` for exceptions.
+To continue sending Monolog log messages to Sentry issues instead of Sentry logs, use `Sentry\Monolog\LogToSentryIssueHandler` alongside `Sentry\Monolog\ExceptionToSentryIssueHandler` (like `LogsHandler`, `LogToSentryIssueHandler` skips records with a `\Throwable` in `context['exception']`).
 
 ### Monolog Handlers No Longer Accept A Hub
 
@@ -33,6 +34,10 @@ $logger->pushHandler(new \Sentry\Monolog\LogToSentryIssueHandler(\Sentry\SentryS
 $logger->pushHandler(new \Sentry\Monolog\BreadcrumbHandler());
 $logger->pushHandler(new \Sentry\Monolog\LogToSentryIssueHandler(\Monolog\Level::Error));
 ```
+
+### Minimum Monolog Version Raised To 1.11
+
+Using the Monolog handlers (including `Sentry\Monolog\LogsHandler`, which now extends `Monolog\Handler\AbstractProcessingHandler`) requires `monolog/monolog` `^1.11|^2.0|^3.0` instead of `^1.6|^2.0|^3.0`.
 
 ### Hub APIs Removed
 
@@ -126,6 +131,8 @@ The following changed along with it:
   ```
 
 - **`Scope::applyToEvent()`** - Has been removed, the client applies the global and the isolation scope to the events it captures
+
+- **Breadcrumbs** - `addBreadcrumb()`, `clearBreadcrumbs()` and `getBreadcrumbs()` are only available on `IsolationScope`, not `GlobalScope`. `IsolationScope::addBreadcrumb()` now applies the client's `before_breadcrumb` callback and `max_breadcrumbs` option
 
 - **`DynamicSamplingContext::fromOptions()`** - Takes an `IsolationScope` instead of a `Scope`
 
@@ -469,6 +476,23 @@ When the callback passed to `\Sentry\trace()` throws, the span gets the status `
 ### Client Reports Are Sent On Flush
 
 `\Sentry\flush()`, `SentrySdk::flush()` and the end of a runtime context (`endContext()` and `withContext()`) send the pending client reports, when `send_client_reports` is enabled. Code that sent them with `ClientReportAggregator::getInstance()->flush()` right before one of these calls no longer has to do so.
+
+### Duplicate Exceptions Are Discarded By Default
+
+`Sentry\Integration\DedupeIntegration` is now enabled as a default integration. Capturing the same `\Throwable` instance more than once within the same runtime context discards subsequent captures instead of sending duplicate error events.
+
+If you rely on capturing the same exception object multiple times within the same runtime context, remove `DedupeIntegration` through the `integrations` callback:
+
+```php
+\Sentry\init([
+    'dsn' => '__YOUR_DSN__',
+    'integrations' => static function (array $integrations): array {
+        return array_values(array_filter($integrations, static function (\Sentry\Integration\IntegrationInterface $integration): bool {
+            return !$integration instanceof \Sentry\Integration\DedupeIntegration;
+        }));
+    },
+]);
+```
 
 ### Dependencies Removed
 
