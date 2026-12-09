@@ -421,10 +421,8 @@ final class Options
      */
     public function getLoggerOrNullLogger(array $options = []): LoggerInterface
     {
-        $logger = $options['logger'] ?? null;
-
-        if ($logger instanceof LoggerInterface) {
-            return $logger;
+        if (isset($options['logger']) && $options['logger'] instanceof LoggerInterface) {
+            return $options['logger'];
         }
 
         return $this->getLogger() ?? new NullLogger();
@@ -440,7 +438,7 @@ final class Options
 
     public function isSpotlightEnabled(): bool
     {
-        return \is_string($this->options['spotlight']) || $this->options['spotlight'];
+        return \is_string($this->options['spotlight']) || $this->options['spotlight'] === true;
     }
 
     /**

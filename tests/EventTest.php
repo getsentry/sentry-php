@@ -125,4 +125,19 @@ final class EventTest extends TestCase
         $this->assertSame(['bar', 'baz'], $event->getSdkMetadata('foo'));
         $this->assertSame(['foo' => ['bar', 'baz']], $event->getSdkMetadata());
     }
+
+    public function testGetTraceId(): void
+    {
+        $event = Event::createEvent();
+
+        $this->assertNull($event->getTraceId());
+
+        $event->setContext('trace', ['trace_id' => '']);
+
+        $this->assertNull($event->getTraceId());
+
+        $event->setContext('trace', ['trace_id' => '566e3688a61d4bc888951642d6f14a19']);
+
+        $this->assertSame('566e3688a61d4bc888951642d6f14a19', $event->getTraceId());
+    }
 }

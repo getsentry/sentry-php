@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Sentry\Tracing;
 
 use GuzzleHttp\Exception\RequestException as GuzzleRequestException;
+use GuzzleHttp\Promise\Create;
 use GuzzleHttp\Promise\PromiseInterface;
 use GuzzleHttp\Psr7\Uri;
 use Psr\Http\Message\RequestInterface;
@@ -73,7 +74,7 @@ final class GuzzleTracingMiddleware
                     $spanContext->setOp('http.client');
                     $spanContext->setData($spanData);
                     $spanContext->setOrigin('auto.http.guzzle');
-                    $spanContext->setDescription($request->getMethod() . ' ' . $partialUri);
+                    $spanContext->setDescription($request->getMethod() . ' ' . (string) $partialUri);
 
                     $childSpan = $parentSpan->startChild($spanContext);
 
@@ -88,7 +89,7 @@ final class GuzzleTracingMiddleware
 
                     $baggage = getBaggage($scope);
                     if ($baggage !== '') {
-                        $request = $request->withHeader('baggage', $baggage);
+                        $request = $request->withHeader('baggage', self::mergeBaggage($request->getHeaderLine('baggage'), $baggage));
                     }
                 }
 
@@ -103,6 +104,7 @@ final class GuzzleTracingMiddleware
                     if ($responseOrException instanceof ResponseInterface) {
                         $response = $responseOrException;
                     } elseif ($responseOrException instanceof GuzzleRequestException && method_exists($responseOrException, 'getResponse')) {
+                        /** @var ResponseInterface|null $response */
                         $response = $responseOrException->getResponse();
                     }
 
@@ -160,7 +162,14 @@ final class GuzzleTracingMiddleware
                     }
                 }
 
-                return $promise->then($handlerPromiseCallback, $handlerPromiseCallback);
+                return $promise->then(
+                    $handlerPromiseCallback,
+                    static function ($reason) use ($handlerPromiseCallback): PromiseInterface {
+                        // A rejection reason does not have to be a throwable. Returning it from this callback
+                        // would fulfill the promise, so it is rejected again with the same reason.
+                        return Create::rejectionFor($handlerPromiseCallback($reason));
+                    }
+                );
             };
         };
     }
@@ -178,5 +187,26 @@ final class GuzzleTracingMiddleware
         // Check if the request destination is allow listed in the trace_propagation_targets option.
         return $tracePropagationTargets === null
                || \in_array($request->getUri()->getHost(), $tracePropagationTargets);
+    }
+
+    /**
+     * Keeps the baggage members of other vendors that are already set on the request
+     * and replaces only the Sentry ones.
+     */
+    private static function mergeBaggage(string $existingBaggage, string $sentryBaggage): string
+    {
+        $members = [];
+
+        foreach (explode(',', $existingBaggage) as $member) {
+            $member = trim($member);
+
+            if ($member !== '' && strncmp($member, 'sentry-', 7) !== 0) {
+                $members[] = $member;
+            }
+        }
+
+        $members[] = $sentryBaggage;
+
+        return implode(',', $members);
     }
 }

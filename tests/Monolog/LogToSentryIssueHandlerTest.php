@@ -8,10 +8,12 @@ use Monolog\Logger;
 use Monolog\LogRecord;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
+use Sentry\Breadcrumb;
 use Sentry\ClientBuilder;
 use Sentry\ClientInterface;
 use Sentry\Event;
 use Sentry\EventHint;
+use Sentry\Monolog\BreadcrumbHandler;
 use Sentry\Monolog\ExceptionToSentryIssueHandler;
 use Sentry\Monolog\LogToSentryIssueHandler;
 use Sentry\SentrySdk;
@@ -150,6 +152,88 @@ final class LogToSentryIssueHandlerTest extends TestCase
 
         $this->assertTrue($handler->isHandling($record));
         $this->assertTrue($handler->handle($record));
+    }
+
+    public function testHandleIgnoresRecordsWithSentryDisabledInContext(): void
+    {
+        /** @var ClientInterface&MockObject $client */
+        $client = $this->createMock(ClientInterface::class);
+        $client->expects($this->never())
+            ->method('captureEvent');
+
+        SentrySdk::init($client);
+
+        $handler = new LogToSentryIssueHandler(Logger::DEBUG, false);
+        $record = RecordFactory::create('foo bar', Logger::WARNING, 'channel.foo', ['sentry_ignore' => true], []);
+
+        $this->assertTrue($handler->isHandling($record));
+        $this->assertFalse($handler->handle($record));
+    }
+
+    /**
+     * @dataProvider nonTrueSentryIgnoreContextValueDataProvider
+     *
+     * @param mixed $value
+     */
+    public function testHandleCapturesRecordsWhenSentryIgnoreContextIsNotTrue($value): void
+    {
+        /** @var ClientInterface&MockObject $client */
+        $client = $this->createMock(ClientInterface::class);
+        $client->expects($this->once())
+            ->method('captureEvent');
+
+        SentrySdk::init($client);
+
+        $handler = new LogToSentryIssueHandler(Logger::DEBUG, false);
+        $record = RecordFactory::create('foo bar', Logger::WARNING, 'channel.foo', ['sentry_ignore' => $value], []);
+
+        $this->assertTrue($handler->handle($record));
+    }
+
+    /**
+     * @return iterable<array{mixed}>
+     */
+    public static function nonTrueSentryIgnoreContextValueDataProvider(): iterable
+    {
+        yield [false];
+        yield [null];
+        yield [1];
+        yield ['1'];
+        yield ['true'];
+        yield [0];
+        yield [''];
+    }
+
+    public function testRecordWithSentryDisabledIsStillRecordedAsBreadcrumb(): void
+    {
+        $client = ClientBuilder::create()
+            ->setTransport(StubTransport::getInstance())
+            ->getClient();
+        SentrySdk::init($client);
+
+        $logger = new Logger('channel.foo', [
+            new LogToSentryIssueHandler(Logger::WARNING),
+            new ExceptionToSentryIssueHandler(Logger::WARNING),
+            new BreadcrumbHandler(),
+        ]);
+
+        $logger->warning('ignored warning', ['sentry_ignore' => true]);
+        $logger->error('ignored exception', ['exception' => new \RuntimeException('boom'), 'sentry_ignore' => true]);
+
+        $this->assertCount(0, StubTransport::$events);
+
+        $logger->warning('reported warning');
+
+        $this->assertCount(1, StubTransport::$events);
+
+        $event = StubTransport::$events[0];
+        $this->assertSame('reported warning', $event->getMessage());
+
+        $breadcrumbMessages = array_map(static function (Breadcrumb $breadcrumb): ?string {
+            return $breadcrumb->getMessage();
+        }, $event->getBreadcrumbs());
+
+        $this->assertSame(['ignored warning', 'ignored exception'], $breadcrumbMessages);
     }
 
     public function testHandleIgnoresRecordsBelowThreshold(): void

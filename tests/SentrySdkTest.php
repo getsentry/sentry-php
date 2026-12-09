@@ -6,6 +6,7 @@ namespace Sentry\Tests;
 
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
+use Sentry\Breadcrumb;
 use Sentry\Client;
 use Sentry\ClientInterface;
 use Sentry\ClientReport\ClientReportAggregator;
@@ -26,6 +27,8 @@ use Sentry\Transport\DataCategory;
 use Sentry\Transport\Result;
 use Sentry\Transport\ResultStatus;
 
+use function Sentry\addBreadcrumb;
+use function Sentry\captureEvent;
 use function Sentry\startTransaction;
 
 final class SentrySdkTest extends TestCase
@@ -957,6 +960,84 @@ final class SentrySdkTest extends TestCase
         $this->assertSame('transaction', $reports[0]->getCategory());
         $this->assertSame('sample_rate', $reports[0]->getReason());
         $this->assertSame(1, $reports[0]->getQuantity());
+    }
+
+    /**
+     * @dataProvider cancellationCallbackDataProvider
+     */
+    public function testCancellationPropagatesFromSdkCallbacks(?string $option, callable $capture): void
+    {
+        $cancellation = new \RuntimeException('Request canceled');
+        SentrySdk::setCancellationDetector(static function (\Throwable $exception) use ($cancellation): bool {
+            return $exception === $cancellation;
+        });
+        $cancel = static function () use ($cancellation): void {
+            throw $cancellation;
+        };
+        $options = ['traces_sample_rate' => 1.0];
+        if ($option !== null) {
+            $options[$option] = $cancel;
+        }
+        SentrySdk::init(new Client(new Options($options), StubTransport::getInstance()));
+
+        try {
+            $capture($cancel);
+            $this->fail('Expected the cancellation to propagate.');
+        } catch (\RuntimeException $exception) {
+            $this->assertSame($cancellation, $exception);
+        }
+    }
+
+    public static function cancellationCallbackDataProvider(): \Generator
+    {
+        yield 'breadcrumb' => ['before_breadcrumb', static function (): void {
+            addBreadcrumb(new Breadcrumb(Breadcrumb::LEVEL_INFO, Breadcrumb::TYPE_DEFAULT, 'test'));
+        }];
+
+        $startTransaction = static function (): void {
+            startTransaction(TransactionContext::make());
+        };
+        yield 'trace sampler' => ['traces_sampler', $startTransaction];
+        yield 'profile sampler' => ['profiles_sampler', $startTransaction];
+
+        yield 'event processor' => [null, static function (callable $cancel): void {
+            SentrySdk::getIsolationScope()->addEventProcessor($cancel);
+            captureEvent(Event::createEvent());
+        }];
+        yield 'user resolver' => [null, static function (callable $cancel): void {
+            SentrySdk::getIsolationScope()->setUserResolver($cancel);
+            captureEvent(Event::createEvent());
+        }];
+        yield 'log' => ['before_send_log', static function (): void {
+            Logs::getInstance()->info('message');
+        }];
+        yield 'metric' => ['before_send_metric', static function (): void {
+            Metrics::getInstance()->count('counter', 1);
+        }];
+    }
+
+    public function testEndContextReleasesTheContextWhenFlushingIsCanceled(): void
+    {
+        $cancellation = new \RuntimeException('Request canceled');
+        SentrySdk::setCancellationDetector(static function (\Throwable $exception) use ($cancellation): bool {
+            return $exception === $cancellation;
+        });
+
+        $client = $this->createMock(ClientInterface::class);
+        $client->method('getOptions')->willReturn(new Options());
+        $client->expects($this->once())->method('flush')->willThrowException($cancellation);
+        SentrySdk::init($client);
+        $isolationScope = SentrySdk::getIsolationScope();
+        SentrySdk::startContext();
+
+        try {
+            SentrySdk::endContext();
+            $this->fail('Expected the cancellation to propagate.');
+        } catch (\RuntimeException $exception) {
+            $this->assertSame($cancellation, $exception);
+        }
+
+        $this->assertSame($isolationScope, SentrySdk::getIsolationScope());
     }
 
     public function testEndContextFlushesResourcesIndependently(): void

@@ -8,6 +8,7 @@ use Sentry\Event;
 use Sentry\EventHint;
 use Sentry\EventType;
 use Sentry\Options;
+use Sentry\SentrySdk;
 use Sentry\Tracing\DynamicSamplingContext;
 use Sentry\Tracing\Span;
 
@@ -56,7 +57,7 @@ final class MergedScope extends Scope
         }
 
         if (!empty($this->scopeData->getTags())) {
-            $event->setTags(array_merge($this->scopeData->getTags(), $event->getTags()));
+            $event->setTags(array_replace($this->scopeData->getTags(), $event->getTags()));
         }
 
         if (!empty($this->scopeData->getFlags())) {
@@ -71,7 +72,7 @@ final class MergedScope extends Scope
         }
 
         if (!empty($this->scopeData->getExtra())) {
-            $event->setExtra(array_merge($this->scopeData->getExtra(), $event->getExtra()));
+            $event->setExtra(array_replace($this->scopeData->getExtra(), $event->getExtra()));
         }
 
         $scopeUser = $this->scopeData->getUser();
@@ -106,23 +107,29 @@ final class MergedScope extends Scope
             $event->setContext('trace', $traceContext);
         }
 
-        if ($this->span !== null) {
-            // Apply the dynamic sampling context to errors if there is a Transaction on the Scope
-            $transaction = $this->span->getTransaction();
-            if ($transaction !== null) {
-                $event->setSdkMetadata('dynamic_sampling_context', $transaction->getDynamicSamplingContext());
+        // Do not override a dynamic sampling context already present, a transaction sets its own when it finishes
+        if ($event->getSdkMetadata('dynamic_sampling_context') === null) {
+            if ($this->span !== null) {
+                // Apply the dynamic sampling context to errors if there is a Transaction on the Scope
+                $transaction = $this->span->getTransaction();
+                if ($transaction !== null) {
+                    $event->setSdkMetadata('dynamic_sampling_context', $transaction->getDynamicSamplingContext());
+                }
+            } elseif ($externalPropagationContext === null) {
+                $propagationContext = $this->scopeData->getPropagationContext();
+                $dynamicSamplingContext = $propagationContext->getDynamicSamplingContext();
+                if ($dynamicSamplingContext === null && $options !== null) {
+                    $dynamicSamplingContext = DynamicSamplingContext::fromOptionsAndPropagationContext($options, $propagationContext);
+                }
+                $event->setSdkMetadata('dynamic_sampling_context', $dynamicSamplingContext);
             }
-        } elseif ($externalPropagationContext === null) {
-            $propagationContext = $this->scopeData->getPropagationContext();
-            $dynamicSamplingContext = $propagationContext->getDynamicSamplingContext();
-            if ($dynamicSamplingContext === null && $options !== null) {
-                $dynamicSamplingContext = DynamicSamplingContext::fromOptionsAndPropagationContext($options, $propagationContext);
-            }
-            $event->setSdkMetadata('dynamic_sampling_context', $dynamicSamplingContext);
         }
 
-        foreach (array_merge($this->scopeData->getContexts(), $event->getContexts()) as $name => $data) {
-            $event->setContext($name, $data);
+        // PHP stores a numeric context name like "404" as an integer array key. array_replace() keeps
+        // such a key, whereas array_merge() would renumber it.
+        foreach (array_replace($this->scopeData->getContexts(), $event->getContexts()) as $name => $data) {
+            /** @mago-ignore analysis:redundant-cast */
+            $event->setContext((string) $name, $data);
         }
 
         // We create a empty `EventHint` instance to allow processors to always receive a `EventHint` instance even if there wasn't one
@@ -141,6 +148,10 @@ final class MergedScope extends Scope
                 try {
                     $event = $processor($event, $hint);
                 } catch (\Throwable $exception) {
+                    if (SentrySdk::isCancellation($exception)) {
+                        throw $exception;
+                    }
+
                     if ($options !== null) {
                         $options->getLoggerOrNullLogger()->error(\sprintf('The event processor failed with exception: "%s".', $exception->getMessage()));
                     }

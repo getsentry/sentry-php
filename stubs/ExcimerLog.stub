@@ -173,7 +173,7 @@ namespace {
          *
          * @param int $offset
          *
-         * @return ExcimerLogEntry
+         * @return ExcimerLogEntry|null
          */
         #[ReturnTypeWillChange]
         public function offsetGet($offset)

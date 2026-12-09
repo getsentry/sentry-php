@@ -87,6 +87,10 @@ final class TransactionSampler
                     $sampleRate = $tracesSampler($samplingContext);
                     $sampleSource = 'config:traces_sampler';
                 } catch (\Throwable $exception) {
+                    if (SentrySdk::isCancellation($exception)) {
+                        throw $exception;
+                    }
+
                     $logger->error(\sprintf('The "traces_sampler" callback failed with exception: "%s".', $exception->getMessage()));
                     $sampleRate = $options->getTracesSampleRate() ?? 0;
                     $sampleSource = 'config:traces_sampler_error_fallback';
@@ -158,40 +162,55 @@ final class TransactionSampler
             }
         }
 
-        $profilesSampleSource = 'config:profiles_sample_rate';
-        $profilesSampler = $options->getProfilesSampler();
+        try {
+            $profilesSampleSource = 'config:profiles_sample_rate';
+            $profilesSampler = $options->getProfilesSampler();
 
-        if ($profilesSampler !== null) {
-            try {
-                $profilesSampleRate = $profilesSampler($samplingContext);
-                $profilesSampleSource = 'config:profiles_sampler';
-            } catch (\Throwable $exception) {
-                $logger->error(\sprintf('The "profiles_sampler" callback failed with exception: "%s".', $exception->getMessage()));
-                $profilesSampleRate = $options->getProfilesSampleRate() ?? 0;
-                $profilesSampleSource = 'config:profiles_sampler_error_fallback';
+            if ($profilesSampler !== null) {
+                try {
+                    $profilesSampleRate = $profilesSampler($samplingContext);
+                    $profilesSampleSource = 'config:profiles_sampler';
+                } catch (\Throwable $exception) {
+                    if (SentrySdk::isCancellation($exception)) {
+                        throw $exception;
+                    }
+
+                    $logger->error(\sprintf('The "profiles_sampler" callback failed with exception: "%s".', $exception->getMessage()));
+                    $profilesSampleRate = $options->getProfilesSampleRate() ?? 0;
+                    $profilesSampleSource = 'config:profiles_sampler_error_fallback';
+                }
+            } else {
+                $profilesSampleRate = $options->getProfilesSampleRate();
             }
-        } else {
-            $profilesSampleRate = $options->getProfilesSampleRate();
-        }
 
-        if ($profilesSampleRate === null) {
-            $logger->info(\sprintf('Transaction [%s] is not profiling because neither `profiles_sample_rate` nor `profiles_sampler` option is set.', (string) $transaction->getTraceId()));
-        } elseif (!self::isValidSampleRate($profilesSampleRate)) {
-            $logger->warning(\sprintf('Transaction [%s] is not profiling because profile sample rate (decided by %s) is invalid.', (string) $transaction->getTraceId(), $profilesSampleSource));
-        } elseif (self::sampleRate($profilesSampleRate)) {
-            $logger->info(\sprintf('Transaction [%s] started profiling because it was sampled.', (string) $transaction->getTraceId()));
+            if ($profilesSampleRate === null) {
+                $logger->info(\sprintf('Transaction [%s] is not profiling because neither `profiles_sample_rate` nor `profiles_sampler` option is set.', (string) $transaction->getTraceId()));
+            } elseif (!self::isValidSampleRate($profilesSampleRate)) {
+                $logger->warning(\sprintf('Transaction [%s] is not profiling because profile sample rate (decided by %s) is invalid.', (string) $transaction->getTraceId(), $profilesSampleSource));
+            } elseif (self::sampleRate($profilesSampleRate)) {
+                $logger->info(\sprintf('Transaction [%s] started profiling because it was sampled.', (string) $transaction->getTraceId()));
 
-            try {
-                $transaction->initProfiler($options)->start();
-            } catch (\Throwable $exception) {
-                $transaction->detachProfiler();
-                $logger->error(\sprintf('Failed to start the profiler. Reason: "%s".', $exception->getMessage()), ['exception' => $exception]);
+                try {
+                    $transaction->initProfiler($options)->start();
+                } catch (\Throwable $exception) {
+                    $transaction->detachProfiler();
+                    if (SentrySdk::isCancellation($exception)) {
+                        throw $exception;
+                    }
+
+                    $logger->error(\sprintf('Failed to start the profiler. Reason: "%s".', $exception->getMessage()), ['exception' => $exception]);
+                }
+            } else {
+                $logger->info(\sprintf('Transaction [%s] is not profiling because it was not sampled.', (string) $transaction->getTraceId()));
             }
-        } else {
-            $logger->info(\sprintf('Transaction [%s] is not profiling because it was not sampled.', (string) $transaction->getTraceId()));
-        }
 
-        return $transaction;
+            return $transaction;
+        } catch (\Throwable $exception) {
+            // The transaction is not returned to be finished, so its root span must not keep the profiler running
+            Profiles::getInstance()->continuousProfiler()->stopForRootSpan((string) $transaction->getSpanId());
+
+            throw $exception;
+        }
     }
 
     private static function getSampleRate(?bool $hasParentBeenSampled, float $fallbackSampleRate): float
