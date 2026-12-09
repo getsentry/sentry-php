@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Sentry\State;
 
 use Sentry\Attachment\Attachment;
-use Sentry\Breadcrumb;
 use Sentry\ClientInterface;
 use Sentry\Event;
 use Sentry\EventHint;
@@ -213,33 +212,6 @@ abstract class MutableScope extends Scope
     public function setLevel(?Severity $level): self
     {
         $this->scopeData->setLevel($level);
-
-        return $this;
-    }
-
-    /**
-     * Add the given breadcrumb to the scope.
-     *
-     * @param Breadcrumb $breadcrumb     The breadcrumb to add
-     * @param int        $maxBreadcrumbs The maximum number of breadcrumbs to record
-     *
-     * @return $this
-     */
-    public function addBreadcrumb(Breadcrumb $breadcrumb, int $maxBreadcrumbs = 100): self
-    {
-        $this->scopeData->addBreadcrumb($breadcrumb, $maxBreadcrumbs);
-
-        return $this;
-    }
-
-    /**
-     * Clears all the breadcrumbs.
-     *
-     * @return $this
-     */
-    public function clearBreadcrumbs(): self
-    {
-        $this->scopeData->clearBreadcrumbs();
 
         return $this;
     }

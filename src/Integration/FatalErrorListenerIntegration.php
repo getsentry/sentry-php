@@ -8,7 +8,7 @@ use Sentry\Breadcrumb;
 use Sentry\ErrorHandler;
 use Sentry\Exception\FatalErrorException;
 use Sentry\SentrySdk;
-use Sentry\State\MutableScope;
+use Sentry\State\IsolationScope;
 
 /**
  * This integration hooks into the error handler and captures fatal errors.
@@ -42,9 +42,8 @@ final class FatalErrorListenerIntegration extends AbstractErrorListenerIntegrati
             }
 
             if (preg_match(self::OOM_MESSAGE_MATCHER, $exception->getMessage()) === 1) {
-                // Both scopes contribute breadcrumbs to the event, so both need to be stripped
-                // to prevent a secondary OOM while serializing it. The process is terminating.
-                self::stripBreadcrumbMetadata(SentrySdk::getGlobalScope());
+                // Strip breadcrumb metadata to prevent a secondary OOM while serializing the event.
+                // The process is terminating.
                 self::stripBreadcrumbMetadata(SentrySdk::getIsolationScope());
             }
 
@@ -52,7 +51,7 @@ final class FatalErrorListenerIntegration extends AbstractErrorListenerIntegrati
         });
     }
 
-    private static function stripBreadcrumbMetadata(MutableScope $scope): void
+    private static function stripBreadcrumbMetadata(IsolationScope $scope): void
     {
         $strippedBreadcrumbs = array_map(static function (Breadcrumb $breadcrumb): Breadcrumb {
             return new Breadcrumb(
@@ -68,7 +67,7 @@ final class FatalErrorListenerIntegration extends AbstractErrorListenerIntegrati
         $scope->clearBreadcrumbs();
 
         foreach ($strippedBreadcrumbs as $breadcrumb) {
-            $scope->addBreadcrumb($breadcrumb, \count($strippedBreadcrumbs));
+            $scope->recordBreadcrumb($breadcrumb, \count($strippedBreadcrumbs));
         }
     }
 }
