@@ -44,8 +44,8 @@ final class MetricsAggregator
     private $metrics = [];
 
     /**
-     * @param int|float                                 $value
-     * @param array<string, int|float|string|bool|null> $attributes
+     * @param int|float                                    $value
+     * @param array<array-key, int|float|string|bool|null> $attributes
      */
     public function add(
         string $type,
@@ -65,6 +65,24 @@ final class MetricsAggregator
             $options->getLoggerOrNullLogger()->debug('Metrics value is neither int nor float. Metric will be discarded');
 
             return;
+        }
+
+        if (\is_float($value) && !is_finite($value)) {
+            $options->getLoggerOrNullLogger()->debug('Metrics value is not finite (NaN or infinity). Metric will be discarded');
+
+            return;
+        }
+
+        foreach ($attributes as $key => $attributeValue) {
+            if (\is_string($key)) {
+                continue;
+            }
+
+            $options->getLoggerOrNullLogger()->info(
+                \sprintf("Dropping metric attribute with non-string key '%s' and value of type '%s'.", $key, \gettype($attributeValue))
+            );
+
+            unset($attributes[$key]);
         }
 
         $defaultAttributes = [
@@ -113,6 +131,10 @@ final class MetricsAggregator
                 return;
             }
         } catch (\Throwable $exception) {
+            if (SentrySdk::isCancellation($exception)) {
+                throw $exception;
+            }
+
             $options->getLoggerOrNullLogger()->error(\sprintf('The "before_send_metric" callback failed with exception: "%s".', $exception->getMessage()));
             ClientReportAggregator::getInstance()->add(DataCategory::metric(), Reason::beforeSend(), 1);
 

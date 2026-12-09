@@ -7,6 +7,7 @@ namespace Sentry\State;
 use Sentry\Breadcrumb;
 use Sentry\ClientInterface;
 use Sentry\NoOpClient;
+use Sentry\SentrySdk;
 
 /**
  * @internal
@@ -36,6 +37,10 @@ final class BreadcrumbRecorder
         try {
             $breadcrumb = ($options->getBeforeBreadcrumbCallback())($breadcrumb);
         } catch (\Throwable $exception) {
+            if (SentrySdk::isCancellation($exception)) {
+                throw $exception;
+            }
+
             $options->getLoggerOrNullLogger()->error(\sprintf('The "before_breadcrumb" callback failed with exception: "%s".', $exception->getMessage()));
 
             return false;

@@ -1500,6 +1500,52 @@ final class FunctionsTest extends TestCase
         $this->assertLessThan($firstFinishTimestamp, $payload['profile']['samples'][0]['timestamp']);
     }
 
+    /**
+     * @dataProvider profileStartupCallbackProvider
+     *
+     * @requires extension excimer
+     */
+    public function testCanceledTransactionStartupReleasesItsContinuousProfilingRoot(string $callbackOption): void
+    {
+        self::initWithProfileLifecycleTrace();
+
+        $profiler = Profiles::getInstance()->continuousProfiler();
+        $firstTransaction = startTransaction(TransactionContext::make());
+
+        $cancellation = new \RuntimeException('Request canceled');
+        SentrySdk::setCancellationDetector(static function (\Throwable $exception) use ($cancellation): bool {
+            return $exception === $cancellation;
+        });
+
+        withIsolationScope(function (IsolationScope $scope) use ($callbackOption, $cancellation): void {
+            $scope->setClient(new Client(new Options([
+                'traces_sample_rate' => 1.0,
+                'profile_lifecycle' => 'trace',
+                'profiles_sample_rate' => 1.0,
+                $callbackOption => static function () use ($cancellation): void {
+                    throw $cancellation;
+                },
+            ]), StubTransport::getInstance()));
+
+            try {
+                startTransaction(TransactionContext::make());
+                $this->fail('Expected the cancellation to propagate.');
+            } catch (\RuntimeException $exception) {
+                $this->assertSame($cancellation, $exception);
+            }
+        });
+
+        $this->assertTrue($profiler->isRunning());
+        $firstTransaction->finish();
+        $this->assertFalse($profiler->isRunning());
+    }
+
+    public static function profileStartupCallbackProvider(): \Generator
+    {
+        yield 'sampler' => ['profiles_sampler'];
+        yield 'factory' => ['profiler_factory'];
+    }
+
     private static function initWithProfileLifecycleTrace(): void
     {
         SentrySdk::init(new Client(new Options([

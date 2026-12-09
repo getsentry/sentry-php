@@ -86,11 +86,11 @@ class TransactionItem implements EnvelopeItemInterface
         }
 
         if (!empty($event->getExtra())) {
-            $payload['extra'] = $event->getExtra();
+            $payload['extra'] = (object) $event->getExtra();
         }
 
         if (!empty($event->getTags())) {
-            $payload['tags'] = $event->getTags();
+            $payload['tags'] = (object) $event->getTags();
         }
 
         $user = $event->getUser();
@@ -123,7 +123,8 @@ class TransactionItem implements EnvelopeItemInterface
         }
 
         if (!empty($event->getContexts())) {
-            $payload['contexts'] = array_merge($payload['contexts'] ?? [], $event->getContexts());
+            // array_replace() keeps numeric context names like "404", array_merge() would renumber them
+            $payload['contexts'] = array_replace($payload['contexts'] ?? [], $event->getContexts());
         }
 
         if (!empty($event->getBreadcrumbs())) {
@@ -136,6 +137,7 @@ class TransactionItem implements EnvelopeItemInterface
 
         $payload['spans'] = array_values(array_map([self::class, 'serializeSpan'], $transactionSpans));
 
+        /** @var TransactionMetadata|null $transactionMetadata */
         $transactionMetadata = $event->getSdkMetadata('transaction_metadata');
         if ($transactionMetadata instanceof TransactionMetadata) {
             $payload['transaction_info']['source'] = (string) $transactionMetadata->getSource();
@@ -190,20 +192,26 @@ class TransactionItem implements EnvelopeItemInterface
             $result['parent_span_id'] = (string) $span->getParentSpanId();
         }
 
-        if ($span->getEndTimestamp() !== null) {
-            $result['timestamp'] = $span->getEndTimestamp();
+        $endTimestamp = $span->getEndTimestamp();
+
+        if ($endTimestamp !== null) {
+            $result['timestamp'] = $endTimestamp;
         }
 
         if ($span->getStatus() !== null) {
             $result['status'] = (string) $span->getStatus();
         }
 
-        if ($span->getDescription() !== null) {
-            $result['description'] = $span->getDescription();
+        $description = $span->getDescription();
+
+        if ($description !== null) {
+            $result['description'] = $description;
         }
 
-        if ($span->getOp() !== null) {
-            $result['op'] = $span->getOp();
+        $op = $span->getOp();
+
+        if ($op !== null) {
+            $result['op'] = $op;
         }
 
         if (!empty($span->getData())) {

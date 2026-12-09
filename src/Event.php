@@ -995,10 +995,10 @@ final class Event
 
     public function getTraceId(): ?string
     {
-        $traceId = $this->getContexts()['trace']['trace_id'];
+        $contexts = $this->getContexts();
 
-        if (\is_string($traceId) && !empty($traceId)) {
-            return $traceId;
+        if (!empty($contexts['trace']['trace_id']) && \is_string($contexts['trace']['trace_id'])) {
+            return $contexts['trace']['trace_id'];
         }
 
         return null;

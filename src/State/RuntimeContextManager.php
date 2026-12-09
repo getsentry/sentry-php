@@ -127,6 +127,10 @@ final class RuntimeContextManager
         try {
             $runtimeContext->getLogsAggregator()->flush(null, $runtimeContext->getIsolationScope());
         } catch (\Throwable $exception) {
+            if (SentrySdk::isCancellation($exception)) {
+                throw $exception;
+            }
+
             $logger->error('Failed to flush logs while ending a runtime context.', [
                 'exception' => $exception,
                 'runtime_context_id' => $runtimeContext->getId(),
@@ -137,6 +141,10 @@ final class RuntimeContextManager
         try {
             $runtimeContext->getMetricsAggregator()->flush(null, $runtimeContext->getIsolationScope());
         } catch (\Throwable $exception) {
+            if (SentrySdk::isCancellation($exception)) {
+                throw $exception;
+            }
+
             $logger->error('Failed to flush trace metrics while ending a runtime context.', [
                 'exception' => $exception,
                 'runtime_context_id' => $runtimeContext->getId(),
@@ -147,6 +155,10 @@ final class RuntimeContextManager
         try {
             ClientReportAggregator::getInstance()->flush($client);
         } catch (\Throwable $exception) {
+            if (SentrySdk::isCancellation($exception)) {
+                throw $exception;
+            }
+
             $logger->error('Failed to flush client reports while ending a runtime context.', [
                 'exception' => $exception,
                 'runtime_context_id' => $runtimeContext->getId(),
@@ -157,6 +169,10 @@ final class RuntimeContextManager
         try {
             $client->flush($timeout);
         } catch (\Throwable $exception) {
+            if (SentrySdk::isCancellation($exception)) {
+                throw $exception;
+            }
+
             $logger->error('Failed to flush the client transport while ending a runtime context.', [
                 'exception' => $exception,
                 'runtime_context_id' => $runtimeContext->getId(),

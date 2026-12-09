@@ -122,19 +122,19 @@ final class ScopeTest extends TestCase
     public function testSetTags(): void
     {
         $scope = new IsolationScope();
-        $scope->setTags(['foo' => 'bar']);
+        $scope->setTags(['foo' => 'bar', '404' => 'initial']);
 
         $event = $this->applyScope($scope, Event::createEvent());
 
         $this->assertNotNull($event);
-        $this->assertSame(['foo' => 'bar'], $event->getTags());
+        $this->assertSame(['foo' => 'bar', '404' => 'initial'], $event->getTags());
 
-        $scope->setTags(['bar' => 'baz']);
+        $scope->setTags(['bar' => 'baz', '404' => 'missing']);
 
-        $event = $this->applyScope($scope, Event::createEvent());
+        $event = $this->applyScope($scope, Event::createEvent()->setTag('foo', 'event'));
 
         $this->assertNotNull($event);
-        $this->assertSame(['foo' => 'bar', 'bar' => 'baz'], $event->getTags());
+        $this->assertSame(['foo' => 'event', '404' => 'missing', 'bar' => 'baz'], $event->getTags());
     }
 
     public function testRemoveTag(): void
@@ -299,6 +299,27 @@ final class ScopeTest extends TestCase
         ], $span->getData());
     }
 
+    public function testApplyToEventKeepsNumericContextNames(): void
+    {
+        $scope = new IsolationScope();
+        $scope->setContext('404', ['foo' => 'scope']);
+        $scope->setContext('500', ['foo' => 'scope']);
+
+        $event = Event::createEvent();
+        $event->setContext('500', ['foo' => 'event']);
+
+        $event = $this->applyScope($scope, $event);
+
+        $this->assertNotNull($event);
+
+        $contexts = $event->getContexts();
+
+        $this->assertCount(3, $contexts);
+        $this->assertArrayHasKey('trace', $contexts);
+        $this->assertSame(['foo' => 'scope'], $contexts['404']);
+        $this->assertSame(['foo' => 'event'], $contexts['500']);
+    }
+
     public function testSetAndRemoveContext(): void
     {
         $propgationContext = PropagationContext::fromDefaults();
@@ -362,19 +383,19 @@ final class ScopeTest extends TestCase
     public function testSetExtras(): void
     {
         $scope = new IsolationScope();
-        $scope->setExtras(['foo' => 'bar']);
+        $scope->setExtras(['foo' => 'bar', '503' => 'initial']);
 
         $event = $this->applyScope($scope, Event::createEvent());
 
         $this->assertNotNull($event);
-        $this->assertSame(['foo' => 'bar'], $event->getExtra());
+        $this->assertSame(['foo' => 'bar', '503' => 'initial'], $event->getExtra());
 
-        $scope->setExtras(['bar' => 'baz']);
+        $scope->setExtras(['bar' => 'baz', '503' => 'unavailable']);
 
-        $event = $this->applyScope($scope, Event::createEvent());
+        $event = $this->applyScope($scope, Event::createEvent()->setExtra(['foo' => 'event']));
 
         $this->assertNotNull($event);
-        $this->assertSame(['foo' => 'bar', 'bar' => 'baz'], $event->getExtra());
+        $this->assertSame(['foo' => 'event', '503' => 'unavailable', 'bar' => 'baz'], $event->getExtra());
     }
 
     public function testSetUser(): void
@@ -657,6 +678,24 @@ final class ScopeTest extends TestCase
         $scope->addBreadcrumb($breadcrumbs[0], 1);
 
         $this->assertSame([$breadcrumbs[0]], $scope->getBreadcrumbs());
+    }
+
+    public function testAddBreadcrumbWithALimitOfZeroKeepsNoBreadcrumbs(): void
+    {
+        $scope = new IsolationScope();
+        $breadcrumb = new Breadcrumb(Breadcrumb::LEVEL_INFO, Breadcrumb::TYPE_DEFAULT, 'test');
+
+        $scope->addBreadcrumb($breadcrumb, 0);
+        $scope->addBreadcrumb($breadcrumb, 0);
+
+        $this->assertSame([], $scope->getBreadcrumbs());
+
+        // Lowering the limit to zero drops the existing breadcrumbs as well
+        $scope->addBreadcrumb($breadcrumb, 2);
+        $scope->addBreadcrumb($breadcrumb, 2);
+        $scope->addBreadcrumb($breadcrumb, 0);
+
+        $this->assertSame([], $scope->getBreadcrumbs());
     }
 
     public function testClearBreadcrumbs(): void

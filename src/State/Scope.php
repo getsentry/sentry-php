@@ -7,6 +7,7 @@ namespace Sentry\State;
 use Sentry\Breadcrumb;
 use Sentry\ClientInterface;
 use Sentry\NoOpClient;
+use Sentry\SentrySdk;
 use Sentry\UserDataBag;
 
 /**
@@ -89,6 +90,10 @@ abstract class Scope
         try {
             $context = $callback();
         } catch (\Throwable $exception) {
+            if (SentrySdk::isCancellation($exception)) {
+                throw $exception;
+            }
+
             return null;
         }
 

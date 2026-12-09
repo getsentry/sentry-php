@@ -39,7 +39,7 @@ final class TransactionTest extends TestCase
 
         $expectedEventId = null;
         $transactionContext = TransactionContext::make()
-            ->setTags(['ios_version' => '4.0'])
+            ->setTags(['ios_version' => '4.0', '404' => 'initial'])
             ->setSampled(true)
             ->setStartTimestamp(1600640865);
 
@@ -52,6 +52,7 @@ final class TransactionTest extends TestCase
 
         $scope = SentrySdk::getIsolationScope();
         $transaction = new Transaction($transactionContext, $scope);
+        $transaction->setTags(['404' => 'missing']);
         SentrySdk::getCurrentRuntimeContext()->setIsolationScope(new IsolationScope());
         $transaction->initSpanRecorder();
 
@@ -66,7 +67,7 @@ final class TransactionTest extends TestCase
                 $this->assertSame($transactionContext->getName(), $eventArg->getTransaction());
                 $this->assertSame($transactionContext->getStartTimestamp(), $eventArg->getStartTimestamp());
                 $this->assertSame(ClockMock::microtime(true), $eventArg->getTimestamp());
-                $this->assertSame($transactionContext->getTags(), $eventArg->getTags());
+                $this->assertSame(['ios_version' => '4.0', '404' => 'missing'], $eventArg->getTags());
                 $this->assertSame([$span1, $span2], $eventArg->getSpans());
 
                 return true;
@@ -232,6 +233,36 @@ final class TransactionTest extends TestCase
             'message' => 'Failed to stop the profiler. Reason: "test".',
             'context' => ['exception' => $exception],
         ], StubLogger::$logs);
+    }
+
+    public function testCancellationWhileStoppingTheProfilerEndsTheTransaction(): void
+    {
+        $cancellation = new \RuntimeException('Request canceled');
+        SentrySdk::setCancellationDetector(static function (\Throwable $exception) use ($cancellation): bool {
+            return $exception === $cancellation;
+        });
+        $profiler = $this->createMock(ProfilerInterface::class);
+        $profiler->expects($this->once())->method('stop')->willThrowException($cancellation);
+        $client = $this->createMock(ClientInterface::class);
+        $client->method('getOptions')->willReturn(new Options([
+            'profiler_factory' => static function () use ($profiler): ProfilerInterface {
+                return $profiler;
+            },
+        ]));
+        $client->expects($this->never())->method('captureEvent');
+        SentrySdk::init($client);
+        $transaction = new Transaction(TransactionContext::make()->setSampled(true));
+        $transaction->initProfiler();
+
+        try {
+            $transaction->finish(100.0);
+            $this->fail('Expected the cancellation to propagate.');
+        } catch (\RuntimeException $exception) {
+            $this->assertSame($cancellation, $exception);
+        }
+
+        $this->assertSame(100.0, $transaction->getEndTimestamp());
+        $this->assertNull($transaction->finish());
     }
 
     public function testFluentApi(): void

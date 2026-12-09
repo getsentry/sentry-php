@@ -190,6 +190,31 @@ final class RateLimiterTest extends TestCase
         $this->assertEventTypesAreRateLimited([]);
     }
 
+    public function testIsRateLimitedPreservesSubSecondPrecision(): void
+    {
+        ClockMock::withClockMock(1644105600.8);
+
+        $this->rateLimiter->handleResponse(new Response(200, ['X-Sentry-Rate-Limits' => ['1:error:organization']], ''));
+
+        // 350 ms later (1644105601.15) is still inside the 1-second window ending at 1644105601.8
+        ClockMock::withClockMock(1644105601.15);
+        $this->assertTrue($this->rateLimiter->isRateLimited(EventType::event()));
+
+        // After 1644105601.8 the rate limit has expired
+        ClockMock::withClockMock(1644105601.85);
+        $this->assertFalse($this->rateLimiter->isRateLimited(EventType::event()));
+
+        // Fractional retry_after (0.8s) starting at 1644105602.8 expires at 1644105603.6
+        ClockMock::withClockMock(1644105602.8);
+        $this->rateLimiter->handleResponse(new Response(200, ['X-Sentry-Rate-Limits' => ['0.8:error:organization']], ''));
+
+        ClockMock::withClockMock(1644105603.15);
+        $this->assertTrue($this->rateLimiter->isRateLimited(EventType::event()));
+
+        ClockMock::withClockMock(1644105603.65);
+        $this->assertFalse($this->rateLimiter->isRateLimited(EventType::event()));
+    }
+
     /**
      * @dataProvider getDisabledUntilDataProvider
      *

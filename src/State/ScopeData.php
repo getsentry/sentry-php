@@ -9,6 +9,7 @@ use Sentry\Breadcrumb;
 use Sentry\ClientInterface;
 use Sentry\Event;
 use Sentry\EventHint;
+use Sentry\SentrySdk;
 use Sentry\Severity;
 use Sentry\Tracing\PropagationContext;
 use Sentry\UserDataBag;
@@ -127,6 +128,12 @@ class ScopeData
 
     public function addBreadcrumb(Breadcrumb $breadcrumb, int $maxBreadcrumbs = 100): void
     {
+        if ($maxBreadcrumbs <= 0) {
+            $this->breadcrumbs = [];
+
+            return;
+        }
+
         $this->breadcrumbs[] = $breadcrumb;
         if (\count($this->breadcrumbs) > $maxBreadcrumbs) {
             $this->breadcrumbs = \array_slice($this->breadcrumbs, -$maxBreadcrumbs);
@@ -151,6 +158,10 @@ class ScopeData
         try {
             $resolvedUser = $userResolver();
         } catch (\Throwable $exception) {
+            if (SentrySdk::isCancellation($exception)) {
+                throw $exception;
+            }
+
             $resolvedUser = null;
         } finally {
             $this->userResolver = $userResolver;
@@ -398,9 +409,9 @@ class ScopeData
     public function merge(self $other): self
     {
         $merged = clone $other;
-        $merged->tags = array_merge($this->tags, $other->tags);
-        $merged->extra = array_merge($this->extra, $other->extra);
-        $merged->contexts = array_merge($this->contexts, $other->contexts);
+        $merged->tags = array_replace($this->tags, $other->tags);
+        $merged->extra = array_replace($this->extra, $other->extra);
+        $merged->contexts = array_replace($this->contexts, $other->contexts);
 
         if ($this->user !== null && $other->user !== null) {
             $merged->user = (clone $this->user)->merge($other->user);

@@ -239,6 +239,19 @@ final class LogsAggregatorTest extends TestCase
         $this->assertSame('566e3688a61d4bc8', $logs[0]->getSpanId());
     }
 
+    public function testReleaseAttributeIsOmittedWithoutARelease(): void
+    {
+        SentrySdk::init(ClientBuilder::create(['release' => null])->getClient());
+
+        $aggregator = new LogsAggregator();
+        $aggregator->add(LogLevel::info(), 'Test message');
+
+        $logs = $aggregator->all();
+
+        $this->assertCount(1, $logs);
+        $this->assertNull($logs[0]->attributes()->get('sentry.release'));
+    }
+
     public function testUserAttributesCanBeSetManuallyWithUserInfoCollectionOff(): void
     {
         $client = ClientBuilder::create([

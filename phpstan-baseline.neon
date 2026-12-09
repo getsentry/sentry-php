@@ -13,18 +13,6 @@ parameters:
 			path: src/HttpClient/HttpClient.php
 
 		-
-			message: '#^Parameter \#3 \$value of function curl_setopt expects array\|string, string\|false given\.$#'
-			identifier: argument.type
-			count: 1
-			path: src/HttpClient/HttpClient.php
-
-		-
-			message: '#^Parameter \#3 \$value of function curl_setopt expects int, float given\.$#'
-			identifier: argument.type
-			count: 2
-			path: src/HttpClient/HttpClient.php
-
-		-
 			message: '#^Parameter \#3 \$value of function curl_setopt expects non\-empty\-string, string given\.$#'
 			identifier: argument.type
 			count: 2
@@ -397,16 +385,16 @@ parameters:
 			path: src/Serializer/AbstractSerializer.php
 
 		-
-			message: '#^Parameter \#3 \$value of function curl_setopt expects non\-empty\-string, string given\.$#'
-			identifier: argument.type
-			count: 1
-			path: src/Spotlight/SpotlightClient.php
-
-		-
 			message: '#^Property Sentry\\Tracing\\PropagationContext\:\:\$parentSampled is never read, only written\.$#'
 			identifier: property.onlyWritten
 			count: 1
 			path: src/Tracing/PropagationContext.php
+
+		-
+			message: '#^Parameter \#2 \$url of static method Sentry\\Spotlight\\SpotlightClient\:\:sendRequest\(\) expects non\-empty\-string, string given\.$#'
+			identifier: argument.type
+			count: 1
+			path: src/Transport/HttpTransport.php
 
 		-
 			message: '#^Parameter \#1 \$email of method Sentry\\UserDataBag\:\:setEmail\(\) expects string\|null, mixed given\.$#'
@@ -449,15 +437,3 @@ parameters:
 			identifier: identical.alwaysFalse
 			count: 1
 			path: src/Util/DebugType.php
-
-		-
-			message: '#^Method Sentry\\Util\\TelemetryStorage\:\:bounded\(\) should return Sentry\\Util\\TelemetryStorage\<T\> but returns Sentry\\Util\\TelemetryStorage\<mixed\>\.$#'
-			identifier: return.type
-			count: 1
-			path: src/Util/TelemetryStorage.php
-
-		-
-			message: '#^Method Sentry\\Util\\TelemetryStorage\:\:unbounded\(\) should return Sentry\\Util\\TelemetryStorage\<T\> but returns Sentry\\Util\\TelemetryStorage\<mixed\>\.$#'
-			identifier: return.type
-			count: 1
-			path: src/Util/TelemetryStorage.php

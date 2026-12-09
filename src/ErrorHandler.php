@@ -128,7 +128,7 @@ final class ErrorHandler
     private static $reservedMemory;
 
     /**
-     * @var int The amount of memory to reserve for the fatal error handler
+     * @var positive-int The amount of memory to reserve for the fatal error handler
      */
     private static $reservedMemorySize = self::DEFAULT_RESERVED_MEMORY_SIZE;
 
@@ -375,11 +375,13 @@ final class ErrorHandler
                 $errorAsException = new \ErrorException(self::ERROR_LEVELS_DESCRIPTION[$level] . ': ' . $message, 0, $level, $file, $line);
             }
 
-            $backtrace = $this->cleanBacktraceFromErrorHandlerFrames($errorAsException->getTrace(), $errorAsException->getFile(), $errorAsException->getLine());
+            /** @var list<StacktraceFrame> $trace */
+            $trace = $errorAsException->getTrace();
+            $backtrace = $this->cleanBacktraceFromErrorHandlerFrames($trace, $errorAsException->getFile(), $errorAsException->getLine());
 
             $this->exceptionReflection->setValue($errorAsException, $backtrace);
 
-            $this->invokeListeners($this->errorListeners, $errorAsException);
+            $this->invokeListeners($this->errorListeners, $errorAsException, true);
         }
 
         if ($this->previousErrorHandler !== null) {
@@ -420,6 +422,8 @@ final class ErrorHandler
         $error = error_get_last();
 
         if (!empty($error) && $error['type'] & (\E_ERROR | \E_PARSE | \E_CORE_ERROR | \E_CORE_WARNING | \E_COMPILE_ERROR | \E_COMPILE_WARNING)) {
+            $matches = [];
+
             // If we did not do so already and we are allowed to increase the memory limit, we do so when we detect an OOM error
             if (self::$didIncreaseMemoryLimit === false
                 && $this->memoryLimitIncreaseOnOutOfMemoryErrorValue !== null
@@ -599,12 +603,16 @@ final class ErrorHandler
      * @param callable[] $listeners The array of listeners to be called
      * @param \Throwable $throwable The exception to be passed onto listeners
      */
-    private function invokeListeners(array $listeners, \Throwable $throwable): void
+    private function invokeListeners(array $listeners, \Throwable $throwable, bool $propagateCancellation = false): void
     {
         foreach ($listeners as $listener) {
             try {
                 $listener($throwable);
             } catch (\Throwable $exception) {
+                if ($propagateCancellation && SentrySdk::isCancellation($exception)) {
+                    throw $exception;
+                }
+
                 // Do nothing as this should be as transparent as possible
             }
         }

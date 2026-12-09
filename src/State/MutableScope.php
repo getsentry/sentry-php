@@ -68,7 +68,7 @@ abstract class MutableScope extends Scope
      */
     public function setTags(array $tags): self
     {
-        $this->scopeData->setTags(array_merge($this->scopeData->getTags(), $tags));
+        $this->scopeData->setTags(array_replace($this->scopeData->getTags(), $tags));
 
         return $this;
     }
@@ -142,7 +142,7 @@ abstract class MutableScope extends Scope
      */
     public function setExtras(array $extras): self
     {
-        $this->scopeData->setExtras(array_merge($this->scopeData->getExtra(), $extras));
+        $this->scopeData->setExtras(array_replace($this->scopeData->getExtra(), $extras));
 
         return $this;
     }
