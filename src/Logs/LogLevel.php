@@ -70,6 +70,9 @@ class LogLevel
         return $this->priority;
     }
 
+    /**
+     * @return \Psr\Log\LogLevel::*
+     */
     public function toPsrLevel(): string
     {
         switch ($this->value) {

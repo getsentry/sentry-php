@@ -140,7 +140,7 @@ final class LogsAggregator
             }
 
             $options->getLoggerOrNullLogger()->error(\sprintf('The "before_send_log" callback failed with exception: "%s".', $exception->getMessage()));
-            ClientReportAggregator::getInstance()->add(DataCategory::logItem(), Reason::beforeSend(), 1);
+            ClientReportAggregator::getInstance()->add(DataCategory::logItem(), Reason::beforeSend(), 1, $client);
 
             return;
         }
@@ -153,7 +153,7 @@ final class LogsAggregator
                 );
             }
 
-            ClientReportAggregator::getInstance()->add(DataCategory::logItem(), Reason::beforeSend(), 1);
+            ClientReportAggregator::getInstance()->add(DataCategory::logItem(), Reason::beforeSend(), 1, $client);
 
             return;
         }
@@ -173,7 +173,7 @@ final class LogsAggregator
 
         // A full bounded buffer drops its oldest log on push, so the count stays the same
         if (\count($logs) === $logCount) {
-            ClientReportAggregator::getInstance()->add(DataCategory::logItem(), Reason::bufferOverflow(), 1);
+            ClientReportAggregator::getInstance()->add(DataCategory::logItem(), Reason::bufferOverflow(), 1, $client);
         }
 
         if ($logFlushThreshold !== null && \count($logs) >= $logFlushThreshold) {

@@ -344,18 +344,6 @@ count = 1
 
 [[issues]]
 file = "src/Metrics/MetricsAggregator.php"
-code = "mixed-argument"
-message = 'Invalid argument type for argument #1 of `Sentry\Util\TelemetryStorage::push`: expected `Sentry\Metrics\Types\Metric`, but found `nonnull`.'
-count = 1
-
-[[issues]]
-file = "src/Metrics/MetricsAggregator.php"
-code = "mixed-assignment"
-message = "Assigning `mixed` type to a variable may lead to unexpected behavior."
-count = 1
-
-[[issues]]
-file = "src/Metrics/MetricsAggregator.php"
 code = "redundant-type-comparison"
 message = "Redundant type assertion: `$value` is already `float`."
 count = 1
@@ -562,7 +550,7 @@ count = 1
 file = "src/Monolog/LogsHandler.php"
 code = "mixed-argument"
 message = 'Invalid argument type for argument #1 of `Sentry\Monolog\CompatibilityLogLevelTrait::getSentryLogLevelFromMonologLevel`: expected `int`, but found `mixed`.'
-count = 2
+count = 1
 
 [[issues]]
 file = "src/Monolog/LogsHandler.php"
@@ -581,12 +569,6 @@ file = "src/Monolog/LogsHandler.php"
 code = "mixed-argument"
 message = "Invalid argument type for argument #2 of `array_merge`: expected `array<string('sentry.origin'), string('auto.log.monolog')>`, but found `mixed`."
 count = 1
-
-[[issues]]
-file = "src/Monolog/LogsHandler.php"
-code = "mixed-operand"
-message = "Left operand in `>=` comparison has `mixed` type."
-count = 2
 
 [[issues]]
 file = "src/NoOpClient.php"
@@ -926,8 +908,14 @@ count = 3
 
 [[issues]]
 file = "src/Tracing/PropagationContext.php"
-code = "write-only-property"
-message = "Property `$parentSampled` is written to but never read."
+code = "redundant-condition"
+message = "Redundant ternary operator: condition is always truthy."
+count = 1
+
+[[issues]]
+file = "src/Tracing/PropagationContext.php"
+code = "redundant-type-comparison"
+message = "Redundant type assertion: `$_ENV[$name]` is already `string`."
 count = 1
 
 [[issues]]

@@ -126,7 +126,7 @@ final class MetricsAggregator
             $beforeSendMetric = $options->getBeforeSendMetricCallback();
             $metric = $beforeSendMetric($metric);
             if ($metric === null) {
-                ClientReportAggregator::getInstance()->add(DataCategory::metric(), Reason::beforeSend(), 1);
+                ClientReportAggregator::getInstance()->add(DataCategory::metric(), Reason::beforeSend(), 1, $client);
 
                 return;
             }
@@ -136,7 +136,7 @@ final class MetricsAggregator
             }
 
             $options->getLoggerOrNullLogger()->error(\sprintf('The "before_send_metric" callback failed with exception: "%s".', $exception->getMessage()));
-            ClientReportAggregator::getInstance()->add(DataCategory::metric(), Reason::beforeSend(), 1);
+            ClientReportAggregator::getInstance()->add(DataCategory::metric(), Reason::beforeSend(), 1, $client);
 
             return;
         }
@@ -147,7 +147,7 @@ final class MetricsAggregator
 
         // A full bounded buffer drops its oldest metric on push, so the count stays the same
         if (\count($metrics) === $metricCount) {
-            ClientReportAggregator::getInstance()->add(DataCategory::metric(), Reason::bufferOverflow(), 1);
+            ClientReportAggregator::getInstance()->add(DataCategory::metric(), Reason::bufferOverflow(), 1, $client);
         }
 
         if ($metricFlushThreshold !== null && \count($metrics) >= $metricFlushThreshold) {

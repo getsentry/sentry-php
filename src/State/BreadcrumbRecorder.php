@@ -7,6 +7,7 @@ namespace Sentry\State;
 use Sentry\Breadcrumb;
 use Sentry\ClientInterface;
 use Sentry\NoOpClient;
+use Sentry\Options;
 use Sentry\SentrySdk;
 
 /**
@@ -27,8 +28,15 @@ final class BreadcrumbRecorder
             return false;
         }
 
-        $options = $client->getOptions();
-        $maxBreadcrumbs = $options->getMaxBreadcrumbs();
+        return self::recordWithOptions($client->getOptions(), $scope, $breadcrumb);
+    }
+
+    /**
+     * Applies breadcrumb options and stores the breadcrumb on the given scope.
+     */
+    public static function recordWithOptions(Options $options, IsolationScope $scope, Breadcrumb $breadcrumb, ?int $maxBreadcrumbs = null): bool
+    {
+        $maxBreadcrumbs = $maxBreadcrumbs ?? $options->getMaxBreadcrumbs();
 
         if ($maxBreadcrumbs <= 0) {
             return false;
@@ -47,7 +55,7 @@ final class BreadcrumbRecorder
         }
 
         if ($breadcrumb !== null) {
-            $scope->addBreadcrumb($breadcrumb, $maxBreadcrumbs);
+            $scope->recordBreadcrumb($breadcrumb, $maxBreadcrumbs);
         }
 
         return $breadcrumb !== null;

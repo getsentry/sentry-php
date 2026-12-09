@@ -26,7 +26,39 @@ final class TransactionSampler
      */
     public static function startTransaction(Options $options, TransactionContext $context, array $customSamplingContext = []): Transaction
     {
-        $transaction = new Transaction($context);
+        $scope = SentrySdk::getIsolationScope();
+        $propagationContext = $scope->getPropagationContext();
+
+        if ($context->getTraceId() === null && $propagationContext->hasIncomingTrace()) {
+            $context = clone $context;
+            $metadata = clone $context->getMetadata();
+            $context->setMetadata($metadata);
+
+            $context->setTraceId($propagationContext->getTraceId());
+
+            if ($context->getParentSpanId() === null) {
+                $context->setParentSpanId($propagationContext->getParentSpanId());
+            }
+
+            if ($context->getParentSampled() === null) {
+                $context->setParentSampled($propagationContext->getParentSampled());
+            }
+
+            $dynamicSamplingContext = $propagationContext->getDynamicSamplingContext();
+            if ($metadata->getDynamicSamplingContext() === null && $dynamicSamplingContext !== null) {
+                $metadata->setDynamicSamplingContext(clone $dynamicSamplingContext);
+            }
+
+            if ($metadata->getParentSamplingRate() === null && $propagationContext->getParentSamplingRate() !== null) {
+                $metadata->setParentSamplingRate($propagationContext->getParentSamplingRate());
+            }
+
+            if ($propagationContext->getSampleRand() !== null) {
+                $metadata->setSampleRand($propagationContext->getSampleRand());
+            }
+        }
+
+        $transaction = new Transaction($context, $scope);
         $logger = $options->getLoggerOrNullLogger();
 
         if (!$options->isTracingEnabled()) {

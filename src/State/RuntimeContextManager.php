@@ -10,6 +10,7 @@ use Sentry\ClientReport\ClientReportAggregator;
 use Sentry\ErrorHandler;
 use Sentry\Profiling\Profiles;
 use Sentry\SentrySdk;
+use Sentry\Tracing\PropagationContext;
 use Sentry\Util\Random;
 
 /**
@@ -222,6 +223,11 @@ final class RuntimeContextManager
         if ($this->globalContext === null) {
             // Lazy fallback keeps baseline behavior when users do not opt into explicit context lifecycle.
             $this->globalContext = new RuntimeContext('global');
+
+            $propagationContext = PropagationContext::fromEnvironmentVariables();
+            if ($propagationContext !== null) {
+                $this->globalContext->getIsolationScope()->setPropagationContext($propagationContext);
+            }
         }
 
         return $this->globalContext;
