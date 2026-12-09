@@ -37,6 +37,11 @@ final class SentrySdk
     private static $runtimeContextStorage;
 
     /**
+     * @var (callable(\Throwable): bool)|null
+     */
+    private static $cancellationDetector;
+
+    /**
      * Constructor.
      */
     private function __construct()
@@ -45,7 +50,7 @@ final class SentrySdk
 
     /**
      * Initializes the SDK by binding the client to the global scope and resetting
-     * the current local runtime state.
+     * the current local runtime state. Passing null binds a {@see NoOpClient}.
      */
     public static function init(?ClientInterface $client = null): void
     {
@@ -53,9 +58,7 @@ final class SentrySdk
             self::$runtimeContextManager->discardActiveContext();
         }
 
-        if ($client !== null) {
-            self::getGlobalScope()->setClient($client);
-        }
+        self::getGlobalScope()->setClient($client);
 
         self::$runtimeContextManager = null;
     }
@@ -76,6 +79,28 @@ final class SentrySdk
         }
 
         self::$runtimeContextStorage = $runtimeContextStorage;
+    }
+
+    /**
+     * Registers a runtime callback that identifies cancellation of the current execution.
+     * The SDK rethrows matching exceptions instead of treating them as callback or delivery failures.
+     *
+     * The detector must not suspend or throw and may see the same exception more than once.
+     * Registration persists across SDK initialization. Pass null to remove the detector.
+     *
+     * @param (callable(\Throwable): bool)|null $detector
+     */
+    public static function setCancellationDetector(?callable $detector): void
+    {
+        self::$cancellationDetector = $detector;
+    }
+
+    /**
+     * @internal
+     */
+    public static function isCancellation(\Throwable $exception): bool
+    {
+        return self::$cancellationDetector !== null && (self::$cancellationDetector)($exception);
     }
 
     public static function getGlobalScope(): GlobalScope
@@ -99,6 +124,10 @@ final class SentrySdk
 
     public static function getClient(?IsolationScope $isolationScope = null): ClientInterface
     {
+        if ($isolationScope === null && self::$runtimeContextManager === null) {
+            return self::getGlobalScope()->getClient();
+        }
+
         $client = ($isolationScope ?? self::getIsolationScope())->getClient();
 
         if (!$client instanceof NoOpClient) {
@@ -201,22 +230,59 @@ final class SentrySdk
      * Flushes all buffered telemetry data.
      *
      * This is a convenience facade that forwards the flush operation to all
-     * internally managed components.
+     * internally managed components. Each component is flushed independently so
+     * a failure in one does not prevent the others from flushing.
      *
      * Calling this method is equivalent to invoking `flush()` on each component
      * individually. It does not change flushing behavior, improve performance,
      * or reduce the number of network requests.
+     *
+     * @param int|null $timeout The maximum number of seconds to wait while flushing the client transport
      */
-    public static function flush(): void
+    public static function flush(?int $timeout = null): void
     {
-        Logs::getInstance()->flush();
-        Metrics::getInstance()->flush();
-        Profiles::getInstance()->flush();
+        $client = self::getClient();
+
+        try {
+            Logs::getInstance()->flush();
+        } catch (\Throwable $exception) {
+            $client->getOptions()->getLoggerOrNullLogger()->error('Failed to flush logs.', [
+                'exception' => $exception,
+            ]);
+        }
+
+        try {
+            Metrics::getInstance()->flush();
+        } catch (\Throwable $exception) {
+            $client->getOptions()->getLoggerOrNullLogger()->error('Failed to flush metrics.', [
+                'exception' => $exception,
+            ]);
+        }
+
+        try {
+            Profiles::getInstance()->flush();
+        } catch (\Throwable $exception) {
+            $client->getOptions()->getLoggerOrNullLogger()->error('Failed to flush profiles.', [
+                'exception' => $exception,
+            ]);
+        }
 
         // The client reports are flushed last, they include what the flushes above discarded
-        ClientReportAggregator::getInstance()->flush();
+        try {
+            ClientReportAggregator::getInstance()->flush($client);
+        } catch (\Throwable $exception) {
+            $client->getOptions()->getLoggerOrNullLogger()->error('Failed to flush client reports.', [
+                'exception' => $exception,
+            ]);
+        }
 
-        self::getClient()->flush();
+        try {
+            $client->flush($timeout);
+        } catch (\Throwable $exception) {
+            $client->getOptions()->getLoggerOrNullLogger()->error('Failed to flush the client transport.', [
+                'exception' => $exception,
+            ]);
+        }
     }
 
     private static function getRuntimeContextManager(): RuntimeContextManager

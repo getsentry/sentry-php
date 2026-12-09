@@ -14,6 +14,7 @@ use Sentry\EventHint;
 use Sentry\NoOpClient;
 use Sentry\Options;
 use Sentry\Profiling\Profiles;
+use Sentry\SentrySdk;
 use Sentry\Severity;
 use Sentry\State\GlobalScope;
 use Sentry\State\IsolationScope;
@@ -39,11 +40,6 @@ final class ScopeTest extends TestCase
         return $globalScope->merge($scope)->applyToEvent($event, $hint, $options);
     }
 
-    private function breadcrumbWithTimestamp(float $timestamp, string $category = 'test'): Breadcrumb
-    {
-        return new Breadcrumb(Breadcrumb::LEVEL_INFO, Breadcrumb::TYPE_DEFAULT, $category, null, [], $timestamp);
-    }
-
     public function testGetAndSetClient(): void
     {
         $scope = new IsolationScope();
@@ -54,6 +50,9 @@ final class ScopeTest extends TestCase
 
         $this->assertSame($scope, $scope->setClient($client));
         $this->assertSame($client, $scope->getClient());
+
+        $this->assertSame($scope, $scope->setClient(null));
+        $this->assertInstanceOf(NoOpClient::class, $scope->getClient());
     }
 
     /**
@@ -122,19 +121,19 @@ final class ScopeTest extends TestCase
     public function testSetTags(): void
     {
         $scope = new IsolationScope();
-        $scope->setTags(['foo' => 'bar']);
+        $scope->setTags(['foo' => 'bar', '404' => 'initial']);
 
         $event = $this->applyScope($scope, Event::createEvent());
 
         $this->assertNotNull($event);
-        $this->assertSame(['foo' => 'bar'], $event->getTags());
+        $this->assertSame(['foo' => 'bar', '404' => 'initial'], $event->getTags());
 
-        $scope->setTags(['bar' => 'baz']);
+        $scope->setTags(['bar' => 'baz', '404' => 'missing']);
 
-        $event = $this->applyScope($scope, Event::createEvent());
+        $event = $this->applyScope($scope, Event::createEvent()->setTag('foo', 'event'));
 
         $this->assertNotNull($event);
-        $this->assertSame(['foo' => 'bar', 'bar' => 'baz'], $event->getTags());
+        $this->assertSame(['foo' => 'event', '404' => 'missing', 'bar' => 'baz'], $event->getTags());
     }
 
     public function testRemoveTag(): void
@@ -299,6 +298,27 @@ final class ScopeTest extends TestCase
         ], $span->getData());
     }
 
+    public function testApplyToEventKeepsNumericContextNames(): void
+    {
+        $scope = new IsolationScope();
+        $scope->setContext('404', ['foo' => 'scope']);
+        $scope->setContext('500', ['foo' => 'scope']);
+
+        $event = Event::createEvent();
+        $event->setContext('500', ['foo' => 'event']);
+
+        $event = $this->applyScope($scope, $event);
+
+        $this->assertNotNull($event);
+
+        $contexts = $event->getContexts();
+
+        $this->assertCount(3, $contexts);
+        $this->assertArrayHasKey('trace', $contexts);
+        $this->assertSame(['foo' => 'scope'], $contexts['404']);
+        $this->assertSame(['foo' => 'event'], $contexts['500']);
+    }
+
     public function testSetAndRemoveContext(): void
     {
         $propgationContext = PropagationContext::fromDefaults();
@@ -362,19 +382,19 @@ final class ScopeTest extends TestCase
     public function testSetExtras(): void
     {
         $scope = new IsolationScope();
-        $scope->setExtras(['foo' => 'bar']);
+        $scope->setExtras(['foo' => 'bar', '503' => 'initial']);
 
         $event = $this->applyScope($scope, Event::createEvent());
 
         $this->assertNotNull($event);
-        $this->assertSame(['foo' => 'bar'], $event->getExtra());
+        $this->assertSame(['foo' => 'bar', '503' => 'initial'], $event->getExtra());
 
-        $scope->setExtras(['bar' => 'baz']);
+        $scope->setExtras(['bar' => 'baz', '503' => 'unavailable']);
 
-        $event = $this->applyScope($scope, Event::createEvent());
+        $event = $this->applyScope($scope, Event::createEvent()->setExtra(['foo' => 'event']));
 
         $this->assertNotNull($event);
-        $this->assertSame(['foo' => 'bar', 'bar' => 'baz'], $event->getExtra());
+        $this->assertSame(['foo' => 'event', '503' => 'unavailable', 'bar' => 'baz'], $event->getExtra());
     }
 
     public function testSetUser(): void
@@ -659,6 +679,143 @@ final class ScopeTest extends TestCase
         $this->assertSame([$breadcrumbs[0]], $scope->getBreadcrumbs());
     }
 
+    public function testRecordBreadcrumbWithALimitOfZeroKeepsNoBreadcrumbs(): void
+    {
+        $scope = new IsolationScope();
+        $breadcrumb = new Breadcrumb(Breadcrumb::LEVEL_INFO, Breadcrumb::TYPE_DEFAULT, 'test');
+
+        $scope->recordBreadcrumb($breadcrumb, 0);
+        $scope->recordBreadcrumb($breadcrumb, 0);
+
+        $this->assertSame([], $scope->getBreadcrumbs());
+
+        // Lowering the limit to zero drops the existing breadcrumbs as well
+        $scope->recordBreadcrumb($breadcrumb, 2);
+        $scope->recordBreadcrumb($breadcrumb, 2);
+        $scope->recordBreadcrumb($breadcrumb, 0);
+
+        $this->assertSame([], $scope->getBreadcrumbs());
+    }
+
+    public function testAddBreadcrumbUsesClientMaxBreadcrumbsOption(): void
+    {
+        $client = $this->createMock(ClientInterface::class);
+        $client->method('getOptions')->willReturn(new Options(['max_breadcrumbs' => 2]));
+
+        SentrySdk::init($client);
+
+        $scope = SentrySdk::getIsolationScope();
+        $breadcrumb1 = new Breadcrumb(Breadcrumb::LEVEL_INFO, Breadcrumb::TYPE_DEFAULT, 'one');
+        $breadcrumb2 = new Breadcrumb(Breadcrumb::LEVEL_INFO, Breadcrumb::TYPE_DEFAULT, 'two');
+        $breadcrumb3 = new Breadcrumb(Breadcrumb::LEVEL_INFO, Breadcrumb::TYPE_DEFAULT, 'three');
+
+        $scope->addBreadcrumb($breadcrumb1);
+        $scope->addBreadcrumb($breadcrumb2);
+        $scope->addBreadcrumb($breadcrumb3);
+
+        $this->assertSame([$breadcrumb2, $breadcrumb3], $scope->getBreadcrumbs());
+    }
+
+    public function testAddBreadcrumbDoesNothingWhenClientMaxBreadcrumbsIsZero(): void
+    {
+        $beforeBreadcrumbCalled = false;
+
+        $client = $this->createMock(ClientInterface::class);
+        $client->method('getOptions')->willReturn(new Options([
+            'max_breadcrumbs' => 0,
+            'before_breadcrumb' => static function (Breadcrumb $breadcrumb) use (&$beforeBreadcrumbCalled): Breadcrumb {
+                $beforeBreadcrumbCalled = true;
+
+                return $breadcrumb;
+            },
+        ]));
+
+        SentrySdk::init($client);
+
+        $scope = SentrySdk::getIsolationScope();
+        $scope->addBreadcrumb(new Breadcrumb(Breadcrumb::LEVEL_INFO, Breadcrumb::TYPE_DEFAULT, 'test'));
+
+        $this->assertFalse($beforeBreadcrumbCalled);
+        $this->assertSame([], $scope->getBreadcrumbs());
+    }
+
+    public function testAddBreadcrumbRunsBeforeBreadcrumbCallback(): void
+    {
+        $original = new Breadcrumb(Breadcrumb::LEVEL_INFO, Breadcrumb::TYPE_DEFAULT, 'original');
+        $modified = new Breadcrumb(Breadcrumb::LEVEL_WARNING, Breadcrumb::TYPE_DEFAULT, 'modified');
+        $dropped = new Breadcrumb(Breadcrumb::LEVEL_INFO, Breadcrumb::TYPE_DEFAULT, 'drop');
+
+        $client = $this->createMock(ClientInterface::class);
+        $client->method('getOptions')->willReturn(new Options([
+            'before_breadcrumb' => static function (Breadcrumb $breadcrumb) use ($modified): ?Breadcrumb {
+                if ($breadcrumb->getCategory() === 'drop') {
+                    return null;
+                }
+
+                return $modified;
+            },
+        ]));
+
+        SentrySdk::init($client);
+
+        $scope = SentrySdk::getIsolationScope();
+        $scope->addBreadcrumb($original);
+        $scope->addBreadcrumb($dropped);
+
+        $this->assertSame([$modified], $scope->getBreadcrumbs());
+    }
+
+    public function testAddBreadcrumbCatchesBeforeBreadcrumbException(): void
+    {
+        StubLogger::$logs = [];
+
+        $client = $this->createMock(ClientInterface::class);
+        $client->method('getOptions')->willReturn(new Options([
+            'before_breadcrumb' => static function (): void {
+                throw new \RuntimeException('boom');
+            },
+            'logger' => StubLogger::getInstance(),
+        ]));
+
+        SentrySdk::init($client);
+
+        $scope = SentrySdk::getIsolationScope();
+        $scope->addBreadcrumb(new Breadcrumb(Breadcrumb::LEVEL_INFO, Breadcrumb::TYPE_DEFAULT, 'test'));
+
+        $this->assertSame([], $scope->getBreadcrumbs());
+        $this->assertSame([[
+            'level' => 'error',
+            'message' => 'The "before_breadcrumb" callback failed with exception: "boom".',
+            'context' => [],
+        ]], StubLogger::$logs);
+    }
+
+    public function testAddBreadcrumbPrefersScopeBoundClientOverGlobalClient(): void
+    {
+        $globalClient = $this->createMock(ClientInterface::class);
+        $globalClient->method('getOptions')->willReturn(new Options(['max_breadcrumbs' => 10]));
+
+        $scopeClient = $this->createMock(ClientInterface::class);
+        $scopeClient->method('getOptions')->willReturn(new Options([
+            'max_breadcrumbs' => 1,
+            'before_breadcrumb' => static function (Breadcrumb $breadcrumb): Breadcrumb {
+                return $breadcrumb->withCategory('scope-client');
+            },
+        ]));
+
+        SentrySdk::init($globalClient);
+
+        $scope = new IsolationScope();
+        $scope->setClient($scopeClient);
+        $scope->addBreadcrumb(new Breadcrumb(Breadcrumb::LEVEL_INFO, Breadcrumb::TYPE_DEFAULT, 'one'));
+        $scope->addBreadcrumb(new Breadcrumb(Breadcrumb::LEVEL_INFO, Breadcrumb::TYPE_DEFAULT, 'two'));
+
+        $breadcrumbs = $scope->getBreadcrumbs();
+
+        $this->assertCount(1, $breadcrumbs);
+        $this->assertSame('scope-client', $breadcrumbs[0]->getCategory());
+    }
+
     public function testClearBreadcrumbs(): void
     {
         $scope = new IsolationScope();
@@ -808,6 +965,7 @@ final class ScopeTest extends TestCase
         $scope = new IsolationScope();
         $breadcrumb = new Breadcrumb(Breadcrumb::LEVEL_ERROR, Breadcrumb::TYPE_ERROR, 'error_reporting');
         $client = $this->createMock(ClientInterface::class);
+        $client->method('getOptions')->willReturn(new Options());
 
         $scope->setClient($client);
         $scope->setLevel(Severity::info());
@@ -820,7 +978,7 @@ final class ScopeTest extends TestCase
         $scope->setUserResolver(static function (): UserDataBag {
             return UserDataBag::createFromUserIdentifier('resolved_id');
         });
-        $scope->clear();
+        $this->assertSame($scope, $scope->clear());
 
         $event = $this->applyScope($scope, Event::createEvent());
 
@@ -845,7 +1003,7 @@ final class ScopeTest extends TestCase
 
             return $event;
         });
-        $globalScope->clear();
+        $this->assertSame($globalScope, $globalScope->clear());
 
         $isolationScope = new IsolationScope();
         $isolationScope->addEventProcessor(static function (Event $event) use (&$calls): Event {
@@ -853,7 +1011,7 @@ final class ScopeTest extends TestCase
 
             return $event;
         });
-        $isolationScope->clear();
+        $this->assertSame($isolationScope, $isolationScope->clear());
 
         $event = $globalScope->merge($isolationScope)->applyToEvent(Event::createEvent());
 
@@ -929,7 +1087,6 @@ final class ScopeTest extends TestCase
 
     public function testMergeScopesAppliesGlobalScopeUnderIsolationScope(): void
     {
-        $globalBreadcrumb = new Breadcrumb(Breadcrumb::LEVEL_INFO, Breadcrumb::TYPE_DEFAULT, 'global');
         $isolationBreadcrumb = new Breadcrumb(Breadcrumb::LEVEL_INFO, Breadcrumb::TYPE_DEFAULT, 'isolation');
         $globalAttachment = Attachment::fromBytes('global.txt', 'global');
         $isolationAttachment = Attachment::fromBytes('isolation.txt', 'isolation');
@@ -948,7 +1105,6 @@ final class ScopeTest extends TestCase
         $globalScope->setUser($globalUser);
         $globalScope->setLevel(Severity::error());
         $globalScope->setFingerprint(['global-fingerprint']);
-        $globalScope->addBreadcrumb($globalBreadcrumb);
         $globalScope->addAttachment($globalAttachment);
 
         $isolationUser = UserDataBag::createFromUserIdentifier('isolation-user');
@@ -1014,7 +1170,7 @@ final class ScopeTest extends TestCase
                 ],
             ],
         ], $event->getContexts()['flags']);
-        $this->assertSame([$globalBreadcrumb, $isolationBreadcrumb], $event->getBreadcrumbs());
+        $this->assertSame([$isolationBreadcrumb], $event->getBreadcrumbs());
         $this->assertSame([$globalAttachment, $isolationAttachment], $event->getAttachments());
 
         $user = $event->getUser();
@@ -1042,17 +1198,14 @@ final class ScopeTest extends TestCase
     public function testMergeScopesCapsBreadcrumbsAndFlags(): void
     {
         $globalScope = new GlobalScope();
-        $globalBreadcrumbs = [];
-
-        foreach (range(1, 100) as $i) {
-            $breadcrumb = new Breadcrumb(Breadcrumb::LEVEL_INFO, Breadcrumb::TYPE_DEFAULT, "global{$i}");
-            $globalBreadcrumbs[] = $breadcrumb;
-            $globalScope->addBreadcrumb($breadcrumb);
-        }
-
-        $isolationBreadcrumb = new Breadcrumb(Breadcrumb::LEVEL_INFO, Breadcrumb::TYPE_DEFAULT, 'isolation');
         $isolationScope = new IsolationScope();
-        $isolationScope->addBreadcrumb($isolationBreadcrumb);
+        $breadcrumbs = [];
+
+        foreach (range(1, 101) as $i) {
+            $breadcrumb = new Breadcrumb(Breadcrumb::LEVEL_INFO, Breadcrumb::TYPE_DEFAULT, "isolation{$i}");
+            $breadcrumbs[] = $breadcrumb;
+            $isolationScope->addBreadcrumb($breadcrumb, 101);
+        }
 
         foreach (range(1, Scope::MAX_FLAGS) as $i) {
             $isolationScope->addFeatureFlag("feature{$i}", true);
@@ -1065,8 +1218,8 @@ final class ScopeTest extends TestCase
 
         $this->assertNotNull($event);
         $this->assertCount(100, $event->getBreadcrumbs());
-        $this->assertSame($globalBreadcrumbs[1], $event->getBreadcrumbs()[0]);
-        $this->assertSame($isolationBreadcrumb, $event->getBreadcrumbs()[99]);
+        $this->assertSame($breadcrumbs[1], $event->getBreadcrumbs()[0]);
+        $this->assertSame($breadcrumbs[100], $event->getBreadcrumbs()[99]);
 
         $flags = $event->getContexts()['flags']['values'];
         $this->assertCount(Scope::MAX_FLAGS, $flags);
@@ -1085,119 +1238,40 @@ final class ScopeTest extends TestCase
         $this->assertFalse(\in_array('feature1', array_column($flags, 'flag'), true));
     }
 
-    public function testMergeScopesInterleavesBreadcrumbsChronologically(): void
-    {
-        $globalBreadcrumb1 = $this->breadcrumbWithTimestamp(1.0, 'global1');
-        $globalBreadcrumb2 = $this->breadcrumbWithTimestamp(3.0, 'global2');
-        $isolationBreadcrumb1 = $this->breadcrumbWithTimestamp(2.0, 'isolation1');
-        $isolationBreadcrumb2 = $this->breadcrumbWithTimestamp(4.0, 'isolation2');
-
-        $globalScope = new GlobalScope();
-        $globalScope->addBreadcrumb($globalBreadcrumb1);
-        $globalScope->addBreadcrumb($globalBreadcrumb2);
-
-        $isolationScope = new IsolationScope();
-        $isolationScope->addBreadcrumb($isolationBreadcrumb1);
-        $isolationScope->addBreadcrumb($isolationBreadcrumb2);
-
-        $event = $globalScope->merge($isolationScope)->applyToEvent(Event::createEvent());
-
-        $this->assertNotNull($event);
-        $this->assertSame([$globalBreadcrumb1, $isolationBreadcrumb1, $globalBreadcrumb2, $isolationBreadcrumb2], $event->getBreadcrumbs());
-    }
-
-    public function testMergeScopesRespectsMaxBreadcrumbsLargerThanDefault(): void
+    public function testApplyToEventRespectsMaxBreadcrumbsLargerThanDefault(): void
     {
         $options = new Options(['max_breadcrumbs' => 150]);
-        $globalScope = new GlobalScope();
         $isolationScope = new IsolationScope();
         $breadcrumbs = [];
 
-        foreach (range(1, 100) as $i) {
-            $breadcrumb = $this->breadcrumbWithTimestamp((float) $i, "global{$i}");
+        foreach (range(1, 200) as $i) {
+            $breadcrumb = new Breadcrumb(Breadcrumb::LEVEL_INFO, Breadcrumb::TYPE_DEFAULT, "isolation{$i}");
             $breadcrumbs[] = $breadcrumb;
-            $globalScope->addBreadcrumb($breadcrumb, 150);
+            $isolationScope->addBreadcrumb($breadcrumb, 200);
         }
 
-        foreach (range(101, 200) as $i) {
-            $breadcrumb = $this->breadcrumbWithTimestamp((float) $i, "isolation{$i}");
-            $breadcrumbs[] = $breadcrumb;
-            $isolationScope->addBreadcrumb($breadcrumb, 150);
-        }
-
-        $event = $globalScope->merge($isolationScope)->applyToEvent(Event::createEvent(), null, $options);
+        $event = $this->applyScope($isolationScope, Event::createEvent(), null, $options);
 
         $this->assertNotNull($event);
         $this->assertCount(150, $event->getBreadcrumbs());
         $this->assertSame(\array_slice($breadcrumbs, -150), $event->getBreadcrumbs());
     }
 
-    public function testMergeScopesAppliesMaxBreadcrumbsSmallerThanMergedCount(): void
+    public function testApplyToEventAppliesMaxBreadcrumbsSmallerThanRecordedCount(): void
     {
-        $globalBreadcrumb1 = $this->breadcrumbWithTimestamp(1.0, 'global1');
-        $globalBreadcrumb2 = $this->breadcrumbWithTimestamp(4.0, 'global2');
-        $isolationBreadcrumb1 = $this->breadcrumbWithTimestamp(2.0, 'isolation1');
-        $isolationBreadcrumb2 = $this->breadcrumbWithTimestamp(3.0, 'isolation2');
-        $isolationBreadcrumb3 = $this->breadcrumbWithTimestamp(5.0, 'isolation3');
-
-        $globalScope = new GlobalScope();
-        $globalScope->addBreadcrumb($globalBreadcrumb1);
-        $globalScope->addBreadcrumb($globalBreadcrumb2);
-
         $isolationScope = new IsolationScope();
-        $isolationScope->addBreadcrumb($isolationBreadcrumb1);
-        $isolationScope->addBreadcrumb($isolationBreadcrumb2);
-        $isolationScope->addBreadcrumb($isolationBreadcrumb3);
+        $breadcrumbs = [];
 
-        $event = $globalScope->merge($isolationScope)->applyToEvent(Event::createEvent(), null, new Options(['max_breadcrumbs' => 3]));
+        foreach (range(1, 5) as $i) {
+            $breadcrumb = new Breadcrumb(Breadcrumb::LEVEL_INFO, Breadcrumb::TYPE_DEFAULT, "isolation{$i}");
+            $breadcrumbs[] = $breadcrumb;
+            $isolationScope->addBreadcrumb($breadcrumb);
+        }
+
+        $event = $this->applyScope($isolationScope, Event::createEvent(), null, new Options(['max_breadcrumbs' => 3]));
 
         $this->assertNotNull($event);
-        $this->assertSame([$isolationBreadcrumb2, $globalBreadcrumb2, $isolationBreadcrumb3], $event->getBreadcrumbs());
-    }
-
-    public function testMergeScopesBreadcrumbsWithEqualTimestampsKeepGlobalScopeFirst(): void
-    {
-        $globalBreadcrumb1 = $this->breadcrumbWithTimestamp(1.0, 'global1');
-        $globalBreadcrumb2 = $this->breadcrumbWithTimestamp(1.0, 'global2');
-        $isolationBreadcrumb1 = $this->breadcrumbWithTimestamp(1.0, 'isolation1');
-        $isolationBreadcrumb2 = $this->breadcrumbWithTimestamp(1.0, 'isolation2');
-
-        $globalScope = new GlobalScope();
-        $globalScope->addBreadcrumb($globalBreadcrumb1);
-        $globalScope->addBreadcrumb($globalBreadcrumb2);
-
-        $isolationScope = new IsolationScope();
-        $isolationScope->addBreadcrumb($isolationBreadcrumb1);
-        $isolationScope->addBreadcrumb($isolationBreadcrumb2);
-
-        $event = $globalScope->merge($isolationScope)->applyToEvent(Event::createEvent());
-
-        $this->assertNotNull($event);
-        $this->assertSame([$globalBreadcrumb1, $globalBreadcrumb2, $isolationBreadcrumb1, $isolationBreadcrumb2], $event->getBreadcrumbs());
-    }
-
-    public function testMergeScopesPreservesInsertionOrderWithinScopeForOutOfOrderTimestamps(): void
-    {
-        // Breadcrumbs recorded on the same scope are never reordered, even when
-        // their user-supplied timestamps are not monotonic; only breadcrumbs of
-        // different scopes are interleaved by timestamp.
-        $globalBreadcrumb = $this->breadcrumbWithTimestamp(4.0, 'global1');
-        $isolationBreadcrumb1 = $this->breadcrumbWithTimestamp(2.0, 'isolation1');
-        $isolationBreadcrumb2 = $this->breadcrumbWithTimestamp(6.0, 'isolation2');
-        $isolationBreadcrumb3 = $this->breadcrumbWithTimestamp(1.0, 'isolation3');
-
-        $globalScope = new GlobalScope();
-        $globalScope->addBreadcrumb($globalBreadcrumb);
-
-        $isolationScope = new IsolationScope();
-        $isolationScope->addBreadcrumb($isolationBreadcrumb1);
-        $isolationScope->addBreadcrumb($isolationBreadcrumb2);
-        $isolationScope->addBreadcrumb($isolationBreadcrumb3);
-
-        $event = $globalScope->merge($isolationScope)->applyToEvent(Event::createEvent());
-
-        $this->assertNotNull($event);
-        $this->assertSame([$isolationBreadcrumb1, $globalBreadcrumb, $isolationBreadcrumb2, $isolationBreadcrumb3], $event->getBreadcrumbs());
+        $this->assertSame(\array_slice($breadcrumbs, -3), $event->getBreadcrumbs());
     }
 
     public function testApplyToEventDropsScopeBreadcrumbsWhenMaxBreadcrumbsIsZero(): void
@@ -1376,5 +1450,38 @@ final class ScopeTest extends TestCase
         $this->assertNull($event->getSdkMetadata('dynamic_sampling_context'));
 
         Scope::clearExternalPropagationContext();
+    }
+
+    public function testApplyToEventKeepsDynamicSamplingContextOfEventWithoutSpanOnScope(): void
+    {
+        $dynamicSamplingContext = DynamicSamplingContext::fromHeader('sentry-trace_id=566e3688a61d4bc888951642d6f14a19,sentry-transaction=foo');
+
+        $event = Event::createTransaction();
+        $event->setSdkMetadata('dynamic_sampling_context', $dynamicSamplingContext);
+
+        $scope = new IsolationScope();
+        $event = $this->applyScope($scope, $event, null, new Options([
+            'dsn' => 'http://public@example.com/1',
+            'traces_sample_rate' => 1.0,
+        ]));
+
+        $this->assertNotNull($event);
+        $this->assertSame($dynamicSamplingContext, $event->getSdkMetadata('dynamic_sampling_context'));
+    }
+
+    public function testApplyToEventKeepsDynamicSamplingContextOfEventWithOtherTransactionOnScope(): void
+    {
+        $dynamicSamplingContext = DynamicSamplingContext::fromHeader('sentry-trace_id=566e3688a61d4bc888951642d6f14a19,sentry-transaction=foo');
+
+        $event = Event::createTransaction();
+        $event->setSdkMetadata('dynamic_sampling_context', $dynamicSamplingContext);
+
+        $scope = new IsolationScope();
+        $scope->setSpan(new Transaction(new TransactionContext('bar')));
+
+        $event = $this->applyScope($scope, $event);
+
+        $this->assertNotNull($event);
+        $this->assertSame($dynamicSamplingContext, $event->getSdkMetadata('dynamic_sampling_context'));
     }
 }

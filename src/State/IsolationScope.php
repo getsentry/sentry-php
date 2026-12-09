@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Sentry\State;
 
+use Sentry\Breadcrumb;
+use Sentry\Options;
 use Sentry\SentrySdk;
 use Sentry\Tracing\PropagationContext;
 use Sentry\Tracing\Span;
@@ -25,6 +27,53 @@ class IsolationScope extends MutableScope
     {
         parent::__construct();
         $this->scopeData->setPropagationContext($propagationContext ?? PropagationContext::fromDefaults());
+    }
+
+    /**
+     * Gets the breadcrumbs.
+     *
+     * @return Breadcrumb[]
+     */
+    public function getBreadcrumbs(): array
+    {
+        return $this->scopeData->getBreadcrumbs();
+    }
+
+    /**
+     * Add the given breadcrumb to the scope.
+     *
+     * @param Breadcrumb $breadcrumb     The breadcrumb to add
+     * @param int|null   $maxBreadcrumbs The maximum number of breadcrumbs to record, or null to use the client option
+     *
+     * @return $this
+     */
+    public function addBreadcrumb(Breadcrumb $breadcrumb, ?int $maxBreadcrumbs = null): self
+    {
+        BreadcrumbRecorder::recordWithOptions(SentrySdk::getClient($this)->getOptions(), $this, $breadcrumb, $maxBreadcrumbs);
+
+        return $this;
+    }
+
+    /**
+     * Appends an already-processed breadcrumb to the scope without invoking `before_breadcrumb`.
+     *
+     * @internal
+     */
+    public function recordBreadcrumb(Breadcrumb $breadcrumb, int $maxBreadcrumbs = Options::DEFAULT_MAX_BREADCRUMBS): void
+    {
+        $this->scopeData->addBreadcrumb($breadcrumb, $maxBreadcrumbs);
+    }
+
+    /**
+     * Clears all the breadcrumbs.
+     *
+     * @return $this
+     */
+    public function clearBreadcrumbs(): self
+    {
+        $this->scopeData->clearBreadcrumbs();
+
+        return $this;
     }
 
     /**
@@ -55,13 +104,17 @@ class IsolationScope extends MutableScope
     }
 
     /**
-     * Clears event payload data from the scope. The client binding and last
-     * event ID are preserved.
+     * Clears event payload data and the active span from the scope. The client
+     * binding and event processors are preserved.
+     *
+     * @return $this
      */
-    public function clear(): void
+    public function clear(): MutableScope
     {
         parent::clear();
         $this->span = null;
+
+        return $this;
     }
 
     /**

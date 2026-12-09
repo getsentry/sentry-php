@@ -86,6 +86,29 @@ final class MetricsTest extends TestCase
         $this->assertArrayHasKey('foo', $metric->getAttributes()->toSimpleArray());
     }
 
+    /**
+     * @dataProvider nonFiniteValuesProvider
+     */
+    public function testNonFiniteValuesAreDiscarded(float $value): void
+    {
+        metrics()->count('test-count', $value);
+        metrics()->gauge('test-gauge', $value);
+        metrics()->distribution('test-distribution', $value);
+        metrics()->flush();
+
+        $this->assertCount(0, StubTransport::$events);
+    }
+
+    /**
+     * @return iterable<string, array{float}>
+     */
+    public static function nonFiniteValuesProvider(): iterable
+    {
+        yield 'NAN' => [\NAN];
+        yield 'INF' => [\INF];
+        yield '-INF' => [-\INF];
+    }
+
     public function testFlushesImmediatelyWhenMetricFlushThresholdIsReached(): void
     {
         SentrySdk::init(new Client(new Options([
@@ -378,6 +401,31 @@ final class MetricsTest extends TestCase
         $metric = $event->getMetrics()[0];
 
         $this->assertSame('null', $metric->getAttributes()->toSimpleArray()['foo']);
+    }
+
+    public function testAttributesWithNonStringKeysAreDropped(): void
+    {
+        // @phpstan-ignore-next-line
+        metrics()->count('test-count', 2, ['404' => 'numeric name', 'foo' => 'bar']);
+        // @phpstan-ignore-next-line
+        metrics()->gauge('test-gauge', 10.50, ['list item', 'foo' => 'bar']);
+        // @phpstan-ignore-next-line
+        metrics()->distribution('test-distribution', 3, ['404' => 'numeric name', 'foo' => 'bar']);
+        metrics()->flush();
+
+        $this->assertCount(1, StubTransport::$events);
+
+        $metrics = StubTransport::$events[0]->getMetrics();
+
+        $this->assertCount(3, $metrics);
+
+        foreach ($metrics as $metric) {
+            $attributes = $metric->getAttributes()->toSimpleArray();
+
+            $this->assertSame('bar', $attributes['foo']);
+            $this->assertArrayNotHasKey(404, $attributes);
+            $this->assertArrayNotHasKey(0, $attributes);
+        }
     }
 
     public function testInvalidTypeIsDiscarded(): void

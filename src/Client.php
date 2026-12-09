@@ -156,7 +156,7 @@ class Client implements ClientInterface
                 ['className' => $className]
             );
 
-            ClientReportAggregator::getInstance()->add(DataCategory::error(), Reason::eventProcessor(), 1);
+            ClientReportAggregator::getInstance()->add(DataCategory::error(), Reason::eventProcessor(), 1, $this);
 
             return null; // short circuit to avoid unnecessary processing
         }
@@ -192,6 +192,10 @@ class Client implements ClientInterface
                 return $event->getId();
             }
         } catch (\Throwable $exception) {
+            if (SentrySdk::isCancellation($exception)) {
+                throw $exception;
+            }
+
             $this->getLogger()->error(
                 \sprintf('Failed to send the event to Sentry. Reason: "%s".', $exception->getMessage()),
                 ['exception' => $exception, 'event' => $event]
@@ -281,12 +285,10 @@ class Client implements ClientInterface
      */
     private function prepareEvent(Event $event, ?EventHint $hint = null, ?IsolationScope $scope = null): ?Event
     {
-        $sampleRate = $this->options->getSampleRate();
-
-        if (EventType::event() === $event->getType() && $sampleRate < 1 && Random::int(1, 100) / 100.0 > $sampleRate) {
+        if (EventType::event() === $event->getType() && !$this->isSampled($this->options->getSampleRate())) {
             $this->getLogger()->info(\sprintf('The %s will be discarded because it has been sampled.', $this->getEventDescription($event)), ['event' => $event]);
 
-            ClientReportAggregator::getInstance()->addEvent($event, Reason::sampleRate());
+            ClientReportAggregator::getInstance()->addEvent($event, Reason::sampleRate(), $this);
 
             return null;
         }
@@ -306,7 +308,7 @@ class Client implements ClientInterface
         $event->setSdkIdentifier($this->sdkIdentifier);
         $event->setSdkVersion($this->sdkVersion);
 
-        $event->setTags(array_merge($this->options->getTags(), $event->getTags()));
+        $event->setTags(array_replace($this->options->getTags(), $event->getTags()));
 
         if ($event->getServerName() === null) {
             $event->setServerName($this->options->getServerName());
@@ -340,7 +342,7 @@ class Client implements ClientInterface
                 ['event' => $beforeEventProcessors]
             );
 
-            ClientReportAggregator::getInstance()->addEvent($beforeEventProcessors, Reason::eventProcessor());
+            ClientReportAggregator::getInstance()->addEvent($beforeEventProcessors, Reason::eventProcessor(), $this);
 
             return null;
         }
@@ -361,7 +363,7 @@ class Client implements ClientInterface
                 ['event' => $beforeSendCallback]
             );
 
-            ClientReportAggregator::getInstance()->addEvent($beforeSendCallback, Reason::beforeSend());
+            ClientReportAggregator::getInstance()->addEvent($beforeSendCallback, Reason::beforeSend(), $this);
 
             return null;
         }
@@ -376,7 +378,7 @@ class Client implements ClientInterface
         $removedSpans = $spanCountBefore - \count($event->getSpans());
 
         if ($removedSpans > 0) {
-            ClientReportAggregator::getInstance()->add(DataCategory::span(), $reason, $removedSpans);
+            ClientReportAggregator::getInstance()->add(DataCategory::span(), $reason, $removedSpans, $this);
         }
     }
 
@@ -510,7 +512,7 @@ class Client implements ClientInterface
                         ['event' => $event]
                     );
 
-                    ClientReportAggregator::getInstance()->addEvent($event, Reason::eventProcessor());
+                    ClientReportAggregator::getInstance()->addEvent($event, Reason::eventProcessor(), $this);
 
                     return null;
                 }
@@ -526,7 +528,7 @@ class Client implements ClientInterface
                     ['event' => $event]
                 );
 
-                ClientReportAggregator::getInstance()->addEvent($event, Reason::eventProcessor());
+                ClientReportAggregator::getInstance()->addEvent($event, Reason::eventProcessor(), $this);
 
                 return null;
             }
@@ -539,7 +541,7 @@ class Client implements ClientInterface
                     ['event' => $event]
                 );
 
-                ClientReportAggregator::getInstance()->addEvent($event, Reason::eventProcessor());
+                ClientReportAggregator::getInstance()->addEvent($event, Reason::eventProcessor(), $this);
 
                 return null;
             }
@@ -555,6 +557,10 @@ class Client implements ClientInterface
                 try {
                     return ($this->options->getBeforeSendCallback())($event, $hint);
                 } catch (\Throwable $exception) {
+                    if (SentrySdk::isCancellation($exception)) {
+                        throw $exception;
+                    }
+
                     $this->getLogger()->error(\sprintf('The "before_send" callback failed with exception: "%s".', $exception->getMessage()));
 
                     return null;
@@ -563,6 +569,10 @@ class Client implements ClientInterface
                 try {
                     return ($this->options->getBeforeSendTransactionCallback())($event, $hint);
                 } catch (\Throwable $exception) {
+                    if (SentrySdk::isCancellation($exception)) {
+                        throw $exception;
+                    }
+
                     $this->getLogger()->error(\sprintf('The "before_send_transaction" callback failed with exception: "%s".', $exception->getMessage()));
 
                     return null;
@@ -571,6 +581,10 @@ class Client implements ClientInterface
                 try {
                     return ($this->options->getBeforeSendCheckInCallback())($event, $hint);
                 } catch (\Throwable $exception) {
+                    if (SentrySdk::isCancellation($exception)) {
+                        throw $exception;
+                    }
+
                     $this->getLogger()->error(\sprintf('The "before_send_check_in" callback failed with exception: "%s".', $exception->getMessage()));
 
                     return null;
@@ -629,8 +643,8 @@ class Client implements ClientInterface
      */
     private function addThrowableToEvent(Event $event, \Throwable $exception, EventHint $hint): void
     {
-        if ($exception instanceof \ErrorException && $event->getLevel() === null) {
-            $event->setLevel(Severity::fromError($exception->getSeverity()));
+        if ($event->getLevel() === null) {
+            $event->setLevel($exception instanceof \ErrorException ? Severity::fromError($exception->getSeverity()) : Severity::error());
         }
 
         $exceptions = [];
@@ -644,5 +658,18 @@ class Client implements ClientInterface
         } while ($exception = $exception->getPrevious());
 
         $event->setExceptions($exceptions);
+    }
+
+    private function isSampled(float $sampleRate): bool
+    {
+        if ($sampleRate <= 0.0) {
+            return false;
+        }
+
+        if ($sampleRate >= 1.0) {
+            return true;
+        }
+
+        return Random::float() < $sampleRate;
     }
 }

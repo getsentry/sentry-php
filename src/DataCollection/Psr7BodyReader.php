@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Sentry\DataCollection;
 
 use Psr\Http\Message\StreamInterface;
+use Sentry\SentrySdk;
 
 /**
  * Reads a PSR-7 body and restores it's original position after reading finished.
@@ -27,11 +28,13 @@ final class Psr7BodyReader
             return null;
         }
 
+        $cancellation = null;
+        $body = '';
+
         try {
             $position = $stream->tell();
             try {
                 $stream->rewind();
-                $body = '';
                 $readLimit = $limit + 1;
 
                 while (\strlen($body) < $readLimit && !$stream->eof()) {
@@ -42,11 +45,31 @@ final class Psr7BodyReader
 
                     $body .= $buffer;
                 }
+            } catch (\Throwable $exception) {
+                if (SentrySdk::isCancellation($exception)) {
+                    $cancellation = $exception;
+                } else {
+                    throw $exception;
+                }
             } finally {
-                $stream->seek($position);
+                try {
+                    $stream->seek($position);
+                } catch (\Throwable $seekException) {
+                    if ($cancellation === null) {
+                        throw $seekException;
+                    }
+                }
             }
         } catch (\RuntimeException $exception) {
+            if (SentrySdk::isCancellation($exception)) {
+                throw $exception;
+            }
+
             return null;
+        }
+
+        if ($cancellation !== null) {
+            throw $cancellation;
         }
 
         if (\strlen($body) > $limit) {

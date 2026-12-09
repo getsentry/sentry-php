@@ -280,7 +280,7 @@ final class Breadcrumb
      */
     public function withoutMetadata(string $name): self
     {
-        if (!isset($this->metadata[$name])) {
+        if (!\array_key_exists($name, $this->metadata)) {
             return $this;
         }
 

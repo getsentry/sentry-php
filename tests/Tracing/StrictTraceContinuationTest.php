@@ -202,5 +202,14 @@ final class StrictTraceContinuationTest extends TestCase
             'sentry-org_id=01',
             false,
         ];
+
+        yield 'optional whitespace around the org ID is ignored' => [
+            new Options([
+                'strict_trace_continuation' => false,
+                'org_id' => 1,
+            ]),
+            'sentry-org_id= 1',
+            true,
+        ];
     }
 }

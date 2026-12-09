@@ -46,6 +46,67 @@ abstract class AbstractSerializerTest extends TestCase
         $this->assertSame($input, $result);
     }
 
+    /**
+     * @requires PHP >= 8.1
+     */
+    public function testReadonlyPropertiesAreSerialized(): void
+    {
+        $serializer = $this->createSerializer();
+        $input = (object) [
+            'station' => 'bench',
+            'reading' => new SerializerTestReadonlyObject('mm'),
+        ];
+        $result = $this->invokeSerialization($serializer, $input);
+
+        $this->assertSame(['station' => 'bench', 'reading' => ['unit' => 'mm']], $result);
+    }
+
+    public function testGeneratorsInObjectsAreNotConsumed(): void
+    {
+        $serializer = $this->createSerializer();
+        $generator = (static function (): \Generator {
+            yield 'value1';
+            yield 'value2';
+        })();
+
+        $result = $this->invokeSerialization($serializer, (object) ['items' => $generator]);
+
+        $this->assertSame(['items' => 'Object Generator'], $result);
+        $this->assertSame(['value1', 'value2'], iterator_to_array($generator));
+    }
+
+    public function testLazyIteratorAggregatesInObjectsAreNotConsumed(): void
+    {
+        $serializer = $this->createSerializer();
+        $aggregate = new class implements \IteratorAggregate {
+            /**
+             * @var int
+             */
+            public $iterations = 0;
+
+            public function getIterator(): \Generator
+            {
+                ++$this->iterations;
+
+                yield 'value';
+            }
+        };
+
+        $result = $this->invokeSerialization($serializer, (object) ['items' => $aggregate]);
+
+        $this->assertIsString($result['items']);
+        $this->assertSame(0, $aggregate->iterations);
+    }
+
+    public function testArrayObjectsInObjectsAreArrays(): void
+    {
+        $serializer = $this->createSerializer();
+        $input = (object) ['items' => new \ArrayObject(['foo' => 'BAR'])];
+        $result = $this->invokeSerialization($serializer, $input);
+
+        $this->assertSame(['items' => ['foo' => 'BAR']], $result);
+    }
+
     public function testObjectsAreStrings(): void
     {
         $serializer = $this->createSerializer();

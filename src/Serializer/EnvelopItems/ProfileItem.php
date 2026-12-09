@@ -20,10 +20,12 @@ class ProfileItem implements EnvelopeItemInterface
             'content_type' => 'application/json',
         ];
 
-        $profile = $event->getSdkMetadata('profile');
-        if (!$profile instanceof Profile) {
+        $sdkMetadata = $event->getSdkMetadata();
+        if (!isset($sdkMetadata['profile']) || !$sdkMetadata['profile'] instanceof Profile) {
             return null;
         }
+
+        $profile = $sdkMetadata['profile'];
 
         $payload = $profile->getFormattedData($event);
         if ($payload === null) {

@@ -93,7 +93,10 @@ class TelemetryStorage implements \Countable
      */
     public static function unbounded(): self
     {
-        return new self();
+        /** @var self<T> $storage */
+        $storage = new self();
+
+        return $storage;
     }
 
     /**
@@ -104,6 +107,9 @@ class TelemetryStorage implements \Countable
      */
     public static function bounded(int $size): self
     {
-        return new self($size);
+        /** @var self<T> $storage */
+        $storage = new self($size);
+
+        return $storage;
     }
 }

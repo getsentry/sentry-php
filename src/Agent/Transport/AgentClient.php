@@ -8,6 +8,7 @@ use Sentry\HttpClient\HttpClientInterface;
 use Sentry\HttpClient\Request;
 use Sentry\HttpClient\Response;
 use Sentry\Options;
+use Sentry\SentrySdk;
 
 class AgentClient implements HttpClientInterface
 {
@@ -203,6 +204,10 @@ class AgentClient implements HttpClientInterface
         try {
             $fallbackClient = ($this->fallbackClientFactory)();
         } catch (\Throwable $exception) {
+            if (SentrySdk::isCancellation($exception)) {
+                throw $exception;
+            }
+
             $this->fallbackClientFactory = null;
             $this->fallbackClientError = \sprintf(
                 'Failed to initialize fallback HTTP client. Reason: "%s". Fallback delivery has been disabled.',
@@ -255,6 +260,10 @@ class AgentClient implements HttpClientInterface
             try {
                 return $fallbackClient->sendRequest($request, $options);
             } catch (\Throwable $exception) {
+                if (SentrySdk::isCancellation($exception)) {
+                    throw $exception;
+                }
+
                 $options->getLoggerOrNullLogger()->debug(
                     'Fallback HTTP client failed while sending envelope.',
                     array_merge($logContext, ['exception' => $exception])

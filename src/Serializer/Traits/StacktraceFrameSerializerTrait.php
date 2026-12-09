@@ -35,24 +35,28 @@ trait StacktraceFrameSerializerTrait
             'in_app' => $frame->isInApp(),
         ];
 
-        if ($frame->getAbsoluteFilePath() !== null) {
-            $result['abs_path'] = $frame->getAbsoluteFilePath();
+        $absPath = $frame->getAbsoluteFilePath();
+        if ($absPath !== null) {
+            $result['abs_path'] = $absPath;
         }
 
-        if ($frame->getFunctionName() !== null) {
-            $result['function'] = $frame->getFunctionName();
+        $functionName = $frame->getFunctionName();
+        if ($functionName !== null) {
+            $result['function'] = $functionName;
         }
 
-        if ($frame->getRawFunctionName() !== null) {
-            $result['raw_function'] = $frame->getRawFunctionName();
+        $rawFunctionName = $frame->getRawFunctionName();
+        if ($rawFunctionName !== null) {
+            $result['raw_function'] = $rawFunctionName;
         }
 
         if (!empty($frame->getPreContext())) {
             $result['pre_context'] = $frame->getPreContext();
         }
 
-        if ($frame->getContextLine() !== null) {
-            $result['context_line'] = $frame->getContextLine();
+        $contextLine = $frame->getContextLine();
+        if ($contextLine !== null) {
+            $result['context_line'] = $contextLine;
         }
 
         if (!empty($frame->getPostContext())) {

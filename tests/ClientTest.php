@@ -15,6 +15,7 @@ use Sentry\EventHint;
 use Sentry\ExceptionDataBag;
 use Sentry\ExceptionMechanism;
 use Sentry\Frame;
+use Sentry\HttpClient\HttpClientInterface;
 use Sentry\Integration\IntegrationInterface;
 use Sentry\Options;
 use Sentry\SentrySdk;
@@ -132,6 +133,7 @@ final class ClientTest extends TestCase
                   ->method('send')
                   ->with($this->callback(function (Event $event) use ($exception): bool {
                       $this->assertCount(1, $event->getExceptions());
+                      $this->assertEquals(Severity::error(), $event->getLevel());
 
                       $exceptionData = $event->getExceptions()[0];
 
@@ -149,6 +151,33 @@ final class ClientTest extends TestCase
                                ->getClient();
 
         $this->assertNotNull($client->captureException($exception));
+    }
+
+    public function testCaptureEventWithExceptionKeepsLevelAlreadySet(): void
+    {
+        /** @var TransportInterface&MockObject $transport */
+        $transport = $this->createMock(TransportInterface::class);
+        $transport->expects($this->once())
+                  ->method('send')
+                  ->with($this->callback(function (Event $event): bool {
+                      $this->assertEquals(Severity::warning(), $event->getLevel());
+
+                      return true;
+                  }))
+                  ->willReturnCallback(static function (Event $event): Result {
+                      return new Result(ResultStatus::success(), $event);
+                  });
+
+        $client = ClientBuilder::create()
+                               ->setTransport($transport)
+                               ->getClient();
+
+        $event = Event::createEvent();
+        $event->setLevel(Severity::warning());
+
+        $this->assertNotNull($client->captureEvent($event, EventHint::fromArray([
+            'exception' => new \Exception('Some foo error'),
+        ])));
     }
 
     /**
@@ -320,17 +349,17 @@ final class ClientTest extends TestCase
         $event->setServerName('foo.example.com');
         $event->setRelease('721e41770371db95eee98ca2707686226b993eda');
         $event->setEnvironment('production');
-        $event->setTags(['context' => 'production']);
+        $event->setTags(['context' => 'production', '404' => 'event']);
 
         $expectedEvent = clone $event;
-        $expectedEvent->setTags(['context' => 'production', 'ios_version' => '14.0']);
+        $expectedEvent->setTags(['context' => 'production', 'ios_version' => '14.0', '404' => 'event']);
 
         yield 'Options set && event properties set => event properties override options' => [
             [
                 'server_name' => 'example.com',
                 'release' => '0beec7b5ea3f0fdbc95d0dd47f3c5bc275da8a33',
                 'environment' => 'development',
-                'tags' => ['context' => 'development', 'ios_version' => '14.0'],
+                'tags' => ['context' => 'development', 'ios_version' => '14.0', '404' => 'default'],
             ],
             $event,
             $expectedEvent,
@@ -893,6 +922,58 @@ final class ClientTest extends TestCase
         $client->captureEvent(Event::createEvent());
     }
 
+    public function testProcessEventDiscardsEventWhenSampleRateOptionIsNegative(): void
+    {
+        $transport = $this->createMock(TransportInterface::class);
+        $transport->expects($this->never())
+                  ->method('send')
+                  ->with($this->anything());
+
+        $client = ClientBuilder::create(['sample_rate' => -0.5, 'default_integrations' => false])
+                               ->setTransport($transport)
+                               ->getClient();
+
+        $client->captureEvent(Event::createEvent());
+    }
+
+    public function testProcessEventSamplesEventsWhenSampleRateOptionIsBelowOnePercent(): void
+    {
+        $transport = new class implements TransportInterface {
+            /**
+             * @var int
+             */
+            public $sent = 0;
+
+            public function send(Event $event): Result
+            {
+                ++$this->sent;
+
+                return new Result(ResultStatus::success(), $event);
+            }
+
+            public function close(?int $timeout = null): Result
+            {
+                return new Result(ResultStatus::success());
+            }
+        };
+
+        $client = ClientBuilder::create([
+            'sample_rate' => 0.005,
+            'default_integrations' => false,
+        ])
+            ->setTransport($transport)
+            ->getClient();
+
+        $attempts = 20000;
+
+        for ($i = 0; $i < $attempts; ++$i) {
+            $client->captureEvent(Event::createEvent());
+        }
+
+        $this->assertGreaterThan(0, $transport->sent);
+        $this->assertLessThan(500, $transport->sent);
+    }
+
     /**
      * @dataProvider ignoreExceptionsDataProvider
      */
@@ -1304,6 +1385,41 @@ final class ClientTest extends TestCase
             Event::createEvent(),
             'The "before_send" callback failed with exception: "test".'
         );
+    }
+
+    public function testOrdinaryCallbackFailuresAreStillDroppedWithACancellationDetector(): void
+    {
+        SentrySdk::setCancellationDetector(static function (\Throwable $exception): bool {
+            return $exception instanceof \LogicException;
+        });
+
+        $this->assertCallbackFailureDropsEvent(
+            'before_send',
+            Event::createEvent(),
+            'The "before_send" callback failed with exception: "test".'
+        );
+    }
+
+    public function testCaptureEventPropagatesCancellationFromTheHttpClient(): void
+    {
+        $cancellation = new \RuntimeException('Request canceled');
+        SentrySdk::setCancellationDetector(static function (\Throwable $exception) use ($cancellation): bool {
+            return $exception === $cancellation;
+        });
+
+        $httpClient = $this->createMock(HttpClientInterface::class);
+        $httpClient->expects($this->once())->method('sendRequest')->willThrowException($cancellation);
+        $client = ClientBuilder::create([
+            'dsn' => 'http://public@example.com/1',
+            'default_integrations' => false,
+        ])->setHttpClient($httpClient)->getClient();
+
+        try {
+            $client->captureEvent(Event::createEvent());
+            $this->fail('Expected the cancellation to propagate.');
+        } catch (\RuntimeException $exception) {
+            $this->assertSame($cancellation, $exception);
+        }
     }
 
     public function testProcessEventDiscardsEventWhenBeforeSendTransactionCallbackThrows(): void

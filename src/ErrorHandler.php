@@ -37,6 +37,11 @@ final class ErrorHandler
     private const PHP8_UNSILENCEABLE_FATAL_ERRORS = \E_ERROR | \E_PARSE | \E_CORE_ERROR | \E_COMPILE_ERROR | \E_USER_ERROR | \E_RECOVERABLE_ERROR;
 
     /**
+     * The fatal error levels handled by the shutdown fatal error handler.
+     */
+    private const FATAL_ERROR_LEVELS = \E_ERROR | \E_PARSE | \E_CORE_ERROR | \E_CORE_WARNING | \E_COMPILE_ERROR | \E_COMPILE_WARNING;
+
+    /**
      * The number of innermost stack frames kept for the backtrace of a fatal
      * error. Together with the outermost ones this mirrors the limit Relay
      * enforces on stack traces.
@@ -128,7 +133,7 @@ final class ErrorHandler
     private static $reservedMemory;
 
     /**
-     * @var int The amount of memory to reserve for the fatal error handler
+     * @var positive-int The amount of memory to reserve for the fatal error handler
      */
     private static $reservedMemorySize = self::DEFAULT_RESERVED_MEMORY_SIZE;
 
@@ -136,6 +141,11 @@ final class ErrorHandler
      * @var bool Whether the fatal error handler should be disabled
      */
     private static $disableFatalErrorHandler = false;
+
+    /**
+     * @var array{type: int, message: string, file: string, line: int}|null The fatal error already handled via the exception handler
+     */
+    private static $handledFatalError;
 
     /**
      * @var string[] List of error levels and their description
@@ -323,6 +333,7 @@ final class ErrorHandler
     public static function resetFatalErrorHandlerState(): void
     {
         self::$disableFatalErrorHandler = false;
+        self::$handledFatalError = null;
         self::$didIncreaseMemoryLimit = false;
 
         if (self::$handlerInstance !== null
@@ -375,11 +386,13 @@ final class ErrorHandler
                 $errorAsException = new \ErrorException(self::ERROR_LEVELS_DESCRIPTION[$level] . ': ' . $message, 0, $level, $file, $line);
             }
 
-            $backtrace = $this->cleanBacktraceFromErrorHandlerFrames($errorAsException->getTrace(), $errorAsException->getFile(), $errorAsException->getLine());
+            /** @var list<StacktraceFrame> $trace */
+            $trace = $errorAsException->getTrace();
+            $backtrace = $this->cleanBacktraceFromErrorHandlerFrames($trace, $errorAsException->getFile(), $errorAsException->getLine());
 
             $this->exceptionReflection->setValue($errorAsException, $backtrace);
 
-            $this->invokeListeners($this->errorListeners, $errorAsException);
+            $this->invokeListeners($this->errorListeners, $errorAsException, true);
         }
 
         if ($this->previousErrorHandler !== null) {
@@ -419,7 +432,13 @@ final class ErrorHandler
 
         $error = error_get_last();
 
-        if (!empty($error) && $error['type'] & (\E_ERROR | \E_PARSE | \E_CORE_ERROR | \E_CORE_WARNING | \E_COMPILE_ERROR | \E_COMPILE_WARNING)) {
+        if (!empty($error) && ($error['type'] & self::FATAL_ERROR_LEVELS) !== 0) {
+            if (self::isHandledFatalError($error)) {
+                return;
+            }
+
+            $matches = [];
+
             // If we did not do so already and we are allowed to increase the memory limit, we do so when we detect an OOM error
             if (self::$didIncreaseMemoryLimit === false
                 && $this->memoryLimitIncreaseOnOutOfMemoryErrorValue !== null
@@ -458,6 +477,23 @@ final class ErrorHandler
     private function handleException(\Throwable $exception): void
     {
         $this->invokeListeners($this->exceptionListeners, $exception);
+
+        if (!empty($this->exceptionListeners)) {
+            $lastError = error_get_last();
+
+            if ($lastError !== null && ($lastError['type'] & self::FATAL_ERROR_LEVELS) !== 0) {
+                // Another shutdown handler (for example Symfony's ErrorHandler) may
+                // have converted the fatal error in error_get_last() into an exception
+                // and invoked this exception handler. Record it so handleFatalError()
+                // does not capture the same fatal error a second time during shutdown.
+                self::$handledFatalError = [
+                    'type' => $lastError['type'],
+                    'message' => $lastError['message'],
+                    'file' => $lastError['file'],
+                    'line' => $lastError['line'],
+                ];
+            }
+        }
 
         $previousExceptionHandlerException = $exception;
 
@@ -594,17 +630,38 @@ final class ErrorHandler
     }
 
     /**
+     * Checks whether the given fatal error from {@see error_get_last()} was already
+     * captured via {@see handleException()}.
+     *
+     * @param array<string, mixed> $error The error as returned by {@see error_get_last()}
+     *
+     * @phpstan-param array{type: int, message: string, file: string, line: int, ...} $error
+     */
+    private static function isHandledFatalError(array $error): bool
+    {
+        return self::$handledFatalError !== null
+            && $error['type'] === self::$handledFatalError['type']
+            && $error['message'] === self::$handledFatalError['message']
+            && $error['file'] === self::$handledFatalError['file']
+            && $error['line'] === self::$handledFatalError['line'];
+    }
+
+    /**
      * Invokes all the listeners and pass the exception to all of them.
      *
      * @param callable[] $listeners The array of listeners to be called
      * @param \Throwable $throwable The exception to be passed onto listeners
      */
-    private function invokeListeners(array $listeners, \Throwable $throwable): void
+    private function invokeListeners(array $listeners, \Throwable $throwable, bool $propagateCancellation = false): void
     {
         foreach ($listeners as $listener) {
             try {
                 $listener($throwable);
             } catch (\Throwable $exception) {
+                if ($propagateCancellation && SentrySdk::isCancellation($exception)) {
+                    throw $exception;
+                }
+
                 // Do nothing as this should be as transparent as possible
             }
         }

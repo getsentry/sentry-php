@@ -7,6 +7,7 @@ namespace Sentry\State;
 use Sentry\EventId;
 use Sentry\Logs\LogsAggregator;
 use Sentry\Metrics\MetricsAggregator;
+use Sentry\Util\ExceptionStorage;
 
 /**
  * Holds runtime-local state for a single unit of work.
@@ -48,6 +49,11 @@ final class RuntimeContext
      * @var IsolationScope[] The isolation scopes to restore when the pushed ones are popped
      */
     private $previousIsolationScopes = [];
+
+    /**
+     * @var ExceptionStorage|null Exceptions already seen within this context
+     */
+    private $seenExceptions;
 
     /**
      * @internal
@@ -147,5 +153,17 @@ final class RuntimeContext
     public function setLastEventId(?EventId $lastEventId): void
     {
         $this->lastEventId = $lastEventId;
+    }
+
+    /**
+     * @internal
+     */
+    public function getSeenExceptions(): ExceptionStorage
+    {
+        if ($this->seenExceptions === null) {
+            $this->seenExceptions = new ExceptionStorage();
+        }
+
+        return $this->seenExceptions;
     }
 }

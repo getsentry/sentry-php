@@ -925,6 +925,21 @@ final class FunctionsTest extends TestCase
         }
     }
 
+    public function testFlushForwardsOptionalTimeout(): void
+    {
+        /** @var ClientInterface&MockObject $client */
+        $client = $this->createMock(ClientInterface::class);
+        $client->expects($this->exactly(2))
+            ->method('flush')
+            ->withConsecutive([null], [7])
+            ->willReturn(new Result(ResultStatus::success()));
+
+        SentrySdk::init($client);
+
+        flush();
+        flush(7);
+    }
+
     public function testStartTransaction(): void
     {
         $transactionContext = new TransactionContext('foo');
@@ -1360,6 +1375,60 @@ final class FunctionsTest extends TestCase
         $this->assertSame('1', $dynamicSamplingContext->get('org_id'));
     }
 
+    /**
+     * @backupGlobals enabled
+     */
+    public function testStartTransactionInheritsStartupEnvironmentTrace(): void
+    {
+        $_SERVER['SENTRY_TRACE'] = '771a43a4192642f0b136d5159a501700-1234567890abcdef-1';
+        $_SERVER['SENTRY_BAGGAGE'] = 'sentry-trace_id=771a43a4192642f0b136d5159a501700,sentry-sample_rate=0.5,sentry-sample_rand=0.25';
+
+        init([
+            'dsn' => 'https://public@example.invalid/1',
+            'traces_sample_rate' => 0.0,
+            'transport' => StubTransport::getInstance(),
+        ]);
+
+        $context = TransactionContext::make()->setName('console:job');
+        $transaction = startTransaction($context);
+
+        $this->assertSame('771a43a4192642f0b136d5159a501700', (string) $transaction->getTraceId());
+        $this->assertSame('1234567890abcdef', (string) $transaction->getParentSpanId());
+        $this->assertTrue($transaction->getSampled());
+        $this->assertSame('771a43a4192642f0b136d5159a501700', $transaction->getDynamicSamplingContext()->get('trace_id'));
+
+        // Caller's context object is not mutated in place
+        $this->assertNull($context->getTraceId());
+
+        // An explicit trace ID on TransactionContext is preserved
+        $explicitTraceId = new TraceId('566e3688a61d4bc888951642d6f14a19');
+        $explicitTransaction = startTransaction(TransactionContext::make()->setTraceId($explicitTraceId));
+
+        $this->assertSame('566e3688a61d4bc888951642d6f14a19', (string) $explicitTransaction->getTraceId());
+        $this->assertNull($explicitTransaction->getParentSpanId());
+    }
+
+    public function testStartTransactionInheritsIncomingTraceFromContinueTrace(): void
+    {
+        init([
+            'dsn' => 'https://public@example.invalid/1',
+            'traces_sample_rate' => 0.0,
+            'transport' => StubTransport::getInstance(),
+        ]);
+
+        continueTrace(
+            '566e3688a61d4bc888951642d6f14a19-566e3688a61d4bc8-1',
+            'sentry-trace_id=566e3688a61d4bc888951642d6f14a19'
+        );
+
+        $transaction = startTransaction(TransactionContext::make()->setName('child-command'));
+
+        $this->assertSame('566e3688a61d4bc888951642d6f14a19', (string) $transaction->getTraceId());
+        $this->assertSame('566e3688a61d4bc8', (string) $transaction->getParentSpanId());
+        $this->assertTrue($transaction->getSampled());
+        $this->assertSame('566e3688a61d4bc888951642d6f14a19', $transaction->getDynamicSamplingContext()->get('trace_id'));
+    }
+
     private function setClientAndIsolationScope(ClientInterface $client): IsolationScope
     {
         SentrySdk::init();
@@ -1583,6 +1652,52 @@ final class FunctionsTest extends TestCase
 
         $this->assertNotNull($payload);
         $this->assertLessThan($firstFinishTimestamp, $payload['profile']['samples'][0]['timestamp']);
+    }
+
+    /**
+     * @dataProvider profileStartupCallbackProvider
+     *
+     * @requires extension excimer
+     */
+    public function testCanceledTransactionStartupReleasesItsContinuousProfilingRoot(string $callbackOption): void
+    {
+        self::initWithProfileLifecycleTrace();
+
+        $profiler = Profiles::getInstance()->continuousProfiler();
+        $firstTransaction = startTransaction(TransactionContext::make());
+
+        $cancellation = new \RuntimeException('Request canceled');
+        SentrySdk::setCancellationDetector(static function (\Throwable $exception) use ($cancellation): bool {
+            return $exception === $cancellation;
+        });
+
+        withIsolationScope(function (IsolationScope $scope) use ($callbackOption, $cancellation): void {
+            $scope->setClient(new Client(new Options([
+                'traces_sample_rate' => 1.0,
+                'profile_lifecycle' => 'trace',
+                'profiles_sample_rate' => 1.0,
+                $callbackOption => static function () use ($cancellation): void {
+                    throw $cancellation;
+                },
+            ]), StubTransport::getInstance()));
+
+            try {
+                startTransaction(TransactionContext::make());
+                $this->fail('Expected the cancellation to propagate.');
+            } catch (\RuntimeException $exception) {
+                $this->assertSame($cancellation, $exception);
+            }
+        });
+
+        $this->assertTrue($profiler->isRunning());
+        $firstTransaction->finish();
+        $this->assertFalse($profiler->isRunning());
+    }
+
+    public static function profileStartupCallbackProvider(): \Generator
+    {
+        yield 'sampler' => ['profiles_sampler'];
+        yield 'factory' => ['profiler_factory'];
     }
 
     private static function initWithProfileLifecycleTrace(): void

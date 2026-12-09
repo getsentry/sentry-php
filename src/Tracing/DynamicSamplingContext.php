@@ -131,6 +131,10 @@ final class DynamicSamplingContext
 
             [$key, $value] = explode('=', $keyValue, 2);
 
+            // Optional whitespace is allowed around the "=", it is not part of the key or the value
+            $key = trim($key);
+            $value = trim($value);
+
             if (strncmp($key, self::SENTRY_ENTRY_PREFIX, \strlen(self::SENTRY_ENTRY_PREFIX)) === 0) {
                 $samplingContext->set(rawurldecode(substr($key, \strlen(self::SENTRY_ENTRY_PREFIX))), rawurldecode($value));
             }
@@ -218,12 +222,14 @@ final class DynamicSamplingContext
             $samplingContext->set('org_id', (string) $dsn->getOrgId());
         }
 
-        if ($options->getRelease() !== null) {
-            $samplingContext->set('release', $options->getRelease());
+        $release = $options->getRelease();
+        if ($release !== null) {
+            $samplingContext->set('release', $release);
         }
 
-        if ($options->getEnvironment() !== null) {
-            $samplingContext->set('environment', $options->getEnvironment());
+        $environment = $options->getEnvironment();
+        if ($environment !== null) {
+            $samplingContext->set('environment', $environment);
         }
     }
 
