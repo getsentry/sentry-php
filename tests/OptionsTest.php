@@ -650,6 +650,69 @@ final class OptionsTest extends TestCase
         $this->assertSame([], StubLogger::$logs);
     }
 
+    public function testInitDocblockDocumentsAllConfiguredOptions(): void
+    {
+        $resolver = new RecordingOptionsResolver();
+        self::configureOptions(new Options(), $resolver);
+
+        $expectedOptions = array_keys($resolver->getConfiguredDefaults());
+        sort($expectedOptions);
+
+        $dataCollectionResolver = new RecordingOptionsResolver();
+        self::configureDataCollectionOptions(new DataCollectionOptions(), $dataCollectionResolver);
+
+        $expectedDataCollectionOptions = array_keys($dataCollectionResolver->getConfiguredDefaults());
+        sort($expectedDataCollectionOptions);
+
+        $docComment = (new \ReflectionFunction('Sentry\\init'))->getDocComment();
+        $this->assertIsString($docComment);
+
+        $documentedOptions = [];
+        $documentedDataCollectionOptions = [];
+        $inOptionsShape = false;
+        $inDataCollectionShape = false;
+        $depth = 0;
+
+        foreach (preg_split('/\R/', $docComment) ?: [] as $line) {
+            if (!$inOptionsShape) {
+                if (preg_match('/@param\s+array\{/', $line) === 1) {
+                    $inOptionsShape = true;
+                    $depth = substr_count($line, '{') - substr_count($line, '}');
+                }
+
+                continue;
+            }
+
+            if ($depth === 1 && preg_match('/^\s*\*\s+([a-z0-9_]+)\?:/', $line, $matches) === 1) {
+                $documentedOptions[] = $matches[1];
+                $inDataCollectionShape = $matches[1] === 'data_collection';
+            } elseif ($inDataCollectionShape && $depth === 2 && preg_match('/^\s*\*\s+([a-z0-9_]+)\?:/', $line, $matches) === 1) {
+                $documentedDataCollectionOptions[] = $matches[1];
+            }
+
+            $depth += substr_count($line, '{') - substr_count($line, '}');
+
+            if ($depth < 2) {
+                $inDataCollectionShape = false;
+            }
+
+            if ($depth <= 0) {
+                break;
+            }
+        }
+
+        $this->assertTrue($inOptionsShape);
+        $this->assertSame(0, $depth);
+        $this->assertSame(array_values(array_unique($documentedOptions)), $documentedOptions);
+        $this->assertSame(array_values(array_unique($documentedDataCollectionOptions)), $documentedDataCollectionOptions);
+
+        sort($documentedOptions);
+        sort($documentedDataCollectionOptions);
+
+        $this->assertSame($expectedOptions, $documentedOptions);
+        $this->assertSame($expectedDataCollectionOptions, $documentedDataCollectionOptions);
+    }
+
     public function testDataCollectionOptionNormalizesNestedArray(): void
     {
         $dataCollection = (new Options([
@@ -1313,6 +1376,16 @@ final class OptionsTest extends TestCase
         $configureOptions = \Closure::bind(static function (Options $options, OptionsResolver $resolver): void {
             $options->configureOptions($resolver);
         }, null, Options::class);
+
+        $configureOptions($options, $resolver);
+    }
+
+    private static function configureDataCollectionOptions(DataCollectionOptions $options, OptionsResolver $resolver): void
+    {
+        /** @var \Closure(DataCollectionOptions, OptionsResolver): void $configureOptions */
+        $configureOptions = \Closure::bind(static function (DataCollectionOptions $options, OptionsResolver $resolver): void {
+            $options->configureOptions($resolver);
+        }, null, DataCollectionOptions::class);
 
         $configureOptions($options, $resolver);
     }
