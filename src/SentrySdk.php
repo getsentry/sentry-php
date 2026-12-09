@@ -99,6 +99,10 @@ final class SentrySdk
 
     public static function getClient(?IsolationScope $isolationScope = null): ClientInterface
     {
+        if ($isolationScope === null && self::$runtimeContextManager === null) {
+            return self::getGlobalScope()->getClient();
+        }
+
         $client = ($isolationScope ?? self::getIsolationScope())->getClient();
 
         if (!$client instanceof NoOpClient) {

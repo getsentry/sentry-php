@@ -471,16 +471,23 @@ function continueTrace(string $sentryTrace, string $baggage): TransactionContext
     $propagationContext = PropagationContext::fromDefaults();
     $metadata = $transactionContext->getMetadata();
 
+    $hasIncomingTrace = $transactionContext->getTraceId() !== null;
     $traceId = $transactionContext->getTraceId() ?? $propagationContext->getTraceId();
     $transactionContext->setTraceId($traceId);
     $propagationContext->setTraceId($traceId);
 
     $propagationContext->setParentSpanId($transactionContext->getParentSpanId());
+    $propagationContext->setParentSampled($transactionContext->getParentSampled());
+    $propagationContext->setParentSamplingRate($metadata->getParentSamplingRate());
     $propagationContext->setSampleRand($metadata->getSampleRand());
 
     $dynamicSamplingContext = $metadata->getDynamicSamplingContext();
     if ($dynamicSamplingContext !== null) {
         $propagationContext->setDynamicSamplingContext($dynamicSamplingContext);
+    }
+
+    if ($hasIncomingTrace) {
+        $propagationContext->markAsIncomingTrace();
     }
 
     SentrySdk::getIsolationScope()->setPropagationContext($propagationContext);
