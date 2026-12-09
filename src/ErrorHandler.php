@@ -476,12 +476,20 @@ final class ErrorHandler
      */
     private function handleException(\Throwable $exception): void
     {
+        $lastEventIdBeforeListeners = SentrySdk::getCurrentRuntimeContext()->getLastEventId();
+
         $this->invokeListeners($this->exceptionListeners, $exception);
 
         if (!empty($this->exceptionListeners)) {
             $lastError = error_get_last();
+            $lastEventId = SentrySdk::getCurrentRuntimeContext()->getLastEventId();
 
-            if ($lastError !== null && ($lastError['type'] & self::FATAL_ERROR_LEVELS) !== 0) {
+            // The listeners may not capture the exception, for example when it matches
+            // the "ignore_exceptions" option, so the fatal error counts as handled only
+            // if they captured an event.
+            $listenersCapturedEvent = $lastEventId !== null && $lastEventId !== $lastEventIdBeforeListeners;
+
+            if ($listenersCapturedEvent && $lastError !== null && ($lastError['type'] & self::FATAL_ERROR_LEVELS) !== 0) {
                 // Another shutdown handler (for example Symfony's ErrorHandler) may
                 // have converted the fatal error in error_get_last() into an exception
                 // and invoked this exception handler. Record it so handleFatalError()

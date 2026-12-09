@@ -54,7 +54,7 @@ $transport = new class implements TransportInterface {
     {
         echo 'Transport called' . \PHP_EOL;
 
-        return new Result(ResultStatus::success());
+        return new Result(ResultStatus::success(), $event);
     }
 
     public function close(?int $timeout = null): Result
