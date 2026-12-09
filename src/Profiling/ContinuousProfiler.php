@@ -189,6 +189,7 @@ final class ContinuousProfiler
 
             // The callback runs while sampling the application, so nothing may be thrown into the application code
             try {
+                /** @var \ExcimerLog $excimerLog */
                 $this->completeChunks($excimerLog);
             } catch (\Throwable $exception) {
                 $client = SentrySdk::getCurrentHub()->getClient();
