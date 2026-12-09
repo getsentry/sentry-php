@@ -199,7 +199,7 @@ The following changed along with it:
 
 - **`DynamicSamplingContext::fromOptions()`** - Takes an `IsolationScope` instead of a `Scope`
 
-- **`ClientInterface`** - `captureMessage()`, `captureException()`, `captureLastError()` and `captureEvent()` take an `IsolationScope` instead of a `Scope`. Custom implementations of the interface have to change their method signatures accordingly
+- **`ClientInterface`** - `captureMessage()`, `captureException()`, `captureLastError()` and `captureEvent()` take an `IsolationScope` instead of a `Scope`. Passing `null` or omitting `$scope` now applies the current isolation scope (merged with the global scope) instead of skipping scopes and event processors. Custom implementations of the interface have to change their method signatures accordingly
 
 - **Event processors** - They are only called for error events and transactions, no longer for check-ins, logs and metrics
 
