@@ -78,13 +78,16 @@ final class TransactionTest extends TestCase
                 return $expectedEventId;
             });
 
+        $previousEventId = EventId::generate();
+        SentrySdk::getCurrentRuntimeContext()->setLastEventId($previousEventId);
+
         $span1->finish();
         $span2->finish();
 
         $eventId = $transaction->finish();
 
         $this->assertSame($expectedEventId, $eventId);
-        $this->assertSame($expectedEventId, SentrySdk::getLastEventId());
+        $this->assertSame($previousEventId, SentrySdk::getLastEventId());
     }
 
     /**

@@ -387,7 +387,7 @@ final class FunctionsTest extends TestCase
             $monitorConfig,
             $checkInId
         ));
-        $this->assertSame($eventId, SentrySdk::getLastEventId());
+        $this->assertNull(SentrySdk::getLastEventId());
     }
 
     public function testCaptureCheckInReturnsNullForNoOpClient(): void
