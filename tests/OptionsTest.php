@@ -604,7 +604,7 @@ final class OptionsTest extends TestCase
             'server_name' => gethostname(),
             'ignore_exceptions' => [],
             'ignore_transactions' => [],
-            'trace_ignore_status_codes' => [404],
+            'trace_ignore_status_codes' => [301, [305, 399], [401, 404]],
             'before_send' => \Closure::class,
             'before_send_transaction' => \Closure::class,
             'before_send_check_in' => \Closure::class,
@@ -932,6 +932,8 @@ final class OptionsTest extends TestCase
 
     public static function traceIgnoreStatusCodesOptionValidatesInputValueDataProvider(): \Generator
     {
+        $default = [301, [305, 399], [401, 404]];
+
         yield 'Status codes and ranges' => [
             [404, [500, 599]],
             [404, [500, 599]],
@@ -944,32 +946,32 @@ final class OptionsTest extends TestCase
 
         yield 'String status code' => [
             ['404'],
-            [404],
+            $default,
         ];
 
         yield 'Range with more than two elements' => [
             [[400, 450, 499]],
-            [404],
+            $default,
         ];
 
         yield 'Range with a single element' => [
             [[400]],
-            [404],
+            $default,
         ];
 
         yield 'Range with non-integer bounds' => [
             [['400', '499']],
-            [404],
+            $default,
         ];
 
         yield 'Range with lower bound greater than upper bound' => [
             [[599, 500]],
-            [404],
+            $default,
         ];
 
         yield 'Range with string keys' => [
             [['min' => 500, 'max' => 599]],
-            [404],
+            $default,
         ];
     }
 

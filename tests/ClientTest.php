@@ -1248,13 +1248,73 @@ final class ClientTest extends TestCase
 
     public static function traceIgnoreStatusCodesDataProvider(): \Generator
     {
+        yield 'Default does not ignore 300' => [
+            300,
+            null,
+            false,
+        ];
+
+        yield 'Default ignores 301' => [
+            301,
+            null,
+            true,
+        ];
+
+        yield 'Default does not ignore 302' => [
+            302,
+            null,
+            false,
+        ];
+
+        yield 'Default does not ignore 303' => [
+            303,
+            null,
+            false,
+        ];
+
+        yield 'Default does not ignore 304' => [
+            304,
+            null,
+            false,
+        ];
+
+        yield 'Default ignores 305' => [
+            305,
+            null,
+            true,
+        ];
+
+        yield 'Default ignores 399' => [
+            399,
+            null,
+            true,
+        ];
+
+        yield 'Default does not ignore 400' => [
+            400,
+            null,
+            false,
+        ];
+
+        yield 'Default ignores 401' => [
+            401,
+            null,
+            true,
+        ];
+
         yield 'Default ignores 404' => [
             404,
             null,
             true,
         ];
 
-        yield 'Default does not ignore other status codes' => [
+        yield 'Default does not ignore 405' => [
+            405,
+            null,
+            false,
+        ];
+
+        yield 'Default does not ignore 500' => [
             500,
             null,
             false,
