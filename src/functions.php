@@ -167,11 +167,13 @@ function captureCheckIn(string $slug, CheckInStatus $status, $duration = null, ?
 /**
  * Execute the given callable while wrapping it in a monitor check-in.
  *
+ * @template T
+ *
  * @param string             $slug          Identifier of the Monitor
- * @param callable           $callback      The callable that is going to be monitored
+ * @param callable(): T      $callback      The callable that is going to be monitored
  * @param MonitorConfig|null $monitorConfig Configuration of the Monitor
  *
- * @return mixed
+ * @return T
  */
 function withMonitor(string $slug, callable $callback, ?MonitorConfig $monitorConfig = null)
 {
