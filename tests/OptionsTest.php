@@ -375,6 +375,20 @@ final class OptionsTest extends TestCase
         ];
 
         yield [
+            'max_value_length',
+            50,
+            'getMaxValueLength',
+            'setMaxValueLength',
+        ];
+
+        yield [
+            'max_value_length',
+            null,
+            'getMaxValueLength',
+            'setMaxValueLength',
+        ];
+
+        yield [
             'max_breadth',
             10,
             'getMaxBreadth',
@@ -606,6 +620,7 @@ final class OptionsTest extends TestCase
             'in_app_include' => [],
             'send_client_reports' => false,
             'data_collection' => DataCollectionOptions::class,
+            'max_value_length' => null,
             'max_breadth' => null,
             'transport' => null,
             'http_client' => null,
@@ -956,6 +971,28 @@ final class OptionsTest extends TestCase
             [['min' => 500, 'max' => 599]],
             [404],
         ];
+    }
+
+    /**
+     * @dataProvider maxValueLengthOptionValidatesInputValueDataProvider
+     */
+    public function testMaxValueLengthOptionValidatesInputValue($value, ?int $expectedValue): void
+    {
+        $options = new Options(['max_value_length' => $value]);
+
+        $this->assertSame($expectedValue, $options->getMaxValueLength());
+    }
+
+    public static function maxValueLengthOptionValidatesInputValueDataProvider(): \Generator
+    {
+        yield [null, null];
+        yield [1, 1];
+        yield [10, 10];
+        yield [1024, 1024];
+        yield [0, null];
+        yield [-1, null];
+        yield ['string', null];
+        yield ['10', null];
     }
 
     /**

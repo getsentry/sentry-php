@@ -74,6 +74,7 @@ use Sentry\Transport\TransportInterface;
  *     max_breadcrumbs?: int,
  *     max_breadth?: int|null,
  *     max_request_body_size?: "never"|"small"|"medium"|"always",
+ *     max_value_length?: int|null,
  *     metric_flush_threshold?: int|null,
  *     org_id?: int|null,
  *     prefixes?: array<string>,

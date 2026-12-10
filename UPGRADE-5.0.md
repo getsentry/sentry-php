@@ -286,8 +286,6 @@ The following deprecated options have been removed from the `Options` class. A r
   $options->enableStrictTraceContinuation(true);
   ```
 
-- **`max_value_length`** - The SDK no longer truncates serialized string values, so the option, `Options::getMaxValueLength()` and `Options::setMaxValueLength()` have been removed without a replacement
-
 - **`enable_logs`** and **`enable_metrics`** - Logs and metrics are always captured when their APIs or integrations are used, so both options and their `Options` getters and setters have been removed. To stop sending them, return `null` from the `before_send_log` or `before_send_metric` callback
   ```php
   // Before (4.x)
@@ -410,6 +408,19 @@ $options->setMaxRequestBodySize('never');
 ```
 
 The allowed values for this option are now: `'never'`, `'small'`, `'medium'`, `'always'`.
+
+### `max_value_length` Defaults To `null`
+
+The `max_value_length` option now defaults to `null` instead of `1024`, so serialized string values are no longer truncated by default. `Options::getMaxValueLength()` returns `?int` instead of `int`, and `Options::setMaxValueLength()` accepts `?int` (only positive integers or `null` are allowed).
+
+To restore the 4.x truncation limit, configure the option explicitly:
+
+```php
+\Sentry\init([
+    'dsn' => '__YOUR_DSN__',
+    'max_value_length' => 1024,
+]);
+```
 
 ### `send_default_pii` Replaced By `data_collection`
 
