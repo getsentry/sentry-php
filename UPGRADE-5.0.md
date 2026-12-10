@@ -14,7 +14,7 @@ installed, so they have to be upgraded instead.
 
 Otherwise:
 
-1. Run `composer require "sentry/sentry:^5.0@RC"`.
+1. Run `composer require "sentry/sentry:^5.0"`.
 2. Read vendor/sentry/sentry/UPGRADE-5.0.md completely. It is the source of truth for every breaking
    change. Version 5 is newer than what you know about this SDK, so do not rely on your memory of its
    API. When the guide does not cover something, read the code in vendor/sentry/sentry/src instead of

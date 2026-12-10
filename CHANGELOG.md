@@ -1,5 +1,168 @@
 # CHANGELOG
 
+## 5.0.0
+
+The Sentry SDK team is thrilled to announce the immediate availability of Sentry PHP SDK v5.0.0.
+
+This major release replaces the Hub API with a two-scope model (`GlobalScope` and `IsolationScope`), replaces `send_default_pii` with `data_collection`, removes deprecated APIs and external dependencies (`symfony/options-resolver` and `jean85/pretty-package-versions`), and ships a range of new features and behavioral improvements.
+
+Please refer to the [UPGRADE-5.0.md](UPGRADE-5.0.md) guide for a complete list of breaking changes and how to migrate from 4.x.
+
+<details>
+<summary>Upgrading with an AI coding agent? Use this prompt.</summary>
+
+```text
+Upgrade this project from version 4 to version 5 of the Sentry PHP SDK (sentry/sentry).
+
+Before you change anything, check composer.json. If the project requires sentry/sentry-laravel or
+sentry/sentry-symfony, stop and tell me: those packages decide which version of sentry/sentry is
+installed, so they have to be upgraded instead.
+
+Otherwise:
+
+1. Run `composer require "sentry/sentry:^5.0"`.
+2. Read vendor/sentry/sentry/UPGRADE-5.0.md completely. It is the source of truth for every breaking
+   change. Version 5 is newer than what you know about this SDK, so do not rely on your memory of its
+   API. When the guide does not cover something, read the code in vendor/sentry/sentry/src instead of
+   guessing.
+3. Search the whole project for usages of the SDK, not only the place where \Sentry\init() is called:
+   everything from the Sentry\ namespace, the \Sentry\...() helper functions, the options passed to
+   init() (they may live in config files or environment-specific overrides), the Monolog handler
+   setup, custom integrations, event processors, and classes that implement or extend SDK types.
+4. Apply the changes from the guide to every usage you found.
+5. Run the static analysis and the tests of the project, if it has them, and fix what the upgrade
+   broke.
+
+Some changes do not cause an error, so nothing will point you to them. Check each of these explicitly:
+
+- Removed options and changed option values (such as max_request_body_size 'none' -> 'never', or
+  Spotlight URLs with a path no longer having /stream appended) are ignored or behave differently
+  without raising an error. Compare every option passed to init() with the guide.
+- The send_default_pii option is gone, and the defaults of the data_collection option collect more
+  data than before, whichever value send_default_pii had. What gets collected is a privacy decision
+  that is mine to make: apply the restrictive configuration from the guide, which is the closest to
+  the old behavior, and list what I could enable on top of it. This only applies if the project
+  does not set the data_collection option yet. If it already does, send_default_pii was already
+  ignored and the existing data_collection configuration keeps applying, so only remove
+  send_default_pii.
+- The client is never null anymore. Remove the null checks, and tell me where one of them was used
+  to detect that the SDK is not initialized.
+- Sentry\Metrics\Metrics and \Sentry\metrics() still exist, but they are a different API now. Code
+  that calls them still has to be migrated.
+- Scope data that is set before startContext() or withContext() is no longer inherited by the
+  context. If this project runs long-lived workers (FrankenPHP, RoadRunner, Swoole, queue workers),
+  move the data that should apply to every request or job to the global scope.
+- Event processors no longer run for check-ins, logs and metrics. If one of them filters or scrubs
+  that data, move the logic to before_send_check_in, before_send_log or before_send_metric.
+- Sentry\Monolog\LogsHandler and Sentry\Monolog\LogToSentryIssueHandler skip records that contain a
+  Throwable in context['exception']. When replacing the removed Sentry\Monolog\Handler, pair them
+  with Sentry\Monolog\ExceptionToSentryIssueHandler so logged exceptions are not silently dropped.
+- Do not pass SentrySdk::getIsolationScope() into long-lived factories or middleware such as
+  GuzzleTracingMiddleware::trace(), as that pins a single scope across requests; omit the argument
+  so the active isolation scope is resolved per request.
+
+When you are done, give me a summary of what you changed and a separate list of what I have to
+decide or check myself. Include the changes that affect what shows up in Sentry: transactions with
+HTTP status codes 301, 305-399, or 401-404 are no longer sent, error events can get a different
+transaction name, and logs carry a span_id instead of the sentry.trace.parent_span_id attribute.
+```
+
+</details>
+
+If you are upgrading from `5.0.0-RC1`, the changes since the release candidate are the re-introduction of `max_value_length` (defaulting to `null`) [(#2505)](https://github.com/getsentry/sentry-php/pull/2505), widening the default `trace_ignore_status_codes` to `[301, [305, 399], [401, 404]]` [(#2506)](https://github.com/getsentry/sentry-php/pull/2506), and restricting `getLastEventId()` to error and message events [(#2507)](https://github.com/getsentry/sentry-php/pull/2507).
+
+### Breaking Changes
+
+- The Hub API has been removed, including `Hub`, `HubInterface`, `HubAdapter`, `SentrySdk::getCurrentHub()`, and `SentrySdk::setCurrentHub()`. `SentrySdk::init()` now returns `void`, and APIs that previously accepted a `HubInterface` now accept an `IsolationScope` or `ClientInterface` (or omit the parameter). Use the global helper functions, `SentrySdk::getClient()`, and the new scopes instead. [(#2157)](https://github.com/getsentry/sentry-php/pull/2157)
+
+  ```php
+  // Before
+  \Sentry\SentrySdk::getCurrentHub()->configureScope(static function (\Sentry\State\Scope $scope): void {
+      $scope->setTag('feature', 'checkout');
+  });
+
+  // After
+  \Sentry\configureIsolationScope(static function (\Sentry\State\IsolationScope $scope): void {
+      $scope->setTag('feature', 'checkout');
+  });
+  ```
+
+- `Sentry\State\Scope` is now abstract and split into `GlobalScope` and `IsolationScope`. `\Sentry\configureScope()` has been renamed to `\Sentry\configureIsolationScope()`, `withScope()` has been replaced by `withIsolationScope()`, `Scope::addGlobalEventProcessor()` has been replaced by `SentrySdk::getGlobalScope()->addEventProcessor()`, and `Scope::applyToEvent()` has been removed. Event processors only run for error events and transactions, no longer for check-ins, logs, and metrics. [(#2157)](https://github.com/getsentry/sentry-php/pull/2157), [(#2245)](https://github.com/getsentry/sentry-php/pull/2245), [(#2481)](https://github.com/getsentry/sentry-php/pull/2481)
+
+- Breadcrumbs now live exclusively on `IsolationScope`: `addBreadcrumb()`, `clearBreadcrumbs()`, and `getBreadcrumbs()` are no longer available on `Scope` or `GlobalScope`. `IsolationScope::addBreadcrumb()` now applies the client's `before_breadcrumb` callback and `max_breadcrumbs` option automatically. [(#2486)](https://github.com/getsentry/sentry-php/pull/2486)
+
+- `ClientInterface::captureMessage()`, `captureException()`, `captureLastError()`, and `captureEvent()` now accept an `IsolationScope` instead of a `Scope`. Calling them with `$scope = null` now applies the current isolation scope (merged with the global scope) instead of skipping scope data and event processors. [(#2157)](https://github.com/getsentry/sentry-php/pull/2157), [(#2481)](https://github.com/getsentry/sentry-php/pull/2481)
+
+- A runtime context started with `startContext()` or `withContext()` starts with an empty isolation scope and no longer inherits data set before it was started. Set data that applies to every context on the global scope instead. [(#2157)](https://github.com/getsentry/sentry-php/pull/2157)
+
+- The `send_default_pii` option has been removed. The `data_collection` option now always decides which data the SDK collects, and its defaults collect more data than `send_default_pii` did. The `context_lines` option moved to `data_collection.frame_context_lines`, `RequestIntegration` no longer accepts `pii_sanitize_headers`, and `DataCollectionPolicy` has been removed. [(#2356)](https://github.com/getsentry/sentry-php/pull/2356)
+
+- The `trace_ignore_status_codes` option now defaults to `[301, [305, 399], [401, 404]]`, so transactions for requests ending in those redirect or client error status codes are no longer sent by default. [(#2338)](https://github.com/getsentry/sentry-php/pull/2338), [(#2506)](https://github.com/getsentry/sentry-php/pull/2506)
+
+- `Sentry\Integration\DedupeIntegration` is now enabled as a default integration. Capturing the same `\Throwable` instance more than once within the same runtime context discards subsequent captures instead of sending duplicate error events. [(#2478)](https://github.com/getsentry/sentry-php/pull/2478), [(#2499)](https://github.com/getsentry/sentry-php/pull/2499)
+
+- The old Metrics API has been removed (`MetricsUnit`, `Event::getMetricsSummary()`, `Span::getMetricsSummary()`, `attach_metric_code_locations`, `before_send_metrics`). `Sentry\Metrics\TraceMetrics` has been renamed to `Sentry\Metrics\Metrics`, `\Sentry\traceMetrics()` and `\Sentry\trace_metrics()` have been removed in favor of `\Sentry\metrics()`, and `Metric::getSpanId()` now returns `?SpanId`. [(#1877)](https://github.com/getsentry/sentry-php/pull/1877), [(#2357)](https://github.com/getsentry/sentry-php/pull/2357), [(#2403)](https://github.com/getsentry/sentry-php/pull/2403)
+
+- The `enable_logs` and `enable_metrics` options have been removed. Logs and metrics are always captured when their APIs or integrations are used; return `null` from `before_send_log` or `before_send_metric` to drop them instead. [(#2355)](https://github.com/getsentry/sentry-php/pull/2355)
+
+- All deprecated options and methods have been removed, including `enable_tracing`, `spotlight_url`, `strict_trace_propagation`, the user `segment` (`UserDataBag`), `getW3CTraceparent()`, `Span::toW3CTraceparent()`, `PropagationContext::toW3CTraceparent()`, `SpanStatus::resourceExchausted()`, `Unit::none()`, `Unit::custom()`, `Frame::ANONYMOUS_CLASS_PREFIX`, and deprecated `HttpCookieCollector`/`HttpCookieParser` methods. [(#1877)](https://github.com/getsentry/sentry-php/pull/1877), [(#2355)](https://github.com/getsentry/sentry-php/pull/2355)
+
+- The deprecated `Sentry\Monolog\Handler` has been removed, the remaining Monolog handlers no longer take a `HubInterface` as their first constructor argument, and the minimum supported Monolog version for the Monolog handlers has been raised to `monolog/monolog` `^1.11|^2.0|^3.0` (up from `^1.6`) as `Sentry\Monolog\LogsHandler` now extends `Monolog\Handler\AbstractProcessingHandler`. [(#2136)](https://github.com/getsentry/sentry-php/pull/2136), [(#2157)](https://github.com/getsentry/sentry-php/pull/2157), [(#2491)](https://github.com/getsentry/sentry-php/pull/2491)
+
+- Configure the SDK logger exclusively through `Options`: removed `ClientBuilder::setLogger()`, `ClientBuilder::getLogger()`, and the `$logger` constructor parameter on `Sentry\Client` and `Sentry\Transport\HttpTransport`. Pass the PSR-3 logger via the `logger` option instead. [(#2469)](https://github.com/getsentry/sentry-php/pull/2469)
+
+- The SDK no longer truncates serialized string values by default: `max_value_length` now defaults to `null` instead of `1024`, and `Options::getMaxValueLength()` / `setMaxValueLength()` now return and accept `?int`. Set `max_value_length` to a positive integer to opt back into truncation. [(#1903)](https://github.com/getsentry/sentry-php/pull/1903), [(#2505)](https://github.com/getsentry/sentry-php/pull/2505)
+
+- The `max_request_body_size` option no longer accepts `'none'`, use `'never'` instead. [(#1942)](https://github.com/getsentry/sentry-php/pull/1942)
+
+- The `symfony/options-resolver` and `jean85/pretty-package-versions` dependencies have been removed, along with transitive packages such as `symfony/deprecation-contracts` and the Symfony PHP polyfills (on PHP 7.2–7.4, SDK value objects no longer implement `\Stringable`). `ModulesIntegration` now uses `Composer\InstalledVersions` and requires Composer 2. [(#1900)](https://github.com/getsentry/sentry-php/pull/1900), [(#1914)](https://github.com/getsentry/sentry-php/pull/1914), [(#1922)](https://github.com/getsentry/sentry-php/pull/1922)
+
+### Features
+
+- Add a global scope (`GlobalScope`) and an isolation scope (`IsolationScope`). Data on the global scope is applied to every event of the process and survives across requests in long-running workers, while the isolation scope holds the data of the current runtime context, for example a single request. [(#2157)](https://github.com/getsentry/sentry-php/pull/2157)
+
+  ```php
+  // Applied to every event of this worker process
+  \Sentry\getGlobalScope()->setTag('worker', 'queue-1');
+
+  // Applied to the events of the current request or job only
+  \Sentry\getIsolationScope()->setUser(['id' => '123']);
+  ```
+
+- Add `\Sentry\withIsolationScope()`, `\Sentry\configureIsolationScope()`, `\Sentry\pushIsolationScope()`, `\Sentry\popIsolationScope()`, `\Sentry\getLastEventId()`, `SentrySdk::pushIsolationScope()`, and `SentrySdk::popIsolationScope()`. [(#2157)](https://github.com/getsentry/sentry-php/pull/2157), [(#2315)](https://github.com/getsentry/sentry-php/pull/2315), [(#2481)](https://github.com/getsentry/sentry-php/pull/2481)
+
+- Add `\Sentry\getClient()` and `SentrySdk::getClient()`, which always return a client (and accept an optional `IsolationScope`). Before the SDK is initialized they return a `NoOpClient`, so the client no longer has to be checked for `null`. [(#1957)](https://github.com/getsentry/sentry-php/pull/1957), [(#2481)](https://github.com/getsentry/sentry-php/pull/2481)
+
+- Automatically continue distributed traces from `SENTRY_TRACE` and `SENTRY_BAGGAGE` environment variables when starting a runtime context, unless disabled via `SENTRY_USE_ENVIRONMENT=false`. [(#2477)](https://github.com/getsentry/sentry-php/pull/2477)
+
+- Add `Sentry\Integration\DedupeIntegration` (enabled by default) to avoid sending duplicate error events when the same `\Throwable` instance is captured more than once within the same runtime context. [(#2478)](https://github.com/getsentry/sentry-php/pull/2478), [(#2499)](https://github.com/getsentry/sentry-php/pull/2499)
+
+- Allow passing PSR-3 and Monolog level names as strings (such as `'warning'` or `'error'`) to `Sentry\Monolog\LogsHandler`. [(#2491)](https://github.com/getsentry/sentry-php/pull/2491)
+
+- Accept an optional `$timeout` parameter in `\Sentry\flush()` and `SentrySdk::flush()`, and guard each telemetry flush independently so a failure in one component does not prevent the others from flushing. [(#2490)](https://github.com/getsentry/sentry-php/pull/2490)
+
+### Bug Fixes
+
+- Only store the last event ID (`getLastEventId()`) for error and message events (`EventType::event()`) and keep the previous ID when an event is dropped, instead of overwriting or clearing it on transactions, check-ins, other event types, or dropped events. [(#2507)](https://github.com/getsentry/sentry-php/pull/2507)
+- Bind a `NoOpClient` when `SentrySdk::init(null)`, `GlobalScope::setClient(null)`, or `IsolationScope::setClient(null)` is called, instead of leaving the previous client bound. [(#2487)](https://github.com/getsentry/sentry-php/pull/2487)
+- Isolate buffered logs, metrics, and client reports per client instance, and restore pending client reports if sending them fails. [(#2459)](https://github.com/getsentry/sentry-php/pull/2459), [(#2460)](https://github.com/getsentry/sentry-php/pull/2460), [(#2461)](https://github.com/getsentry/sentry-php/pull/2461)
+- Do not attach tracing headers in `GuzzleTracingMiddleware` when the SDK is not initialized (`NoOpClient`). [(#2439)](https://github.com/getsentry/sentry-php/pull/2439)
+- Use the name of the active transaction as the `transaction` of error events, and fall back to the path of `REQUEST_URI` when `PATH_INFO` is not set. [(#2339)](https://github.com/getsentry/sentry-php/pull/2339)
+- Set the status of a span to `internal_error` when the callback passed to `\Sentry\trace()` throws. [(#2371)](https://github.com/getsentry/sentry-php/pull/2371)
+- Report the duration of a failed run in `\Sentry\withMonitor()` instead of `0`. [(#2372)](https://github.com/getsentry/sentry-php/pull/2372)
+- Replace PSR-3 placeholders with the values of the context in `Sentry\Monolog\LogsHandler`, and send the template and its parameters as attributes. [(#2377)](https://github.com/getsentry/sentry-php/pull/2377)
+- Send the active span of a log as its `span_id` instead of the `sentry.trace.parent_span_id` attribute. [(#2375)](https://github.com/getsentry/sentry-php/pull/2375)
+- Only send the `span_id` of a metric when a span is active or the trace was continued from an incoming request, instead of a span ID that belongs to no span. [(#2403)](https://github.com/getsentry/sentry-php/pull/2403)
+- Use a Spotlight URL that has a path as it is, instead of always appending `/stream`. [(#2376)](https://github.com/getsentry/sentry-php/pull/2376)
+- Draw the random numbers for sampling decisions from the operating system, so that forked processes no longer continue the same sequence. [(#2369)](https://github.com/getsentry/sentry-php/pull/2369)
+- Send pending client reports on `\Sentry\flush()` and when a runtime context ends, with the client of that context. [(#2368)](https://github.com/getsentry/sentry-php/pull/2368)
+- Record a client report for transactions that are dropped by `trace_ignore_status_codes`. [(#2367)](https://github.com/getsentry/sentry-php/pull/2367)
+- Accept non-boolean values without throwing a `TypeError` in `addFeatureFlag()`, `IsolationScope::addFeatureFlag()`, and `Span::setFlag()`, ignoring non-boolean values instead. [(#2462)](https://github.com/getsentry/sentry-php/pull/2462)
+- Log buffered Sentry log items at `info` level on the SDK's internal logger instead of mirroring the captured log's own severity level. [(#2437)](https://github.com/getsentry/sentry-php/pull/2437)
+- Fix the argument names of closures in stack frames. [(#2370)](https://github.com/getsentry/sentry-php/pull/2370)
+- Omit the `unit` of a metric and of a crontab monitor schedule when it is not set. [(#2373)](https://github.com/getsentry/sentry-php/pull/2373), [(#2374)](https://github.com/getsentry/sentry-php/pull/2374)
+- Improve PHPDoc annotations for `init()` options and `Options::getBeforeSendMetricCallback()` / `setBeforeSendMetricCallback()`. [(#2489)](https://github.com/getsentry/sentry-php/pull/2489)
+
 ## 5.0.0-RC1
 
 The Sentry SDK team is happy to announce the first release candidate of Sentry PHP SDK v5.0.0.
