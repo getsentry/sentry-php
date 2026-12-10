@@ -10,6 +10,7 @@ use Sentry\ClientInterface;
 use Sentry\Event;
 use Sentry\EventHint;
 use Sentry\EventId;
+use Sentry\EventType;
 use Sentry\MonitorConfig;
 use Sentry\NoOpClient;
 use Sentry\SentrySdk;
@@ -46,9 +47,14 @@ final class EventRecorder
     {
         $isolationScope = $isolationScope ?? SentrySdk::getIsolationScope();
 
-        return self::captureWithScope(SentrySdk::getClient($isolationScope), $isolationScope, static function (ClientInterface $client, IsolationScope $captureScope) use ($event, $hint): ?EventId {
-            return $client->captureEvent($event, $hint, $captureScope);
-        });
+        return self::captureWithScope(
+            SentrySdk::getClient($isolationScope),
+            $isolationScope,
+            static function (ClientInterface $client, IsolationScope $captureScope) use ($event, $hint): ?EventId {
+                return $client->captureEvent($event, $hint, $captureScope);
+            },
+            $event->getType() === EventType::event()
+        );
     }
 
     public static function captureLastError(?EventHint $hint = null, ?IsolationScope $isolationScope = null): ?EventId
@@ -85,9 +91,7 @@ final class EventRecorder
         );
         $event->setCheckIn($checkIn);
 
-        self::captureWithScope($client, $isolationScope, static function (ClientInterface $client, IsolationScope $captureScope) use ($event): ?EventId {
-            return $client->captureEvent($event, null, $captureScope);
-        });
+        $client->captureEvent($event, null, $isolationScope);
 
         return $checkIn->getId();
     }
@@ -95,14 +99,17 @@ final class EventRecorder
     /**
      * @param callable(ClientInterface, IsolationScope): ?EventId $capture
      */
-    private static function captureWithScope(ClientInterface $client, IsolationScope $isolationScope, callable $capture): ?EventId
+    private static function captureWithScope(ClientInterface $client, IsolationScope $isolationScope, callable $capture, bool $storeLastEventId = true): ?EventId
     {
         if ($client instanceof NoOpClient) {
             return null;
         }
 
         $eventId = $capture($client, $isolationScope);
-        SentrySdk::getCurrentRuntimeContext()->setLastEventId($eventId);
+
+        if ($storeLastEventId && $eventId !== null) {
+            SentrySdk::getCurrentRuntimeContext()->setLastEventId($eventId);
+        }
 
         return $eventId;
     }

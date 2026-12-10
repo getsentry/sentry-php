@@ -121,7 +121,7 @@ function getIsolationScope(): IsolationScope
 }
 
 /**
- * Returns the ID of the last event captured in the current runtime context.
+ * Returns the ID of the last error or message event captured in the current runtime context.
  */
 function getLastEventId(): ?EventId
 {

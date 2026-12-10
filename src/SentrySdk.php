@@ -117,6 +117,9 @@ final class SentrySdk
         return self::getCurrentRuntimeContext()->getIsolationScope();
     }
 
+    /**
+     * Returns the ID of the last error or message event captured in the current runtime context.
+     */
     public static function getLastEventId(): ?EventId
     {
         return self::getCurrentRuntimeContext()->getLastEventId();

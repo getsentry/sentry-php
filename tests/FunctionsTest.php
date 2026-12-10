@@ -262,11 +262,12 @@ final class FunctionsTest extends TestCase
         ];
     }
 
-    public function testCaptureMessageClearsLastEventIdWhenClientReturnsNull(): void
+    public function testCaptureMessageDoesNotClearLastEventIdWhenClientReturnsNull(): void
     {
+        $previousEventId = EventId::generate();
         $client = $this->createMock(ClientInterface::class);
         $scope = $this->setClientAndIsolationScope($client);
-        SentrySdk::getCurrentRuntimeContext()->setLastEventId(EventId::generate());
+        SentrySdk::getCurrentRuntimeContext()->setLastEventId($previousEventId);
 
         $client->expects($this->once())
             ->method('captureMessage')
@@ -274,15 +275,16 @@ final class FunctionsTest extends TestCase
             ->willReturn(null);
 
         $this->assertNull(captureMessage('foo'));
-        $this->assertNull(SentrySdk::getLastEventId());
+        $this->assertSame($previousEventId, SentrySdk::getLastEventId());
     }
 
-    public function testCaptureExceptionClearsLastEventIdWhenClientReturnsNull(): void
+    public function testCaptureExceptionDoesNotClearLastEventIdWhenClientReturnsNull(): void
     {
+        $previousEventId = EventId::generate();
         $exception = new \RuntimeException('foo');
         $client = $this->createMock(ClientInterface::class);
         $scope = $this->setClientAndIsolationScope($client);
-        SentrySdk::getCurrentRuntimeContext()->setLastEventId(EventId::generate());
+        SentrySdk::getCurrentRuntimeContext()->setLastEventId($previousEventId);
 
         $client->expects($this->once())
             ->method('captureException')
@@ -290,15 +292,16 @@ final class FunctionsTest extends TestCase
             ->willReturn(null);
 
         $this->assertNull(captureException($exception));
-        $this->assertNull(SentrySdk::getLastEventId());
+        $this->assertSame($previousEventId, SentrySdk::getLastEventId());
     }
 
-    public function testCaptureEventClearsLastEventIdWhenClientReturnsNull(): void
+    public function testCaptureEventDoesNotClearLastEventIdWhenClientReturnsNull(): void
     {
+        $previousEventId = EventId::generate();
         $event = Event::createEvent();
         $client = $this->createMock(ClientInterface::class);
         $scope = $this->setClientAndIsolationScope($client);
-        SentrySdk::getCurrentRuntimeContext()->setLastEventId(EventId::generate());
+        SentrySdk::getCurrentRuntimeContext()->setLastEventId($previousEventId);
 
         $client->expects($this->once())
             ->method('captureEvent')
@@ -306,14 +309,15 @@ final class FunctionsTest extends TestCase
             ->willReturn(null);
 
         $this->assertNull(captureEvent($event));
-        $this->assertNull(SentrySdk::getLastEventId());
+        $this->assertSame($previousEventId, SentrySdk::getLastEventId());
     }
 
-    public function testCaptureLastErrorClearsLastEventIdWhenClientReturnsNull(): void
+    public function testCaptureLastErrorDoesNotClearLastEventIdWhenClientReturnsNull(): void
     {
+        $previousEventId = EventId::generate();
         $client = $this->createMock(ClientInterface::class);
         $scope = $this->setClientAndIsolationScope($client);
-        SentrySdk::getCurrentRuntimeContext()->setLastEventId(EventId::generate());
+        SentrySdk::getCurrentRuntimeContext()->setLastEventId($previousEventId);
 
         $client->expects($this->once())
             ->method('captureLastError')
@@ -321,7 +325,7 @@ final class FunctionsTest extends TestCase
             ->willReturn(null);
 
         $this->assertNull(captureLastError());
-        $this->assertNull(SentrySdk::getLastEventId());
+        $this->assertSame($previousEventId, SentrySdk::getLastEventId());
     }
 
     public function testCaptureExceptionInsideWithIsolationScopeUpdatesLastEventId(): void
@@ -347,6 +351,7 @@ final class FunctionsTest extends TestCase
     public function testCaptureCheckIn(): void
     {
         $checkInId = SentryUid::generate();
+        $previousEventId = EventId::generate();
         $eventId = EventId::generate();
         $monitorConfig = new MonitorConfig(
             MonitorSchedule::crontab('*/5 * * * *'),
@@ -357,6 +362,7 @@ final class FunctionsTest extends TestCase
 
         $client = $this->createMock(ClientInterface::class);
         $scope = $this->setClientAndIsolationScope($client);
+        SentrySdk::getCurrentRuntimeContext()->setLastEventId($previousEventId);
 
         $client->expects($this->once())
             ->method('getOptions')
@@ -387,7 +393,7 @@ final class FunctionsTest extends TestCase
             $monitorConfig,
             $checkInId
         ));
-        $this->assertSame($eventId, SentrySdk::getLastEventId());
+        $this->assertSame($previousEventId, SentrySdk::getLastEventId());
     }
 
     public function testCaptureCheckInReturnsNullForNoOpClient(): void

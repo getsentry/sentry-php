@@ -156,7 +156,7 @@ The other Hub methods have the following replacements:
 
 - **`getIntegration()`** - Use `SentrySdk::getClient()->getIntegration()` instead
 
-- **`getLastEventId()`** - Use `SentrySdk::getLastEventId()` or `\Sentry\getLastEventId()` instead
+- **`getLastEventId()`** - Use `SentrySdk::getLastEventId()` or `\Sentry\getLastEventId()` instead. It now only tracks error and message events (`EventType::event()`) and is no longer overwritten by transactions, check-ins, other event types, or dropped events
 
 - **`pushScope()`** and **`popScope()`** - Use `SentrySdk::pushIsolationScope()` / `\Sentry\pushIsolationScope()` and `SentrySdk::popIsolationScope()` / `\Sentry\popIsolationScope()` instead
 
