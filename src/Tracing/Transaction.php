@@ -198,10 +198,8 @@ final class Transaction extends Span
         $event->setSdkMetadata('dynamic_sampling_context', $this->getDynamicSamplingContext());
         $event->setSdkMetadata('transaction_metadata', $this->getMetadata());
 
-        $profilerId = $this->data['profiler_id'] ?? null;
-
-        if (\is_string($profilerId)) {
-            $event->setContext('profile', ['profiler_id' => $profilerId]);
+        if (isset($this->data['profiler_id']) && \is_string($this->data['profiler_id'])) {
+            $event->setContext('profile', ['profiler_id' => $this->data['profiler_id']]);
         }
 
         if ($profile !== null) {
