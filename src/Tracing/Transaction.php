@@ -8,12 +8,14 @@ use Sentry\ClientReport\ClientReportAggregator;
 use Sentry\ClientReport\Reason;
 use Sentry\Event;
 use Sentry\EventId;
+use Sentry\Options;
 use Sentry\Profiling\Profile;
 use Sentry\Profiling\Profiler;
 use Sentry\Profiling\ProfilerInterface;
 use Sentry\Profiling\Profiles;
 use Sentry\SentrySdk;
-use Sentry\State\HubInterface;
+use Sentry\State\EventRecorder;
+use Sentry\State\IsolationScope;
 use Sentry\Transport\DataCategory;
 
 /**
@@ -22,14 +24,14 @@ use Sentry\Transport\DataCategory;
 final class Transaction extends Span
 {
     /**
-     * @var HubInterface The hub instance
-     */
-    private $hub;
-
-    /**
      * @var string Name of the transaction
      */
     private $name;
+
+    /**
+     * @var IsolationScope
+     */
+    private $scope;
 
     /**
      * @var TransactionMetadata
@@ -45,16 +47,15 @@ final class Transaction extends Span
      * Span constructor.
      *
      * @param TransactionContext $context The context to create the transaction with
-     * @param HubInterface|null  $hub     Instance of a hub to flush the transaction
      *
      * @internal
      */
-    public function __construct(TransactionContext $context, ?HubInterface $hub = null)
+    public function __construct(TransactionContext $context, ?IsolationScope $scope = null)
     {
         parent::__construct($context);
 
-        $this->hub = $hub ?? SentrySdk::getCurrentHub();
         $this->name = $context->getName();
+        $this->scope = $scope ?? SentrySdk::getIsolationScope();
         $this->metadata = $context->getMetadata();
         $this->transaction = $this;
     }
@@ -98,7 +99,7 @@ final class Transaction extends Span
             return $this->metadata->getDynamicSamplingContext();
         }
 
-        $samplingContext = DynamicSamplingContext::fromTransaction($this, $this->hub);
+        $samplingContext = DynamicSamplingContext::fromTransaction($this, SentrySdk::getClient($this->scope));
         $this->getMetadata()->setDynamicSamplingContext($samplingContext);
 
         return $samplingContext;
@@ -120,13 +121,12 @@ final class Transaction extends Span
         return $this;
     }
 
-    public function initProfiler(): ProfilerInterface
+    public function initProfiler(?Options $options = null): ProfilerInterface
     {
         if ($this->profiler === null) {
-            $client = $this->hub->getClient();
-            $options = $client !== null ? $client->getOptions() : null;
+            $options = $options ?? SentrySdk::getClient($this->scope)->getOptions();
 
-            if ($options !== null && ($factory = $options->getProfilerFactory()) !== null) {
+            if (($factory = $options->getProfilerFactory()) !== null) {
                 $this->profiler = $factory($options);
             } else {
                 $this->profiler = new Profiler($options);
@@ -169,10 +169,8 @@ final class Transaction extends Span
         }
 
         if ($this->sampled !== true) {
-            $client = $this->hub->getClient();
-
             // Unsampled transactions have no span recorder, so only the span of the transaction itself is dropped
-            if ($client !== null && $client->getOptions()->isTracingEnabled()) {
+            if (SentrySdk::getClient($this->scope)->getOptions()->isTracingEnabled()) {
                 ClientReportAggregator::getInstance()->add(DataCategory::transaction(), Reason::sampleRate(), 1);
                 ClientReportAggregator::getInstance()->add(DataCategory::span(), Reason::sampleRate(), 1);
             }
@@ -208,7 +206,7 @@ final class Transaction extends Span
             $event->setSdkMetadata('profile', $profile);
         }
 
-        return $this->hub->captureEvent($event);
+        return EventRecorder::captureEvent($event, null, $this->scope);
     }
 
     private function finishProfiler(ProfilerInterface $profiler): ?Profile
@@ -222,10 +220,7 @@ final class Transaction extends Span
                 throw $exception;
             }
 
-            $client = $this->hub->getClient();
-            if ($client !== null) {
-                $client->getOptions()->getLoggerOrNullLogger()->error(\sprintf('Failed to stop the profiler. Reason: "%s".', $exception->getMessage()), ['exception' => $exception]);
-            }
+            SentrySdk::getClient($this->scope)->getOptions()->getLoggerOrNullLogger()->error(\sprintf('Failed to stop the profiler. Reason: "%s".', $exception->getMessage()), ['exception' => $exception]);
 
             return null;
         }

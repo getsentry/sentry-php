@@ -10,7 +10,7 @@ namespace Sentry;
  *
  * @author Stefano Arlandini <sarlandini@alice.it>
  */
-final class EventType implements \Stringable
+final class EventType
 {
     /**
      * @var string The value of the enum instance
@@ -90,6 +90,20 @@ final class EventType implements \Stringable
                 return false;
             default:
                 return true;
+        }
+    }
+
+    /**
+     * Specifies whether event processors should run for this type of event.
+     */
+    public function requiresEventProcessors(): bool
+    {
+        switch ($this) {
+            case self::event():
+            case self::transaction():
+                return true;
+            default:
+                return false;
         }
     }
 

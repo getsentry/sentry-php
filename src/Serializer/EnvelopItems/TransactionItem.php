@@ -8,7 +8,7 @@ use Sentry\Attributes\Attribute;
 use Sentry\Attributes\AttributeBag;
 use Sentry\Event;
 use Sentry\EventType;
-use Sentry\Serializer\Traits\BreadcrumbSeralizerTrait;
+use Sentry\Serializer\Traits\BreadcrumbSerializerTrait;
 use Sentry\Tracing\Span;
 use Sentry\Tracing\SpanStatus;
 use Sentry\Tracing\TransactionMetadata;
@@ -27,7 +27,7 @@ use Sentry\Util\JSON;
  */
 class TransactionItem implements EnvelopeItemInterface
 {
-    use BreadcrumbSeralizerTrait;
+    use BreadcrumbSerializerTrait;
 
     public static function toEnvelopeItem(Event $event): string
     {
@@ -100,7 +100,6 @@ class TransactionItem implements EnvelopeItemInterface
                 'username' => $user->getUsername(),
                 'email' => $user->getEmail(),
                 'ip_address' => $user->getIpAddress(),
-                'segment' => $user->getSegment(),
             ]);
         }
 

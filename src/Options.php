@@ -60,19 +60,9 @@ final class Options
 
         $this->configureOptions($this->resolver);
 
-        // Migrate `strict_trace_propagation` over to `strict_trace_continuation` if not set.
-        // If both are set, then `strict_trace_continuation` will take precedence.
-        if (isset($options['strict_trace_propagation']) && !isset($options['strict_trace_continuation'])) {
-            $options['strict_trace_continuation'] = $options['strict_trace_propagation'];
-        }
-
         // Make the logger available to normalizers of nested options such as `data_collection` while resolving
         $this->options = ['logger' => $this->getLoggerOrNullLogger($options)];
         $this->options = $this->resolver->resolve($options, $this->getLoggerOrNullLogger($options));
-
-        if ($this->options['enable_tracing'] === true && $this->options['traces_sample_rate'] === null) {
-            $this->options = array_merge($this->options, ['traces_sample_rate' => 1]);
-        }
     }
 
     /**
@@ -127,59 +117,6 @@ final class Options
     }
 
     /**
-     * Sets if tracing should be enabled or not. If null tracesSampleRate takes
-     * precedence.
-     *
-     * @param bool|null $enableTracing Boolean if tracing should be enabled or not
-     *
-     * @deprecated since version 4.7. To be removed in version 5.0
-     */
-    public function setEnableTracing(?bool $enableTracing): self
-    {
-        return $this->updateOptions(['enable_tracing' => $enableTracing]);
-    }
-
-    /**
-     * Gets if tracing is enabled or not.
-     *
-     * @return bool|null If the option `enable_tracing` is set or not
-     *
-     * @deprecated since version 4.7. To be removed in version 5.0
-     */
-    public function getEnableTracing(): ?bool
-    {
-        return $this->options['enable_tracing'];
-    }
-
-    /**
-     * Sets if logs should be enabled or not.
-     *
-     * This option no longer gates the manual logging API or logging integrations.
-     * To implement a kill switch, use a `before_send_log` callback that returns `null`.
-     *
-     * @param bool|null $enableLogs Boolean if logs should be enabled or not
-     *
-     * @deprecated since version 4.31. To be removed in version 5.0
-     */
-    public function setEnableLogs(?bool $enableLogs): self
-    {
-        return $this->updateOptions(['enable_logs' => $enableLogs]);
-    }
-
-    /**
-     * Gets if logs is enabled or not.
-     *
-     * This option no longer gates the manual logging API or logging integrations.
-     * To implement a kill switch, use a `before_send_log` callback that returns `null`.
-     *
-     * @deprecated since version 4.31. To be removed in version 5.0
-     */
-    public function getEnableLogs(): bool
-    {
-        return $this->options['enable_logs'] ?? false;
-    }
-
-    /**
      * Gets the number of buffered logs that trigger an immediate flush.
      */
     public function getLogFlushThreshold(): ?int
@@ -221,37 +158,6 @@ final class Options
     public function setMetricFlushThreshold(?int $metricFlushThreshold): self
     {
         return $this->updateOptions(['metric_flush_threshold' => $metricFlushThreshold]);
-    }
-
-    /**
-     * Sets if metrics should be enabled or not.
-     *
-     * This option no longer gates the manual metrics API or metrics integrations.
-     * To implement a kill switch, use a `before_send_metric` callback that returns `null`.
-     *
-     * @deprecated since version 4.31. To be removed in version 5.0
-     */
-    public function setEnableMetrics(bool $enableMetrics): self
-    {
-        return $this->updateOptions(['enable_metrics' => $enableMetrics]);
-    }
-
-    /**
-     * Returns whether metrics are enabled or not.
-     *
-     * This option no longer gates the manual metrics API or metrics integrations.
-     * To implement a kill switch, use a `before_send_metric` callback that returns `null`.
-     *
-     * @deprecated since version 4.31. To be removed in version 5.0
-     */
-    public function getEnableMetrics(): bool
-    {
-        /**
-         * @var bool $enableMetrics
-         */
-        $enableMetrics = $this->options['enable_metrics'] ?? true;
-
-        return $enableMetrics;
     }
 
     /**
@@ -391,14 +297,10 @@ final class Options
     /**
      * Gets whether tracing is enabled or not. The feature is enabled when at
      * least one of the `traces_sample_rate` and `traces_sampler` options is
-     * set and `enable_tracing` is set and not false.
+     * set.
      */
     public function isTracingEnabled(): bool
     {
-        if ($this->getEnableTracing() !== null && $this->getEnableTracing() === false) {
-            return false;
-        }
-
         return $this->getTracesSampleRate() !== null || $this->getTracesSampler() !== null;
     }
 
@@ -421,60 +323,20 @@ final class Options
     }
 
     /**
-     * Gets whether a metric has their code location attached.
-     *
-     * @deprecated Metrics are no longer supported. Metrics API is a no-op and will be removed in 5.x.
+     * Gets the data collection options.
      */
-    public function shouldAttachMetricCodeLocations(): bool
+    public function getDataCollection(): DataCollectionOptions
     {
-        return $this->options['attach_metric_code_locations'];
-    }
-
-    /**
-     * Sets whether a metric will have their code location attached.
-     *
-     * @deprecated Metrics are no longer supported. Metrics API is a no-op and will be removed in 5.x.
-     */
-    public function setAttachMetricCodeLocations(bool $enable): self
-    {
-        return $this->updateOptions(['attach_metric_code_locations' => $enable]);
-    }
-
-    /**
-     * Gets the number of lines of code context to capture, or null if none.
-     */
-    public function getContextLines(): ?int
-    {
-        return $this->options['context_lines'];
-    }
-
-    /**
-     * Sets the number of lines of code context to capture, or null if none.
-     *
-     * @param int|null $contextLines The number of lines of code
-     */
-    public function setContextLines(?int $contextLines): self
-    {
-        return $this->updateOptions(['context_lines' => $contextLines]);
-    }
-
-    /**
-     * Gets the data collection options. `null` means the legacy options such as
-     * `send_default_pii` are used instead.
-     */
-    public function getDataCollection(): ?DataCollectionOptions
-    {
-        /** @var DataCollectionOptions|null $dataCollection */
+        /** @var DataCollectionOptions $dataCollection */
         $dataCollection = $this->options['data_collection'];
 
         return $dataCollection;
     }
 
     /**
-     * Sets the data collection options. Any value other than `null` opts into the
-     * data collection options and ignores the legacy options such as `send_default_pii`.
+     * Sets the data collection options.
      *
-     * @param DataCollectionOptions|array<string, mixed>|null $dataCollection
+     * @param DataCollectionOptions|array<string, mixed> $dataCollection
      */
     public function setDataCollection($dataCollection): self
     {
@@ -593,17 +455,7 @@ final class Options
             return $this->options['spotlight'];
         }
 
-        return $this->options['spotlight_url'];
-    }
-
-    /**
-     * @return $this
-     *
-     * @deprecated since version 4.11. To be removed in 5.x. You may use `enableSpotlight` instead.
-     */
-    public function setSpotlightUrl(string $url): self
-    {
-        return $this->updateOptions(['spotlight_url' => $url]);
+        return 'http://localhost:8969/stream';
     }
 
     /**
@@ -832,27 +684,14 @@ final class Options
     }
 
     /**
-     * Gets a callback that will be invoked before metrics are sent to the server.
-     * If `null` is returned it won't be sent.
-     *
-     * @phpstan-return callable(Event, ?EventHint): ?Event
-     *
-     * @deprecated Metrics are no longer supported. Metrics API is a no-op and will be removed in 5.x.
-     */
-    public function getBeforeSendMetricsCallback(): callable
-    {
-        return $this->options['before_send_metrics'];
-    }
-
-    /**
      * Gets a callback that will be invoked before a metric is added.
      * Returning `null` means that the metric will be discarded.
+     *
+     * @phpstan-return callable(Metric): ?Metric
      */
     public function getBeforeSendMetricCallback(): callable
     {
-        /**
-         * @var callable $callback
-         */
+        /** @var callable(Metric): ?Metric $callback */
         $callback = $this->options['before_send_metric'];
 
         return $callback;
@@ -862,26 +701,15 @@ final class Options
      * Sets a new callback that is invoked before metrics are sent.
      * Returning `null` means that the metric will be discarded.
      *
+     * @param callable $callback The callable
+     *
+     * @phpstan-param callable(Metric): ?Metric $callback
+     *
      * @return $this
      */
     public function setBeforeSendMetricCallback(callable $callback): self
     {
         return $this->updateOptions(['before_send_metric' => $callback]);
-    }
-
-    /**
-     * Sets a callable to be called to decide whether metrics should
-     * be send or not.
-     *
-     * @param callable $callback The callable
-     *
-     * @phpstan-param callable(Event, ?EventHint): ?Event $callback
-     *
-     * @deprecated Metrics are no longer supported. Metrics API is a no-op and will be removed in 5.x.
-     */
-    public function setBeforeSendMetricsCallback(callable $callback): self
-    {
-        return $this->updateOptions(['before_send_metrics' => $callback]);
     }
 
     /**
@@ -923,26 +751,6 @@ final class Options
     public function enableStrictTraceContinuation(bool $strictTraceContinuation): self
     {
         return $this->updateOptions(['strict_trace_continuation' => $strictTraceContinuation]);
-    }
-
-    /**
-     * Returns whether strict trace propagation is enabled or not.
-     *
-     * @deprecated since version 4.21. To be removed in version 5.0. Use `isStrictTraceContinuationEnabled` instead.
-     */
-    public function isStrictTracePropagationEnabled(): bool
-    {
-        return $this->isStrictTraceContinuationEnabled();
-    }
-
-    /**
-     * Sets if strict trace propagation should be enabled or not.
-     *
-     * @deprecated since version 4.21. To be removed in version 5.0. Use `enableStrictTraceContinuation` instead.
-     */
-    public function enableStrictTracePropagation(bool $strictTracePropagation): self
-    {
-        return $this->enableStrictTraceContinuation($strictTracePropagation);
     }
 
     /**
@@ -1070,24 +878,6 @@ final class Options
     }
 
     /**
-     * Should default PII be sent by default.
-     */
-    public function shouldSendDefaultPii(): bool
-    {
-        return $this->options['send_default_pii'];
-    }
-
-    /**
-     * Sets if default PII should be sent with every event (if possible).
-     *
-     * @param bool $enable Flag indicating if default PII will be sent
-     */
-    public function setSendDefaultPii(bool $enable): self
-    {
-        return $this->updateOptions(['send_default_pii' => $enable]);
-    }
-
-    /**
      * Returns whether the SDK should record and send client reports about discarded telemetry.
      */
     public function shouldSendClientReports(): bool
@@ -1124,19 +914,25 @@ final class Options
     }
 
     /**
-     * Gets the max length for values in the event payload.
+     * Gets the max length for values in the event payload,
+     * or null if there is no limit.
      */
-    public function getMaxValueLength(): int
+    public function getMaxValueLength(): ?int
     {
-        return $this->options['max_value_length'];
+        /**
+         * @var int|null $maxValueLength
+         */
+        $maxValueLength = $this->options['max_value_length'];
+
+        return $maxValueLength;
     }
 
     /**
      * Sets the max length for specific values in the event payload.
      *
-     * @param int $maxValueLength The number of characters after which the values containing text will be truncated
+     * @param int|null $maxValueLength The number of characters after which the values containing text will be truncated, or null for no limit
      */
-    public function setMaxValueLength(int $maxValueLength): self
+    public function setMaxValueLength(?int $maxValueLength): self
     {
         return $this->updateOptions(['max_value_length' => $maxValueLength]);
     }
@@ -1400,10 +1196,7 @@ final class Options
     {
         $resolver->setAllowedTypes('prefixes', 'string[]');
         $resolver->setAllowedTypes('sample_rate', ['int', 'float']);
-        $resolver->setAllowedTypes('enable_tracing', ['null', 'bool']);
-        $resolver->setAllowedTypes('enable_logs', 'bool');
         $resolver->setAllowedTypes('log_flush_threshold', ['null', 'int']);
-        $resolver->setAllowedTypes('enable_metrics', 'bool');
         $resolver->setAllowedTypes('metric_flush_threshold', ['null', 'int']);
         $resolver->setAllowedTypes('traces_sample_rate', ['null', 'int', 'float']);
         $resolver->setAllowedTypes('traces_sampler', ['null', 'callable']);
@@ -1413,20 +1206,18 @@ final class Options
         $resolver->setAllowedTypes('profile_lifecycle', 'string');
         $resolver->setAllowedTypes('profiler_factory', ['null', 'callable']);
         $resolver->setAllowedTypes('attach_stacktrace', 'bool');
-        $resolver->setAllowedTypes('attach_metric_code_locations', 'bool');
-        $resolver->setAllowedTypes('context_lines', ['null', 'int']);
         $resolver->setAllowedTypes('environment', ['null', 'string']);
         $resolver->setAllowedTypes('in_app_exclude', 'string[]');
         $resolver->setAllowedTypes('in_app_include', 'string[]');
         $resolver->setAllowedTypes('logger', ['null', LoggerInterface::class]);
         $resolver->setAllowedTypes('spotlight', ['bool', 'string', 'null']);
-        $resolver->setAllowedTypes('spotlight_url', 'string');
         $resolver->setAllowedTypes('release', ['null', 'string']);
         $resolver->setAllowedTypes('dsn', ['null', 'string', 'bool', Dsn::class]);
         $resolver->setAllowedTypes('org_id', ['null', 'int']);
         $resolver->setAllowedTypes('server_name', 'string');
         $resolver->setAllowedTypes('before_send', ['callable']);
         $resolver->setAllowedTypes('before_send_transaction', ['callable']);
+        $resolver->setAllowedTypes('before_send_check_in', ['callable']);
         $resolver->setAllowedTypes('before_send_log', 'callable');
         $resolver->setAllowedTypes('before_send_metric', ['callable']);
         $resolver->setAllowedTypes('ignore_exceptions', 'string[]');
@@ -1434,16 +1225,14 @@ final class Options
         $resolver->setAllowedTypes('trace_ignore_status_codes', 'array');
         $resolver->setAllowedTypes('trace_propagation_targets', ['null', 'string[]']);
         $resolver->setAllowedTypes('strict_trace_continuation', 'bool');
-        $resolver->setAllowedTypes('strict_trace_propagation', 'bool');
         $resolver->setAllowedTypes('tags', 'string[]');
         $resolver->setAllowedTypes('error_types', ['null', 'int']);
         $resolver->setAllowedTypes('max_breadcrumbs', 'int');
         $resolver->setAllowedTypes('before_breadcrumb', ['callable']);
         $resolver->setAllowedTypes('integrations', ['Sentry\\Integration\\IntegrationInterface[]', 'callable']);
-        $resolver->setAllowedTypes('send_default_pii', 'bool');
         $resolver->setAllowedTypes('send_client_reports', 'bool');
         $resolver->setAllowedTypes('default_integrations', 'bool');
-        $resolver->setAllowedTypes('max_value_length', 'int');
+        $resolver->setAllowedTypes('max_value_length', ['null', 'int']);
         $resolver->setAllowedTypes('max_breadth', ['null', 'int']);
         $resolver->setAllowedTypes('transport', ['null', TransportInterface::class]);
         $resolver->setAllowedTypes('http_client', ['null', HttpClientInterface::class]);
@@ -1458,15 +1247,15 @@ final class Options
         $resolver->setAllowedTypes('capture_silenced_errors', 'bool');
         $resolver->setAllowedTypes('max_request_body_size', 'string');
         $resolver->setAllowedTypes('class_serializers', 'array');
-        $resolver->setAllowedTypes('data_collection', ['null', 'array', DataCollectionOptions::class]);
+        $resolver->setAllowedTypes('data_collection', ['array', DataCollectionOptions::class]);
 
-        $resolver->setAllowedValues('max_request_body_size', ['none', 'never', 'small', 'medium', 'always']);
+        $resolver->setAllowedValues('max_request_body_size', ['never', 'small', 'medium', 'always']);
         $resolver->setAllowedValues('profile_lifecycle', ['manual', 'trace']);
         $resolver->setAllowedValues('dsn', \Closure::fromCallable([$this, 'validateDsnOption']));
         $resolver->setAllowedValues('max_breadcrumbs', \Closure::fromCallable([$this, 'validateMaxBreadcrumbsOptions']));
         $resolver->setAllowedValues('class_serializers', \Closure::fromCallable([$this, 'validateClassSerializersOption']));
         $resolver->setAllowedValues('trace_ignore_status_codes', \Closure::fromCallable([$this, 'validateTraceIgnoreStatusCodesOption']));
-        $resolver->setAllowedValues('context_lines', \Closure::fromCallable([$this, 'validateContextLinesOption']));
+        $resolver->setAllowedValues('max_value_length', \Closure::fromCallable([$this, 'validateMaxValueLengthOption']));
         $resolver->setAllowedValues('max_breadth', \Closure::fromCallable([$this, 'validateMaxBreadthOption']));
         $resolver->setAllowedValues('log_flush_threshold', \Closure::fromCallable([$this, 'validateLogFlushThresholdOption']));
         $resolver->setAllowedValues('metric_flush_threshold', \Closure::fromCallable([$this, 'validateMetricFlushThresholdOption']));
@@ -1478,7 +1267,6 @@ final class Options
             return array_map([$this, 'normalizeAbsolutePath'], $value);
         });
 
-        $resolver->setNormalizer('spotlight_url', \Closure::fromCallable([$this, 'normalizeSpotlightUrl']));
         $resolver->setNormalizer('spotlight', \Closure::fromCallable([$this, 'normalizeBooleanOrUrl']));
 
         $resolver->setNormalizer('in_app_exclude', function (array $value) {
@@ -1494,10 +1282,7 @@ final class Options
             'default_integrations' => true,
             'prefixes' => array_filter(explode(\PATH_SEPARATOR, get_include_path() ?: '')),
             'sample_rate' => 1,
-            'enable_tracing' => null,
-            'enable_logs' => false,
             'log_flush_threshold' => null,
-            'enable_metrics' => true,
             'metric_flush_threshold' => null,
             'traces_sample_rate' => null,
             'traces_sampler' => null,
@@ -1507,25 +1292,16 @@ final class Options
             'profile_lifecycle' => 'manual',
             'profiler_factory' => null,
             'attach_stacktrace' => false,
-            /**
-             * @deprecated Metrics are no longer supported. Metrics API is a no-op and will be removed in 5.x.
-             */
-            'attach_metric_code_locations' => false,
-            'context_lines' => 5,
             'environment' => $_SERVER['SENTRY_ENVIRONMENT'] ?? null,
             'logger' => null,
             'spotlight' => $_SERVER['SENTRY_SPOTLIGHT'] ?? null,
-            /**
-             * @deprecated since version 4.11. To be removed in 5.0. You may use `spotlight` instead.
-             */
-            'spotlight_url' => 'http://localhost:8969',
             'release' => $_SERVER['SENTRY_RELEASE'] ?? $_SERVER['AWS_LAMBDA_FUNCTION_VERSION'] ?? null,
             'dsn' => $_SERVER['SENTRY_DSN'] ?? null,
             'org_id' => null,
             'server_name' => gethostname(),
             'ignore_exceptions' => [],
             'ignore_transactions' => [],
-            'trace_ignore_status_codes' => [],
+            'trace_ignore_status_codes' => [301, [305, 399], [401, 404]],
             'before_send' => static function (Event $event): Event {
                 return $event;
             },
@@ -1538,19 +1314,11 @@ final class Options
             'before_send_log' => static function (Log $log): Log {
                 return $log;
             },
-            /**
-             * @deprecated Metrics are no longer supported. Metrics API is a no-op and will be removed in 5.x.
-             * Use `before_send_metric` instead.
-             */
-            'before_send_metrics' => static function (Event $metrics): ?Event {
-                return null;
-            },
             'before_send_metric' => static function (Metric $metric): Metric {
                 return $metric;
             },
             'trace_propagation_targets' => null,
             'strict_trace_continuation' => false,
-            'strict_trace_propagation' => false,
             'tags' => [],
             'error_types' => null,
             'max_breadcrumbs' => self::DEFAULT_MAX_BREADCRUMBS,
@@ -1559,9 +1327,8 @@ final class Options
             },
             'in_app_exclude' => [],
             'in_app_include' => [],
-            'send_default_pii' => false,
             'send_client_reports' => false,
-            'max_value_length' => 1024,
+            'max_value_length' => null,
             'max_breadth' => null,
             'transport' => null,
             'http_client' => null,
@@ -1576,7 +1343,7 @@ final class Options
             'capture_silenced_errors' => false,
             'max_request_body_size' => 'medium',
             'class_serializers' => [],
-            'data_collection' => null,
+            'data_collection' => [],
         ]);
     }
 
@@ -1615,23 +1382,29 @@ final class Options
     }
 
     /**
-     * Normalizes the spotlight URL by removing the `/stream` at the end if present.
+     * Adds `/stream` to a URL that is only the address of the Spotlight server, any other URL is used as it is.
      */
     private function normalizeSpotlightUrl(string $url): string
     {
-        if (substr_compare($url, '/stream', -7, 7) === 0) {
-            return substr($url, 0, -7);
+        $parts = parse_url($url);
+
+        if ($parts === false || isset($parts['query']) || isset($parts['fragment'])) {
+            return $url;
+        }
+
+        if (\in_array($parts['path'] ?? '', ['', '/'], true)) {
+            return rtrim($url, '/') . '/stream';
         }
 
         return $url;
     }
 
     /**
-     * @param array<string, mixed>|DataCollectionOptions|null $value
+     * @param array<string, mixed>|DataCollectionOptions $value
      */
-    private function normalizeDataCollectionOption($value): ?DataCollectionOptions
+    private function normalizeDataCollectionOption($value): DataCollectionOptions
     {
-        if ($value === null || $value instanceof DataCollectionOptions) {
+        if ($value instanceof DataCollectionOptions) {
             return $value;
         }
 
@@ -1766,13 +1539,13 @@ final class Options
     }
 
     /**
-     * Validates that the value passed to the "context_lines" option is valid.
+     * Validates that the value passed to the "max_value_length" option is valid.
      *
-     * @param int|null $contextLines The value to validate
+     * @param int|null $maxValueLength The value to validate
      */
-    private function validateContextLinesOption(?int $contextLines): bool
+    private function validateMaxValueLengthOption(?int $maxValueLength): bool
     {
-        return $contextLines === null || $contextLines >= 0;
+        return $maxValueLength === null || $maxValueLength > 0;
     }
 
     /**

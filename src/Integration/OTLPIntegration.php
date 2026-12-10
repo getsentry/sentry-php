@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Sentry\Integration;
 
 use Psr\Log\LoggerInterface;
-use Psr\Log\NullLogger;
 use Sentry\Client;
 use Sentry\Options;
 use Sentry\SentrySdk;
@@ -57,8 +56,7 @@ final class OTLPIntegration implements OptionAwareIntegrationInterface
         }
 
         Scope::registerExternalPropagationContext(static function (): ?array {
-            $currentHub = SentrySdk::getCurrentHub();
-            $integration = $currentHub->getIntegration(self::class);
+            $integration = SentrySdk::getClient()->getIntegration(self::class);
 
             if (!$integration instanceof self) {
                 return null;
@@ -194,13 +192,6 @@ final class OTLPIntegration implements OptionAwareIntegrationInterface
             return $this->options->getLoggerOrNullLogger();
         }
 
-        $currentHub = SentrySdk::getCurrentHub();
-        $client = $currentHub->getClient();
-
-        if ($client !== null) {
-            return $client->getOptions()->getLoggerOrNullLogger();
-        }
-
-        return new NullLogger();
+        return SentrySdk::getClient()->getOptions()->getLoggerOrNullLogger();
     }
 }

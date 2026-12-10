@@ -45,13 +45,12 @@ final class ProfilerTest extends TestCase
     {
         StubTransport::$events = [];
 
-        $hub = SentrySdk::init();
-        $hub->bindClient(new Client(new Options([
+        SentrySdk::init(new Client(new Options([
             'traces_sample_rate' => 1.0,
             'profiles_sample_rate' => 1.0,
         ]), StubTransport::getInstance()));
 
-        $transaction = new Transaction(TransactionContext::make()->setSampled(true), $hub);
+        $transaction = new Transaction(TransactionContext::make()->setSampled(true));
         $transaction->initSpanRecorder();
 
         $profiler = $transaction->initProfiler();

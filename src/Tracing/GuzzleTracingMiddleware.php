@@ -11,13 +11,14 @@ use GuzzleHttp\Psr7\Uri;
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
 use Sentry\Breadcrumb;
-use Sentry\DataCollection\DataCollectionPolicy;
+use Sentry\ClientInterface;
 use Sentry\DataCollection\HttpMessageType;
 use Sentry\DataCollection\HttpSpanDataCollector;
 use Sentry\DataCollection\HttpUrlCollector;
-use Sentry\Options;
+use Sentry\NoOpClient;
 use Sentry\SentrySdk;
-use Sentry\State\HubInterface;
+use Sentry\State\BreadcrumbRecorder;
+use Sentry\State\IsolationScope;
 
 use function Sentry\getBaggage;
 use function Sentry\getTraceparent;
@@ -27,13 +28,13 @@ use function Sentry\getTraceparent;
  */
 final class GuzzleTracingMiddleware
 {
-    public static function trace(?HubInterface $hub = null): \Closure
+    public static function trace(?IsolationScope $scope = null): \Closure
     {
-        return static function (callable $handler) use ($hub): \Closure {
-            return static function (RequestInterface $request, array $options) use ($hub, $handler) {
-                $hub = $hub ?? SentrySdk::getCurrentHub();
-                $client = $hub->getClient();
-                $parentSpan = $hub->getSpan();
+        return static function (callable $handler) use ($scope): \Closure {
+            return static function (RequestInterface $request, array $options) use ($handler, $scope) {
+                $scope = $scope ?? SentrySdk::getIsolationScope();
+                $client = SentrySdk::getClient($scope);
+                $parentSpan = $scope->getSpan();
                 $requestUri = $request->getUri();
 
                 $partialUri = Uri::fromParts([
@@ -43,14 +44,13 @@ final class GuzzleTracingMiddleware
                     'path' => $requestUri->getPath(),
                 ]);
 
-                $sdkOptions = $client !== null ? $client->getOptions() : null;
-                $policy = DataCollectionPolicy::fromOptions($sdkOptions);
+                $sdkOptions = $client->getOptions();
                 $spanAndBreadcrumbData = [
                     'http.request.method' => $request->getMethod(),
                     'http.request.body.size' => $request->getBody()->getSize(),
                 ];
 
-                $queryString = HttpUrlCollector::collectQueryString($policy, $requestUri->getQuery());
+                $queryString = HttpUrlCollector::collectQueryString($sdkOptions, $requestUri->getQuery());
                 if ($queryString !== null) {
                     $spanAndBreadcrumbData['http.query'] = $queryString;
                 }
@@ -59,7 +59,7 @@ final class GuzzleTracingMiddleware
                     $spanAndBreadcrumbData['http.fragment'] = $requestUri->getFragment();
                 }
 
-                $fullUrl = HttpUrlCollector::collect($policy, HttpMessageType::outgoingRequest(), $requestUri);
+                $fullUrl = HttpUrlCollector::collect($sdkOptions, $requestUri);
                 if ($fullUrl !== null) {
                     $spanAndBreadcrumbData['url.full'] = $fullUrl;
                 }
@@ -68,7 +68,7 @@ final class GuzzleTracingMiddleware
                 $childSpan = null;
 
                 if ($parentSpan !== null && $parentSpan->getSampled()) {
-                    $spanData = array_merge($spanAndBreadcrumbData, HttpSpanDataCollector::collectPsr7Request($policy, HttpMessageType::outgoingRequest(), $request));
+                    $spanData = array_merge($spanAndBreadcrumbData, HttpSpanDataCollector::collectPsr7Request($sdkOptions, HttpMessageType::outgoingRequest(), $request));
 
                     $spanContext = new SpanContext();
                     $spanContext->setOp('http.client');
@@ -78,25 +78,24 @@ final class GuzzleTracingMiddleware
 
                     $childSpan = $parentSpan->startChild($spanContext);
 
-                    $hub->setSpan($childSpan);
+                    $scope->setSpan($childSpan);
                 }
 
-                if (self::shouldAttachTracingHeaders($sdkOptions, $request)) {
-                    $traceParent = getTraceparent($hub);
+                if (self::shouldAttachTracingHeaders($client, $request)) {
+                    $traceParent = getTraceparent($scope);
                     if ($traceParent !== '') {
                         $request = $request->withHeader('sentry-trace', $traceParent);
                     }
 
-                    $baggage = getBaggage($hub);
+                    $baggage = getBaggage($scope);
                     if ($baggage !== '') {
                         $request = $request->withHeader('baggage', self::mergeBaggage($request->getHeaderLine('baggage'), $baggage));
                     }
                 }
 
-                $handlerPromiseCallback = static function ($responseOrException) use ($hub, $spanAndBreadcrumbData, $childSpan, $breadcrumbUrl, $policy) {
+                $handlerPromiseCallback = static function ($responseOrException) use ($client, $scope, $spanAndBreadcrumbData, $childSpan, $breadcrumbUrl, $sdkOptions) {
                     if ($childSpan !== null) {
-                        // We finish the span (which means setting the span end timestamp) first to ensure the measured time
-                        // the span spans is as close to only the HTTP request time and do the data collection afterwards
+                        // We finish the span first to keep the measured duration as close as possible to the HTTP request time.
                         $childSpan->finish();
                     }
 
@@ -125,7 +124,7 @@ final class GuzzleTracingMiddleware
 
                     if ($childSpan !== null) {
                         if ($response instanceof ResponseInterface) {
-                            $spanData = array_merge($spanAndBreadcrumbData, HttpSpanDataCollector::collectPsr7Response($policy, HttpMessageType::incomingResponse(), $response));
+                            $spanData = array_merge($spanAndBreadcrumbData, HttpSpanDataCollector::collectPsr7Response($sdkOptions, HttpMessageType::incomingResponse(), $response));
 
                             $childSpan->setStatus(SpanStatus::createFromHttpStatusCode($response->getStatusCode()));
                             $childSpan->setData(array_merge($spanData, $childSpan->getData()));
@@ -134,7 +133,7 @@ final class GuzzleTracingMiddleware
                         }
                     }
 
-                    $hub->addBreadcrumb(new Breadcrumb(
+                    BreadcrumbRecorder::record($client, $scope, new Breadcrumb(
                         $breadcrumbLevel,
                         Breadcrumb::TYPE_HTTP,
                         'http',
@@ -159,7 +158,7 @@ final class GuzzleTracingMiddleware
                     // are its children. The promise can resolve after other requests started (e.g.
                     // concurrent requests): those must not become children of this span
                     if ($childSpan !== null) {
-                        $hub->setSpan($parentSpan);
+                        $scope->setSpan($parentSpan);
                     }
                 }
 
@@ -175,13 +174,15 @@ final class GuzzleTracingMiddleware
         };
     }
 
-    private static function shouldAttachTracingHeaders(?Options $options, RequestInterface $request): bool
+    private static function shouldAttachTracingHeaders(ClientInterface $client, RequestInterface $request): bool
     {
-        if ($options === null) {
+        // Without an initialized SDK there is no trace_propagation_targets option that could
+        // restrict the destinations, so no tracing headers are attached at all.
+        if ($client instanceof NoOpClient) {
             return false;
         }
 
-        $tracePropagationTargets = $options->getTracePropagationTargets();
+        $tracePropagationTargets = $client->getOptions()->getTracePropagationTargets();
 
         // Check if the request destination is allow listed in the trace_propagation_targets option.
         return $tracePropagationTargets === null

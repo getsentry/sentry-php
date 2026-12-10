@@ -7,13 +7,14 @@ namespace Sentry\Tests\Monolog;
 use Monolog\Level;
 use Monolog\Logger;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\InvalidArgumentException;
+use Psr\Log\LogLevel as PsrLogLevel;
 use Sentry\ClientBuilder;
 use Sentry\Logs\Log;
 use Sentry\Logs\LogLevel;
 use Sentry\Logs\Logs;
 use Sentry\Monolog\LogsHandler;
 use Sentry\SentrySdk;
-use Sentry\State\Hub;
 use Sentry\Tests\StubTransport;
 
 final class LogsHandlerTest extends TestCase
@@ -22,14 +23,12 @@ final class LogsHandlerTest extends TestCase
     {
         Logs::getInstance()->flush();
         $client = ClientBuilder::create([
-            'enable_logs' => false,
             'before_send' => static function () {
                 return null; // we don't need to send the event, we are just testing the Monolog handler
             },
         ])->getClient();
 
-        $hub = new Hub($client);
-        SentrySdk::setCurrentHub($hub);
+        SentrySdk::init($client);
     }
 
     /**
@@ -54,7 +53,7 @@ final class LogsHandlerTest extends TestCase
                 $log->attributes()->toSimpleArray(),
                 static function (string $key) {
                     // We are not testing Sentry's own attributes here, only the ones the user supplied so filter them out of the expected attributes
-                    return !str_starts_with($key, 'sentry.') && $key !== 'server.address';
+                    return strpos($key, 'sentry.') !== 0 && $key !== 'server.address';
                 },
                 \ARRAY_FILTER_USE_KEY
             )
@@ -100,16 +99,72 @@ final class LogsHandlerTest extends TestCase
         }
     }
 
+    /**
+     * @dataProvider stringLevelDataProvider
+     */
+    public function testFiltersAndMapsUsingStringThreshold(string $threshold, int $recordLevel, int $expectedCount, ?LogLevel $expectedMappedLevel): void
+    {
+        $handler = new LogsHandler($threshold);
+        $handler->handle(RecordFactory::create('foo bar', $recordLevel, 'channel.foo', [], []));
+
+        $logs = Logs::getInstance()->aggregator()->all();
+        $this->assertCount($expectedCount, $logs);
+
+        if ($expectedMappedLevel !== null) {
+            $this->assertEquals($expectedMappedLevel, $logs[0]->getLevel());
+        }
+    }
+
+    public function testInvalidStringThresholdThrowsInvalidArgumentException(): void
+    {
+        if (Logger::API < 2) {
+            $this->markTestSkipped('Monolog 1.x does not validate unknown log level strings.');
+        }
+
+        $this->expectException(InvalidArgumentException::class);
+
+        /** @phpstan-ignore argument.type */
+        new LogsHandler('invalid-level');
+    }
+
+    public function testSkipsRecordsContainingThrowableExceptionContext(): void
+    {
+        $handler = new LogsHandler(LogLevel::debug(), false);
+
+        $this->assertFalse($handler->handle(RecordFactory::create(
+            'Unhandled error',
+            Logger::ERROR,
+            'channel.foo',
+            ['exception' => new \RuntimeException('boom')],
+            []
+        )));
+        $this->assertSame([], Logs::getInstance()->aggregator()->all());
+    }
+
+    public function testAppliesMonologProcessors(): void
+    {
+        $handler = new LogsHandler();
+        $handler->pushProcessor(static function ($record) {
+            $record['extra'] = array_merge($record['extra'], ['processed' => 'yes']);
+
+            return $record;
+        });
+
+        $handler->handle(RecordFactory::create('Processed log', Logger::INFO, 'channel.foo', [], []));
+
+        $logs = Logs::getInstance()->aggregator()->all();
+        $this->assertCount(1, $logs);
+        $this->assertSame('yes', $logs[0]->attributes()->toSimpleArray()['processed'] ?? null);
+    }
+
     public function testLogsHandlerDestructor(): void
     {
         $transport = new StubTransport();
         $client = ClientBuilder::create([
-            'enable_logs' => false,
         ])->setTransport($transport)
             ->getClient();
 
-        $hub = new Hub($client);
-        SentrySdk::setCurrentHub($hub);
+        SentrySdk::init($client);
 
         $this->handleLogAndDrop();
 
@@ -156,6 +211,94 @@ final class LogsHandlerTest extends TestCase
         $log = $logs[0];
         $this->assertArrayHasKey('channel', $log->attributes()->toSimpleArray());
         $this->assertSame('channel.foo', $log->attributes()->toSimpleArray()['channel']);
+    }
+
+    public function testPlaceholdersAreReplacedAndSentAsTemplate(): void
+    {
+        $handler = new LogsHandler();
+        $handler->handle(RecordFactory::create(
+            'Answered {count} phases, from {first} to {last}, failed with {error}',
+            Logger::INFO,
+            'channel.foo',
+            ['count' => 3, 'first' => 'new', 'last' => new \stdClass(), 'error' => new \Exception('failed'), 'other' => 'value'],
+            []
+        ));
+
+        $logs = Logs::getInstance()->aggregator()->all();
+        $this->assertCount(1, $logs);
+
+        $attributes = $logs[0]->attributes()->toSimpleArray();
+
+        // An object without a text form keeps its placeholder, an exception is shown by its class name and message
+        $this->assertSame('Answered 3 phases, from new to {last}, failed with Exception: failed', $logs[0]->getBody());
+        $this->assertSame('Answered {count} phases, from {first} to {last}, failed with {error}', $attributes['sentry.message.template']);
+        $this->assertSame(3, $attributes['sentry.message.parameter.count']);
+        $this->assertSame('new', $attributes['sentry.message.parameter.first']);
+        $this->assertArrayNotHasKey('sentry.message.parameter.last', $attributes);
+        $this->assertSame('Exception: failed', $attributes['sentry.message.parameter.error']);
+        $this->assertArrayNotHasKey('sentry.message.parameter.other', $attributes);
+
+        // The context is still sent as attributes
+        $this->assertSame(3, $attributes['count']);
+        $this->assertSame('value', $attributes['other']);
+    }
+
+    public function testStringablePlaceholderValuesAreReplaced(): void
+    {
+        $handler = new LogsHandler();
+        $handler->handle(RecordFactory::create(
+            'Matched route "{route}" for {user}',
+            Logger::INFO,
+            'channel.foo',
+            [
+                'route' => new class {
+                    public function __toString(): string
+                    {
+                        return 'home';
+                    }
+                },
+                'user' => null,
+            ],
+            []
+        ));
+
+        $logs = Logs::getInstance()->aggregator()->all();
+        $this->assertCount(1, $logs);
+
+        $attributes = $logs[0]->attributes()->toSimpleArray();
+
+        $this->assertSame('Matched route "home" for ', $logs[0]->getBody());
+        $this->assertSame('home', $attributes['sentry.message.parameter.route']);
+        $this->assertSame('', $attributes['sentry.message.parameter.user']);
+    }
+
+    public function testPlaceholderInAValueIsNotReplacedAgain(): void
+    {
+        $handler = new LogsHandler();
+        $handler->handle(RecordFactory::create('Hello {a} and {b}', Logger::INFO, 'channel.foo', ['a' => '{b}', 'b' => 'X'], []));
+
+        $logs = Logs::getInstance()->aggregator()->all();
+        $this->assertCount(1, $logs);
+
+        $attributes = $logs[0]->attributes()->toSimpleArray();
+
+        $this->assertSame('Hello {b} and X', $logs[0]->getBody());
+        $this->assertSame('{b}', $attributes['sentry.message.parameter.a']);
+        $this->assertSame('X', $attributes['sentry.message.parameter.b']);
+    }
+
+    public function testNoTemplateIsSentWithoutPlaceholderValues(): void
+    {
+        $handler = new LogsHandler();
+        $handler->handle(RecordFactory::create('Nothing to {replace}', Logger::INFO, 'channel.foo', ['other' => 'value'], []));
+
+        $logs = Logs::getInstance()->aggregator()->all();
+        $this->assertCount(1, $logs);
+
+        $attributes = $logs[0]->attributes()->toSimpleArray();
+
+        $this->assertSame('Nothing to {replace}', $logs[0]->getBody());
+        $this->assertArrayNotHasKey('sentry.message.template', $attributes);
     }
 
     public function testOriginTagNotAppliedWhenUsingDirectly(): void
@@ -430,6 +573,58 @@ final class LogsHandlerTest extends TestCase
             Level::Emergency,
             1,
             LogLevel::fatal(),
+        ];
+    }
+
+    public static function stringLevelDataProvider(): iterable
+    {
+        yield 'PSR-3 notice drops INFO' => [
+            PsrLogLevel::NOTICE,
+            Logger::INFO,
+            0,
+            null,
+        ];
+
+        yield 'PSR-3 notice keeps NOTICE' => [
+            PsrLogLevel::NOTICE,
+            Logger::NOTICE,
+            1,
+            LogLevel::info(),
+        ];
+
+        yield 'PSR-3 warning keeps WARNING' => [
+            PsrLogLevel::WARNING,
+            Logger::WARNING,
+            1,
+            LogLevel::warn(),
+        ];
+
+        yield 'Uppercase Monolog level name ERROR drops WARNING' => [
+            'ERROR',
+            Logger::WARNING,
+            0,
+            null,
+        ];
+
+        yield 'Uppercase Monolog level name ERROR keeps ERROR' => [
+            'ERROR',
+            Logger::ERROR,
+            1,
+            LogLevel::error(),
+        ];
+
+        yield 'Numeric string 300 drops INFO' => [
+            '300',
+            Logger::INFO,
+            0,
+            null,
+        ];
+
+        yield 'Numeric string 300 keeps WARNING' => [
+            '300',
+            Logger::WARNING,
+            1,
+            LogLevel::warn(),
         ];
     }
 }

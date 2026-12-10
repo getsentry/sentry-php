@@ -176,17 +176,20 @@ final class FrameBuilder
             return [];
         }
 
-        $dataCollection = $this->options->getDataCollection();
-        $filter = $dataCollection === null ? null : new KeyValueDataFilter($dataCollection->getStackFrameVariables());
+        $filter = new KeyValueDataFilter($this->options->getDataCollection()->getStackFrameVariables());
 
-        if ($filter !== null && !$filter->isEnabled()) {
+        if (!$filter->isEnabled()) {
             return [];
         }
 
         $reflectionFunction = null;
+        $isClosure = $backtraceFrame['function'] === '__lambda_func' || strpos($backtraceFrame['function'], '{closure') !== false;
 
         try {
-            if (isset($backtraceFrame['class'])) {
+            if ($isClosure) {
+                // We can't look up the parameter names of a closure, so its arguments are named param0, param1, ...
+                $reflectionFunction = null;
+            } elseif (isset($backtraceFrame['class'])) {
                 if (method_exists($backtraceFrame['class'], $backtraceFrame['function'])) {
                     $reflectionFunction = new \ReflectionMethod($backtraceFrame['class'], $backtraceFrame['function']);
                 } elseif (isset($backtraceFrame['type']) && $backtraceFrame['type'] === '::') {
@@ -194,7 +197,7 @@ final class FrameBuilder
                 } else {
                     $reflectionFunction = new \ReflectionMethod($backtraceFrame['class'], '__call');
                 }
-            } elseif ($backtraceFrame['function'] !== '__lambda_func' && !str_starts_with($backtraceFrame['function'], '{closure') && \function_exists($backtraceFrame['function'])) {
+            } elseif (\function_exists($backtraceFrame['function'])) {
                 $reflectionFunction = new \ReflectionFunction($backtraceFrame['function']);
             }
         } catch (\ReflectionException $e) {
@@ -211,11 +214,7 @@ final class FrameBuilder
             }
         }
 
-        if ($filter !== null) {
-            return $filter->filterKeyValueData($argumentValues, [$this->representationSerializer, 'representationSerialize']) ?? [];
-        }
-
-        return array_map([$this->representationSerializer, 'representationSerialize'], $argumentValues);
+        return $filter->filterKeyValueData($argumentValues, [$this->representationSerializer, 'representationSerialize']) ?? [];
     }
 
     /**

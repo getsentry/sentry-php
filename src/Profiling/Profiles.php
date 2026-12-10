@@ -106,13 +106,11 @@ class Profiles
     }
 
     /**
-     * Without a client the lifecycle is not known yet, so the profiler is controlled manually until a client
+     * Without a client the default lifecycle applies, so the profiler is controlled manually until a client
      * is bound, which decides whether the collected samples are kept.
      */
     private function isManualLifecycle(): bool
     {
-        $client = SentrySdk::getCurrentHub()->getClient();
-
-        return $client === null || $client->getOptions()->getProfileLifecycle() === 'manual';
+        return SentrySdk::getClient()->getOptions()->getProfileLifecycle() === 'manual';
     }
 }

@@ -1,12 +1,6 @@
 variant = "loose"
 
 [[issues]]
-file = "src/Agent/Transport/AgentClient.php"
-code = "impossible-condition"
-message = "This condition (type `false`) will always evaluate to false."
-count = 1
-
-[[issues]]
 file = "src/Attachment/FileAttachment.php"
 code = "avoid-catching-error"
 message = "Avoid catching 'Error' class instances."
@@ -40,12 +34,6 @@ count = 1
 file = "src/Client.php"
 code = "unused-template-parameter"
 message = 'Template parameter `T` is never used in method `Sentry\Client::getIntegration`.'
-count = 1
-
-[[issues]]
-file = "src/ClientReport/ClientReportAggregator.php"
-code = "impossible-condition"
-message = "This condition (type `false`) will always evaluate to false."
 count = 1
 
 [[issues]]
@@ -181,57 +169,15 @@ message = "This condition (type `true`) will always evaluate to true."
 count = 1
 
 [[issues]]
-file = "src/Event.php"
-code = "impossible-condition"
-message = "This condition (type `false`) will always evaluate to false."
-count = 1
-
-[[issues]]
-file = "src/Event.php"
-code = "no-value"
-message = "Argument #1 passed to function `get_debug_type` has type `never`, meaning it cannot produce a value."
-count = 1
-
-[[issues]]
-file = "src/EventHint.php"
-code = "impossible-condition"
-message = "This condition (type `false`) will always evaluate to false."
-count = 4
-
-[[issues]]
-file = "src/EventHint.php"
-code = "no-value"
-message = "Argument #1 passed to function `get_debug_type` has type `never`, meaning it cannot produce a value."
-count = 4
-
-[[issues]]
-file = "src/EventHint.php"
-code = "redundant-logical-operation"
-message = "Redundant `&&` operation: left operand is evaluated and right operand is always falsy."
-count = 3
-
-[[issues]]
 file = "src/EventHint.php"
 code = "redundant-type-comparison"
 message = "Redundant type assertion: `$extra` is already `array<string, mixed>`."
 count = 1
 
 [[issues]]
-file = "src/FrameBuilder.php"
-code = "impossible-condition"
-message = "This condition (type `false`) will always evaluate to false."
-count = 1
-
-[[issues]]
 file = "src/HttpClient/HttpClient.php"
 code = "deprecated-function"
 message = "Call to deprecated function: `curl_close`."
-count = 2
-
-[[issues]]
-file = "src/HttpClient/HttpClient.php"
-code = "impossible-condition"
-message = "This condition (type `false`) will always evaluate to false."
 count = 2
 
 [[issues]]
@@ -284,20 +230,8 @@ count = 1
 
 [[issues]]
 file = "src/Integration/IntegrationRegistry.php"
-code = "impossible-condition"
-message = "This condition (type `false`) will always evaluate to false."
-count = 1
-
-[[issues]]
-file = "src/Integration/IntegrationRegistry.php"
 code = "less-specific-return-statement"
 message = 'Returned type `array<array-key, Sentry\Integration\IntegrationInterface>|list<class-string|non-empty-string|object>` is less specific than the declared return type `array<array-key, Sentry\Integration\IntegrationInterface>` for function `Sentry\Integration\IntegrationRegistry::getIntegrationsToSetup`.'
-count = 1
-
-[[issues]]
-file = "src/Integration/IntegrationRegistry.php"
-code = "no-value"
-message = "Argument #1 passed to function `get_debug_type` has type `never`, meaning it cannot produce a value."
 count = 1
 
 [[issues]]
@@ -331,15 +265,39 @@ message = "Assigning `mixed` type to a variable may lead to unexpected behavior.
 count = 1
 
 [[issues]]
+file = "src/Integration/TransactionIntegration.php"
+code = "redundant-comparison"
+message = "Redundant `!==` comparison: left-hand side is always not identical to right-hand side."
+count = 1
+
+[[issues]]
+file = "src/Integration/TransactionIntegration.php"
+code = "redundant-type-comparison"
+message = "Redundant condition: variable `$_SERVER['REQUEST_URI']` (type `non-empty-string`) is already known to be `string`."
+count = 1
+
+[[issues]]
+file = "src/Logger/DebugLogger.php"
+code = "incompatible-parameter-type"
+message = 'Parameter `$message` of `Sentry\Logger\DebugLogger::log()` expects type `string` but parent `Psr\Log\LoggerInterface::log()` expects type `Stringable|string`'
+count = 1
+
+[[issues]]
+file = "src/Logger/DebugLogger.php"
+code = "incompatible-parameter-type"
+message = 'Parameter `$message` of `Sentry\Logger\DebugLogger::log()` expects type `string` but parent `Psr\Log\LoggerTrait::log()` expects type `Stringable|string`'
+count = 1
+
+[[issues]]
 file = "src/Logger/DebugLogger.php"
 code = "mixed-argument"
 message = "Invalid argument type for argument #2 of `sprintf`: expected `Stringable|null|scalar`, but found `mixed`."
 count = 1
 
 [[issues]]
-file = "src/Logs/LogsAggregator.php"
-code = "impossible-condition"
-message = "This condition (type `false`) will always evaluate to false."
+file = "src/Logger/DebugLogger.php"
+code = "redundant-cast"
+message = "Redundant cast to `(string)`: the expression already has this type."
 count = 1
 
 [[issues]]
@@ -368,44 +326,20 @@ count = 1
 
 [[issues]]
 file = "src/Metrics/MetricsAggregator.php"
-code = "impossible-condition"
-message = "This condition (type `false`) will always evaluate to false."
+code = "less-specific-argument"
+message = '''Argument type mismatch for argument #5 of `Sentry\Metrics\Types\CounterMetric::__construct`: expected `array<string, bool|float|int|null|string>`, but provided type `array{'sentry.environment': null|scalar, 'sentry.release'?: null|scalar, 'sentry.sdk.name'?: null|scalar, 'sentry.sdk.version'?: null|scalar, 'server.address': null|scalar, 'user.email'?: null|scalar, 'user.id'?: null|scalar, 'user.name'?: null|scalar, ...<array-key, bool|float|int|null|string>}` is less specific.'''
 count = 1
 
 [[issues]]
 file = "src/Metrics/MetricsAggregator.php"
 code = "less-specific-argument"
-message = 'Argument type mismatch for argument #5 of `Sentry\Metrics\Types\CounterMetric::__construct`: expected `array<string, bool|float|int|null|string>`, but provided type `array<array-key, mixed>` is less specific.'
+message = '''Argument type mismatch for argument #5 of `Sentry\Metrics\Types\DistributionMetric::__construct`: expected `array<string, bool|float|int|null|string>`, but provided type `array{'sentry.environment': null|scalar, 'sentry.release'?: null|scalar, 'sentry.sdk.name'?: null|scalar, 'sentry.sdk.version'?: null|scalar, 'server.address': null|scalar, 'user.email'?: null|scalar, 'user.id'?: null|scalar, 'user.name'?: null|scalar, ...<array-key, bool|float|int|null|string>}` is less specific.'''
 count = 1
 
 [[issues]]
 file = "src/Metrics/MetricsAggregator.php"
 code = "less-specific-argument"
-message = 'Argument type mismatch for argument #5 of `Sentry\Metrics\Types\DistributionMetric::__construct`: expected `array<string, bool|float|int|null|string>`, but provided type `array<array-key, mixed>` is less specific.'
-count = 1
-
-[[issues]]
-file = "src/Metrics/MetricsAggregator.php"
-code = "less-specific-argument"
-message = 'Argument type mismatch for argument #5 of `Sentry\Metrics\Types\GaugeMetric::__construct`: expected `array<string, bool|float|int|null|string>`, but provided type `array<array-key, mixed>` is less specific.'
-count = 1
-
-[[issues]]
-file = "src/Metrics/MetricsAggregator.php"
-code = "mixed-argument"
-message = 'Invalid argument type for argument #1 of `Sentry\Util\TelemetryStorage::push`: expected `Sentry\Metrics\Types\Metric`, but found `nonnull`.'
-count = 1
-
-[[issues]]
-file = "src/Metrics/MetricsAggregator.php"
-code = "mixed-assignment"
-message = "Assigning `mixed` type to a variable may lead to unexpected behavior."
-count = 1
-
-[[issues]]
-file = "src/Metrics/MetricsAggregator.php"
-code = "redundant-logical-operation"
-message = "Redundant `&&` operation: left operand is evaluated and right operand is always falsy."
+message = '''Argument type mismatch for argument #5 of `Sentry\Metrics\Types\GaugeMetric::__construct`: expected `array<string, bool|float|int|null|string>`, but provided type `array{'sentry.environment': null|scalar, 'sentry.release'?: null|scalar, 'sentry.sdk.name'?: null|scalar, 'sentry.sdk.version'?: null|scalar, 'server.address': null|scalar, 'user.email'?: null|scalar, 'user.id'?: null|scalar, 'user.name'?: null|scalar, ...<array-key, bool|float|int|null|string>}` is less specific.'''
 count = 1
 
 [[issues]]
@@ -565,60 +499,6 @@ message = 'Possible argument type mismatch for argument #1 of `Monolog\Handler\A
 count = 1
 
 [[issues]]
-file = "src/Monolog/Handler.php"
-code = "mixed-argument"
-message = '''Invalid argument type for argument #1 of `Monolog\Handler\AbstractHandler::__construct`: expected `enum(Monolog\Level)|int(100)|int(200)|int(250)|int(300)|int(400)|int(500)|int(550)|int(600)|string('ALERT')|string('CRITICAL')|string('DEBUG')|string('EMERGENCY')|string('ERROR')|string('INFO')|string('NOTICE')|string('WARNING')|string('alert')|string('critical')|string('debug')|string('emergency')|string('error')|string('info')|string('notice')|string('warning')`, but found `mixed`.'''
-count = 1
-
-[[issues]]
-file = "src/Monolog/Handler.php"
-code = "mixed-argument"
-message = 'Invalid argument type for argument #1 of `Sentry\Event::setMessage`: expected `string`, but found `mixed`.'
-count = 1
-
-[[issues]]
-file = "src/Monolog/Handler.php"
-code = "mixed-argument"
-message = 'Invalid argument type for argument #1 of `Sentry\Monolog\CompatibilityProcessingHandlerTrait::getSeverityFromLevel`: expected `int`, but found `mixed`.'
-count = 1
-
-[[issues]]
-file = "src/Monolog/Handler.php"
-code = "mixed-argument"
-message = 'Invalid argument type for argument #1 of `Sentry\Monolog\Handler::getMonologContextData`: expected `array<array-key, mixed>`, but found `mixed`.'
-count = 1
-
-[[issues]]
-file = "src/Monolog/Handler.php"
-code = "mixed-argument"
-message = 'Invalid argument type for argument #1 of `Sentry\Monolog\Handler::getMonologExtraData`: expected `array<array-key, mixed>`, but found `mixed`.'
-count = 1
-
-[[issues]]
-file = "src/Monolog/Handler.php"
-code = "mixed-argument"
-message = "Invalid argument type for argument #2 of `sprintf`: expected `Stringable|null|scalar`, but found `mixed`."
-count = 1
-
-[[issues]]
-file = "src/Monolog/Handler.php"
-code = "mixed-assignment"
-message = "Assigning `mixed` type to a variable may lead to unexpected behavior."
-count = 2
-
-[[issues]]
-file = "src/Monolog/Handler.php"
-code = "possibly-invalid-argument"
-message = 'Possible argument type mismatch for argument #1 of `Monolog\Handler\AbstractHandler::isHandling`: expected `Monolog\LogRecord`, but possibly received `Monolog\LogRecord|array<string, mixed>`.'
-count = 1
-
-[[issues]]
-file = "src/Monolog/Handler.php"
-code = "possibly-invalid-argument"
-message = 'Possible argument type mismatch for argument #1 of `Monolog\Handler\AbstractProcessingHandler::handle`: expected `Monolog\LogRecord`, but possibly received `Monolog\LogRecord|array<string, mixed>`.'
-count = 1
-
-[[issues]]
 file = "src/Monolog/LogToSentryIssueHandler.php"
 code = "deprecated-class-constant"
 message = 'Use of deprecated class constant `Monolog\Logger::DEBUG`.'
@@ -670,7 +550,7 @@ count = 1
 file = "src/Monolog/LogsHandler.php"
 code = "mixed-argument"
 message = 'Invalid argument type for argument #1 of `Sentry\Monolog\CompatibilityLogLevelTrait::getSentryLogLevelFromMonologLevel`: expected `int`, but found `mixed`.'
-count = 2
+count = 1
 
 [[issues]]
 file = "src/Monolog/LogsHandler.php"
@@ -691,21 +571,15 @@ message = "Invalid argument type for argument #2 of `array_merge`: expected `arr
 count = 1
 
 [[issues]]
-file = "src/Monolog/LogsHandler.php"
-code = "mixed-operand"
-message = "Left operand in `>=` comparison has `mixed` type."
-count = 2
+file = "src/NoOpClient.php"
+code = "redundant-comparison"
+message = "Redundant `===` comparison: left-hand side is never identical to right-hand side."
+count = 1
 
 [[issues]]
 file = "src/OpenTelemetry/Propagation/SentryPropagator.php"
 code = "mixed-assignment"
 message = "Assigning `mixed` type to a variable may lead to unexpected behavior."
-count = 2
-
-[[issues]]
-file = "src/Options.php"
-code = "deprecated-method"
-message = 'Call to deprecated method: `Sentry\Options::getEnableTracing`.'
 count = 2
 
 [[issues]]
@@ -735,12 +609,6 @@ count = 1
 [[issues]]
 file = "src/Options.php"
 code = "mixed-return-statement"
-message = 'Could not infer a precise return type for function `Sentry\Options::getBeforeSendMetricsCallback`. Saw type `mixed`.'
-count = 1
-
-[[issues]]
-file = "src/Options.php"
-code = "mixed-return-statement"
 message = 'Could not infer a precise return type for function `Sentry\Options::getBeforeSendTransactionCallback`. Saw type `mixed`.'
 count = 1
 
@@ -753,25 +621,7 @@ count = 1
 [[issues]]
 file = "src/Options.php"
 code = "mixed-return-statement"
-message = 'Could not infer a precise return type for function `Sentry\Options::getContextLines`. Saw type `mixed`.'
-count = 1
-
-[[issues]]
-file = "src/Options.php"
-code = "mixed-return-statement"
 message = 'Could not infer a precise return type for function `Sentry\Options::getDsn`. Saw type `mixed`.'
-count = 1
-
-[[issues]]
-file = "src/Options.php"
-code = "mixed-return-statement"
-message = 'Could not infer a precise return type for function `Sentry\Options::getEnableLogs`. Saw type `nonnull`.'
-count = 1
-
-[[issues]]
-file = "src/Options.php"
-code = "mixed-return-statement"
-message = 'Could not infer a precise return type for function `Sentry\Options::getEnableTracing`. Saw type `mixed`.'
 count = 1
 
 [[issues]]
@@ -885,12 +735,6 @@ count = 1
 [[issues]]
 file = "src/Options.php"
 code = "mixed-return-statement"
-message = 'Could not infer a precise return type for function `Sentry\Options::getMaxValueLength`. Saw type `mixed`.'
-count = 1
-
-[[issues]]
-file = "src/Options.php"
-code = "mixed-return-statement"
 message = 'Could not infer a precise return type for function `Sentry\Options::getOrgId`. Saw type `mixed`.'
 count = 1
 
@@ -916,12 +760,6 @@ count = 1
 file = "src/Options.php"
 code = "mixed-return-statement"
 message = 'Could not infer a precise return type for function `Sentry\Options::getServerName`. Saw type `mixed`.'
-count = 1
-
-[[issues]]
-file = "src/Options.php"
-code = "mixed-return-statement"
-message = 'Could not infer a precise return type for function `Sentry\Options::getSpotlightUrl`. Saw type `mixed`.'
 count = 1
 
 [[issues]]
@@ -969,12 +807,6 @@ count = 1
 [[issues]]
 file = "src/Options.php"
 code = "mixed-return-statement"
-message = 'Could not infer a precise return type for function `Sentry\Options::shouldAttachMetricCodeLocations`. Saw type `mixed`.'
-count = 1
-
-[[issues]]
-file = "src/Options.php"
-code = "mixed-return-statement"
 message = 'Could not infer a precise return type for function `Sentry\Options::shouldAttachStacktrace`. Saw type `mixed`.'
 count = 1
 
@@ -988,12 +820,6 @@ count = 1
 file = "src/Options.php"
 code = "mixed-return-statement"
 message = 'Could not infer a precise return type for function `Sentry\Options::shouldSendClientReports`. Saw type `mixed`.'
-count = 1
-
-[[issues]]
-file = "src/Options.php"
-code = "mixed-return-statement"
-message = 'Could not infer a precise return type for function `Sentry\Options::shouldSendDefaultPii`. Saw type `mixed`.'
 count = 1
 
 [[issues]]
@@ -1051,33 +877,9 @@ message = "Redundant cast to `(string)`: the expression already has this type."
 count = 1
 
 [[issues]]
-file = "src/Serializer/AbstractSerializer.php"
-code = "redundant-logical-operation"
-message = "Redundant `&&` operation: left operand is always truthy and right operand is evaluated."
-count = 1
-
-[[issues]]
-file = "src/Serializer/EnvelopItems/EventItem.php"
-code = "deprecated-method"
-message = 'Call to deprecated method: `Sentry\UserDataBag::getSegment`.'
-count = 1
-
-[[issues]]
-file = "src/Serializer/EnvelopItems/TransactionItem.php"
-code = "deprecated-method"
-message = 'Call to deprecated method: `Sentry\UserDataBag::getSegment`.'
-count = 1
-
-[[issues]]
 file = "src/Spotlight/SpotlightClient.php"
 code = "deprecated-function"
 message = "Call to deprecated function: `curl_close`."
-count = 2
-
-[[issues]]
-file = "src/Spotlight/SpotlightClient.php"
-code = "impossible-condition"
-message = "This condition (type `false`) will always evaluate to false."
 count = 2
 
 [[issues]]
@@ -1099,87 +901,21 @@ message = "Redundant `<` comparison: left-hand side is never less than right-han
 count = 2
 
 [[issues]]
-file = "src/Stacktrace.php"
-code = "impossible-condition"
-message = "This condition (type `false`) will always evaluate to false."
-count = 1
-
-[[issues]]
-file = "src/Stacktrace.php"
-code = "no-value"
-message = "Argument #1 passed to function `get_debug_type` has type `never`, meaning it cannot produce a value."
-count = 1
-
-[[issues]]
-file = "src/State/Hub.php"
-code = "possibly-null-operand"
-message = "Left operand in `<` comparison might be `null` (type `float|null`)."
-count = 1
-
-[[issues]]
-file = "src/State/Scope.php"
-code = "deprecated-method"
-message = 'Call to deprecated method: `Sentry\UserDataBag::getSegment`.'
-count = 2
-
-[[issues]]
-file = "src/State/Scope.php"
-code = "deprecated-method"
-message = 'Call to deprecated method: `Sentry\UserDataBag::setSegment`.'
-count = 1
-
-[[issues]]
-file = "src/State/Scope.php"
-code = "impossible-condition"
-message = "This condition (type `false`) will always evaluate to false."
-count = 2
-
-[[issues]]
 file = "src/State/Scope.php"
 code = "mixed-assignment"
 message = "Assigning `mixed` type to a variable may lead to unexpected behavior."
 count = 3
 
 [[issues]]
-file = "src/State/Scope.php"
-code = "mixed-property-type-coercion"
-message = 'A value with a less specific type `non-empty-array<array-key, (callable(Sentry\Event, Sentry\EventHint): Sentry\Event|null)>|non-empty-list<(callable(...mixed): mixed)>` is being assigned to property `$eventProcessors` (array<array-key, (callable(Sentry\Event, Sentry\EventHint): Sentry\Event|null)>).'
-count = 1
-
-[[issues]]
-file = "src/State/Scope.php"
-code = "mixed-property-type-coercion"
-message = "Mixed property type coercion"
-count = 1
-
-[[issues]]
-file = "src/State/Scope.php"
-code = "no-value"
-message = "Argument #1 passed to function `get_debug_type` has type `never`, meaning it cannot produce a value."
-count = 1
-
-[[issues]]
-file = "src/State/Scope.php"
-code = "redundant-comparison"
-message = "Redundant `!==` comparison: left-hand side is always not identical to right-hand side."
-count = 1
-
-[[issues]]
-file = "src/State/Scope.php"
+file = "src/Tracing/PropagationContext.php"
 code = "redundant-condition"
-message = "This condition (type `true`) will always evaluate to true."
-count = 1
-
-[[issues]]
-file = "src/State/Scope.php"
-code = "redundant-logical-operation"
-message = "Redundant `&&` operation: left operand is evaluated and right operand is always falsy."
+message = "Redundant ternary operator: condition is always truthy."
 count = 1
 
 [[issues]]
 file = "src/Tracing/PropagationContext.php"
-code = "write-only-property"
-message = "Property `$parentSampled` is written to but never read."
+code = "redundant-type-comparison"
+message = "Redundant type assertion: `$_ENV[$name]` is already `string`."
 count = 1
 
 [[issues]]
@@ -1214,21 +950,15 @@ count = 2
 
 [[issues]]
 file = "src/Transport/HttpTransport.php"
+code = "possibly-invalid-argument"
+message = 'Possible argument type mismatch for argument #2 of `Sentry\Spotlight\SpotlightClient::sendRequest`: expected `non-empty-string`, but possibly received `string`.'
+count = 1
+
+[[issues]]
+file = "src/Transport/HttpTransport.php"
 code = "possibly-null-operand"
 message = 'Possibly null left operand used in string concatenation (type `Sentry\Severity|null`).'
 count = 2
-
-[[issues]]
-file = "src/UserDataBag.php"
-code = "deprecated-method"
-message = 'Call to deprecated method: `Sentry\UserDataBag::setSegment`.'
-count = 2
-
-[[issues]]
-file = "src/UserDataBag.php"
-code = "impossible-condition"
-message = "This condition (type `false`) will always evaluate to false."
-count = 1
 
 [[issues]]
 file = "src/UserDataBag.php"
@@ -1251,12 +981,6 @@ count = 1
 [[issues]]
 file = "src/UserDataBag.php"
 code = "mixed-argument"
-message = 'Invalid argument type for argument #1 of `Sentry\UserDataBag::setSegment`: expected `null|string`, but found `mixed`.'
-count = 1
-
-[[issues]]
-file = "src/UserDataBag.php"
-code = "mixed-argument"
 message = 'Invalid argument type for argument #1 of `Sentry\UserDataBag::setUsername`: expected `null|string`, but found `mixed`.'
 count = 1
 
@@ -1264,18 +988,6 @@ count = 1
 file = "src/UserDataBag.php"
 code = "mixed-assignment"
 message = "Assigning `mixed` type to a variable may lead to unexpected behavior."
-count = 1
-
-[[issues]]
-file = "src/UserDataBag.php"
-code = "no-value"
-message = "Argument #1 passed to function `get_debug_type` has type `never`, meaning it cannot produce a value."
-count = 1
-
-[[issues]]
-file = "src/UserDataBag.php"
-code = "redundant-logical-operation"
-message = "Redundant `&&` operation: left operand is evaluated and right operand is always falsy."
 count = 1
 
 [[issues]]
@@ -1309,6 +1021,24 @@ message = "Invalid right operand: type `mixed` cannot be reliably used in string
 count = 1
 
 [[issues]]
+file = "src/Util/DebugType.php"
+code = "mixed-argument"
+message = "Invalid argument type for argument #1 of `get_resource_type`: expected `resource`, but found `nonnull`."
+count = 1
+
+[[issues]]
+file = "src/Util/DebugType.php"
+code = "possibly-false-argument"
+message = "Argument #1 of function `key` is possibly `false`, but parameter type `array<interface-string, mixed>|object` does not accept it."
+count = 1
+
+[[issues]]
+file = "src/Util/DebugType.php"
+code = "redundant-comparison"
+message = "Redundant `===` comparison: left-hand side is never identical to right-hand side."
+count = 1
+
+[[issues]]
 file = "src/Util/JSON.php"
 code = "mixed-assignment"
 message = "Assigning `mixed` type to a variable may lead to unexpected behavior."
@@ -1322,18 +1052,6 @@ count = 1
 
 [[issues]]
 file = "src/Util/Str.php"
-code = "impossible-condition"
-message = "Redundant ternary operator: condition is always falsy."
-count = 1
-
-[[issues]]
-file = "src/Util/Str.php"
-code = "impossible-condition"
-message = "This condition (type `false`) will always evaluate to false."
-count = 1
-
-[[issues]]
-file = "src/Util/Str.php"
 code = "redundant-comparison"
 message = "Redundant `!==` comparison: left-hand side is never identical to (always false for !==) right-hand side."
 count = 1
@@ -1342,10 +1060,4 @@ count = 1
 file = "src/Util/Str.php"
 code = "redundant-comparison"
 message = "Redundant `===` comparison: left-hand side is never identical to right-hand side."
-count = 1
-
-[[issues]]
-file = "src/Util/Str.php"
-code = "redundant-logical-operation"
-message = "Redundant `&&` operation: left operand is evaluated and right operand is always falsy."
 count = 1

@@ -5,302 +5,482 @@ declare(strict_types=1);
 namespace Sentry\Tests;
 
 use PHPUnit\Framework\TestCase;
+use Sentry\Client;
 use Sentry\ClientInterface;
 use Sentry\Event;
-use Sentry\Metrics\MetricsUnit;
+use Sentry\Metrics\MetricsAggregator;
+use Sentry\Metrics\Types\CounterMetric;
+use Sentry\Metrics\Types\DistributionMetric;
+use Sentry\Metrics\Types\GaugeMetric;
+use Sentry\Metrics\Types\Metric;
 use Sentry\Options;
 use Sentry\SentrySdk;
-use Sentry\State\Hub;
-use Sentry\Tests\TestUtil\ClockMock;
-use Sentry\Tracing\SpanContext;
-use Sentry\Tracing\TransactionContext;
+use Sentry\State\IsolationScope;
+use Sentry\State\Scope;
+use Sentry\Tests\ClientReport\ClientReportAssertions;
+use Sentry\Tracing\Span;
+use Sentry\Transport\Result;
+use Sentry\Transport\ResultStatus;
+use Sentry\Transport\TransportInterface;
+use Sentry\UserDataBag;
 
 use function Sentry\metrics;
+use function Sentry\withContext;
+use function Sentry\withIsolationScope;
 
 final class MetricsTest extends TestCase
 {
-    public function testIncrement(): void
+    use ClientReportAssertions;
+
+    protected function setUp(): void
     {
-        ClockMock::withClockMock(1699412953);
-
-        /** @var ClientInterface&MockObject $client */
-        $client = $this->createMock(ClientInterface::class);
-        $client->expects($this->any())
-            ->method('getOptions')
-            ->willReturn(new Options([
-                'release' => '1.0.0',
-                'environment' => 'development',
-                'attach_metric_code_locations' => true,
-            ]));
-
-        $self = $this;
-
-        $client->expects($this->never())
-            ->method('captureEvent');
-
-        $hub = new Hub($client);
-        SentrySdk::setCurrentHub($hub);
-
-        metrics()->increment(
-            'foo',
-            1,
-            MetricsUnit::second(),
-            ['foo' => 'bar']
-        );
-
-        metrics()->increment(
-            'foo',
-            2,
-            MetricsUnit::second(),
-            ['foo' => 'bar']
-        );
-
-        metrics()->flush();
+        SentrySdk::init(new Client(new Options(), StubTransport::getInstance()));
+        StubTransport::$events = [];
     }
 
-    public function testDistribution(): void
+    public function testCounterMetrics(): void
     {
-        ClockMock::withClockMock(1699412953);
-
-        /** @var ClientInterface&MockObject $client */
-        $client = $this->createMock(ClientInterface::class);
-        $client->expects($this->any())
-            ->method('getOptions')
-            ->willReturn(new Options([
-                'release' => '1.0.0',
-                'environment' => 'development',
-                'attach_metric_code_locations' => true,
-            ]));
-
-        $self = $this;
-
-        $client->expects($this->never())
-            ->method('captureEvent');
-
-        $hub = new Hub($client);
-        SentrySdk::setCurrentHub($hub);
-
-        metrics()->distribution(
-            'foo',
-            1,
-            MetricsUnit::second(),
-            ['foo' => 'bar']
-        );
-
-        metrics()->distribution(
-            'foo',
-            2,
-            MetricsUnit::second(),
-            ['foo' => 'bar']
-        );
-
+        metrics()->count('test-count', 2, ['foo' => 'bar']);
+        metrics()->count('test-count', 2, ['foo' => 'bar']);
         metrics()->flush();
+
+        $this->assertCount(1, StubTransport::$events);
+        $event = StubTransport::$events[0];
+        $this->assertCount(2, $event->getMetrics());
+        $metrics = $event->getMetrics();
+        $metric = $metrics[0];
+        $this->assertEquals('test-count', $metric->getName());
+        $this->assertEquals(CounterMetric::TYPE, $metric->getType());
+        $this->assertEquals(2, $metric->getValue());
+        $this->assertArrayHasKey('foo', $metric->getAttributes()->toSimpleArray());
     }
 
-    public function testTiming(): void
+    public function testGaugeMetrics(): void
     {
-        ClockMock::withClockMock(1699412953);
-
-        /** @var ClientInterface&MockObject $client */
-        $client = $this->createMock(ClientInterface::class);
-        $client->expects($this->any())
-            ->method('getOptions')
-            ->willReturn(new Options([
-                'release' => '1.0.0',
-                'environment' => 'development',
-                'attach_metric_code_locations' => true,
-            ]));
-
-        $self = $this;
-
-        $client->expects($this->never())
-            ->method('captureEvent');
-
-        $hub = new Hub($client);
-        SentrySdk::setCurrentHub($hub);
-
-        $firstTimingResult = metrics()->timing(
-            'foo',
-            static function () {
-                // Move the clock forward 1 second
-                ClockMock::withClockMock(1699412954);
-
-                return '1second';
-            },
-            ['foo' => 'bar']
-        );
-
-        $this->assertEquals('1second', $firstTimingResult);
-
-        ClockMock::withClockMock(1699412953);
-
-        $secondTimingResult = metrics()->timing(
-            'foo',
-            static function () {
-                // Move the clock forward 2 seconds
-                ClockMock::withClockMock(1699412955);
-            },
-            ['foo' => 'bar']
-        );
-
-        $this->assertNull($secondTimingResult);
-
+        metrics()->gauge('test-gauge', 10, ['foo' => 'bar']);
         metrics()->flush();
+
+        $this->assertCount(1, StubTransport::$events);
+        $event = StubTransport::$events[0];
+        $this->assertCount(1, $event->getMetrics());
+        $metrics = $event->getMetrics();
+        $metric = $metrics[0];
+        $this->assertEquals('test-gauge', $metric->getName());
+        $this->assertEquals(GaugeMetric::TYPE, $metric->getType());
+        $this->assertEquals(10, $metric->getValue());
+        $this->assertArrayHasKey('foo', $metric->getAttributes()->toSimpleArray());
     }
 
-    public function testGauge(): void
+    public function testDistributionMetrics(): void
     {
-        ClockMock::withClockMock(1699412953);
-
-        /** @var ClientInterface&MockObject $client */
-        $client = $this->createMock(ClientInterface::class);
-        $client->expects($this->any())
-            ->method('getOptions')
-            ->willReturn(new Options([
-                'release' => '1.0.0',
-                'environment' => 'development',
-                'attach_metric_code_locations' => true,
-            ]));
-
-        $self = $this;
-
-        $client->expects($this->never())
-            ->method('captureEvent');
-
-        $hub = new Hub($client);
-        SentrySdk::setCurrentHub($hub);
-
-        metrics()->gauge(
-            'foo',
-            1,
-            MetricsUnit::second(),
-            ['foo' => 'bar']
-        );
-
-        metrics()->gauge(
-            'foo',
-            2,
-            MetricsUnit::second(),
-            ['foo' => 'bar']
-        );
-
+        metrics()->distribution('test-distribution', 10, ['foo' => 'bar']);
         metrics()->flush();
+        $this->assertCount(1, StubTransport::$events);
+        $event = StubTransport::$events[0];
+        $this->assertCount(1, $event->getMetrics());
+        $metrics = $event->getMetrics();
+        $metric = $metrics[0];
+        $this->assertEquals('test-distribution', $metric->getName());
+        $this->assertEquals(DistributionMetric::TYPE, $metric->getType());
+        $this->assertEquals(10, $metric->getValue());
+        $this->assertArrayHasKey('foo', $metric->getAttributes()->toSimpleArray());
     }
 
-    public function testSet(): void
+    /**
+     * @dataProvider nonFiniteValuesProvider
+     */
+    public function testNonFiniteValuesAreDiscarded(float $value): void
     {
-        ClockMock::withClockMock(1699412953);
-
-        /** @var ClientInterface&MockObject $client */
-        $client = $this->createMock(ClientInterface::class);
-        $client->expects($this->any())
-            ->method('getOptions')
-            ->willReturn(new Options([
-                'release' => '1.0.0',
-                'environment' => 'development',
-                'attach_metric_code_locations' => true,
-            ]));
-
-        $self = $this;
-
-        $client->expects($this->never())
-            ->method('captureEvent');
-
-        $hub = new Hub($client);
-        SentrySdk::setCurrentHub($hub);
-
-        metrics()->set(
-            'foo',
-            1,
-            MetricsUnit::second(),
-            ['foo' => 'bar']
-        );
-
-        metrics()->set(
-            'foo',
-            1,
-            MetricsUnit::second(),
-            ['foo' => 'bar']
-        );
-
-        metrics()->set(
-            'foo',
-            'foo',
-            MetricsUnit::second(),
-            ['foo' => 'bar']
-        );
-
+        metrics()->count('test-count', $value);
+        metrics()->gauge('test-gauge', $value);
+        metrics()->distribution('test-distribution', $value);
         metrics()->flush();
+
+        $this->assertCount(0, StubTransport::$events);
     }
 
-    public function testMetricsSummary(): void
+    /**
+     * @return iterable<string, array{float}>
+     */
+    public static function nonFiniteValuesProvider(): iterable
     {
-        ClockMock::withClockMock(1699412953);
+        yield 'NAN' => [\NAN];
+        yield 'INF' => [\INF];
+        yield '-INF' => [-\INF];
+    }
 
-        /** @var ClientInterface&MockObject $client */
+    public function testFlushesImmediatelyWhenMetricFlushThresholdIsReached(): void
+    {
+        SentrySdk::init(new Client(new Options([
+            'metric_flush_threshold' => 2,
+        ]), StubTransport::getInstance()));
+
+        metrics()->count('first-metric', 1, ['foo' => 'bar']);
+
+        $this->assertCount(0, StubTransport::$events);
+
+        metrics()->count('second-metric', 2, ['foo' => 'bar']);
+
+        $this->assertCount(1, StubTransport::$events);
+        $event = StubTransport::$events[0];
+
+        $this->assertCount(2, $event->getMetrics());
+        $this->assertSame('first-metric', $event->getMetrics()[0]->getName());
+        $this->assertSame('second-metric', $event->getMetrics()[1]->getName());
+    }
+
+    public function testDoesNotFlushImmediatelyWhenMetricFlushThresholdIsNull(): void
+    {
+        SentrySdk::init(new Client(new Options([
+            'metric_flush_threshold' => null,
+        ]), StubTransport::getInstance()));
+
+        metrics()->count('first-metric', 1, ['foo' => 'bar']);
+        metrics()->count('second-metric', 2, ['foo' => 'bar']);
+
+        $this->assertCount(0, StubTransport::$events);
+
+        metrics()->flush();
+
+        $this->assertCount(1, StubTransport::$events);
+        $this->assertCount(2, StubTransport::$events[0]->getMetrics());
+    }
+
+    public function testGlobalScopeAttributesAreAddedToMetric(): void
+    {
+        SentrySdk::getGlobalScope()->setUser(UserDataBag::createFromUserIdentifier('global-user'));
+
+        metrics()->count('test-count', 2);
+        metrics()->flush();
+
+        $this->assertCount(1, StubTransport::$events);
+
+        $metric = StubTransport::$events[0]->getMetrics()[0];
+        $this->assertSame('global-user', $metric->getAttributes()->get('user.id')->getValue());
+    }
+
+    public function testFlushCapturesMetricsWithProvidedClient(): void
+    {
         $client = $this->createMock(ClientInterface::class);
-        $client->expects($this->any())
-            ->method('getOptions')
-            ->willReturn(new Options([
-                'enable_tracing' => true,
-                'environment' => 'development',
-                'release' => '1.0.0',
-            ]));
+        $client->method('getOptions')
+            ->willReturn(new Options());
 
-        $self = $this;
+        $fallbackClient = $this->createMock(ClientInterface::class);
+        $fallbackClient->method('getOptions')
+            ->willReturn(new Options());
+        $fallbackClient->expects($this->never())
+            ->method('captureEvent');
+
+        SentrySdk::init($client);
+
+        $aggregator = new MetricsAggregator();
+        $aggregator->add(CounterMetric::TYPE, 'test-count', 2, ['foo' => 'bar'], null);
+
+        SentrySdk::init($fallbackClient);
 
         $client->expects($this->once())
             ->method('captureEvent')
-            ->with($this->callback(static function (Event $event) use ($self): bool {
-                $self->assertSame(
-                    [],
-                    $event->getMetricsSummary()
-                );
+            ->with(
+                $this->callback(function (Event $event): bool {
+                    $this->assertCount(1, $event->getMetrics());
 
-                $self->assertSame(
-                    [],
-                    $event->getSpans()[0]->getMetricsSummary()
-                );
+                    return true;
+                })
+            );
 
-                return true;
-            }));
+        $aggregator->flush($client);
+    }
 
-        $hub = new Hub($client);
-        SentrySdk::setCurrentHub($hub);
+    public function testBufferedMetricsAreFlushedToClientActiveWhenRecorded(): void
+    {
+        $innerTransport = $this->createRecordingTransport();
+        $outerTransport = $this->createRecordingTransport();
 
-        $transactionContext = TransactionContext::make()
-            ->setName('GET /metrics')
-            ->setOp('http.server');
-        $transaction = $hub->startTransaction($transactionContext);
-        $hub->setSpan($transaction);
+        $outerClient = new Client(new Options(['release' => 'outer']), $outerTransport);
+        $innerClient = new Client(new Options(['release' => 'inner']), $innerTransport);
 
-        metrics()->increment(
-            'foo',
-            1,
-            MetricsUnit::second(),
-            ['foo' => 'bar']
-        );
+        SentrySdk::init($outerClient);
 
-        $spanContext = SpanContext::make()
-            ->setOp('function');
-        $span = $transaction->startChild($spanContext);
-        $hub->setSpan($span);
+        withContext(static function () use ($innerClient): void {
+            metrics()->count('outer-before', 1);
 
-        metrics()->increment(
-            'foo',
-            1,
-            MetricsUnit::second(),
-            ['foo' => 'bar']
-        );
+            withIsolationScope(static function (IsolationScope $scope) use ($innerClient): void {
+                $scope->setClient($innerClient);
+                metrics()->count('inner-metric', 1);
+                metrics()->flush();
+            });
 
-        metrics()->increment(
-            'foo',
-            1,
-            MetricsUnit::second(),
-            ['foo' => 'bar']
-        );
+            withIsolationScope(static function (IsolationScope $scope) use ($innerClient): void {
+                $scope->setClient($innerClient);
+                metrics()->count('inner-teardown', 1);
+            });
 
-        $span->finish();
-        $transaction->finish();
+            metrics()->count('outer-after', 1);
+        });
+
+        $innerNames = [];
+        foreach ($innerTransport->events as $event) {
+            foreach ($event->getMetrics() as $metric) {
+                $innerNames[] = $metric->getName();
+            }
+        }
+
+        $outerNames = [];
+        foreach ($outerTransport->events as $event) {
+            foreach ($event->getMetrics() as $metric) {
+                $outerNames[] = $metric->getName();
+            }
+        }
+
+        $this->assertSame(['inner-metric', 'inner-teardown'], $innerNames);
+        $this->assertSame(['outer-before', 'outer-after'], $outerNames);
+    }
+
+    private function createRecordingTransport(): TransportInterface
+    {
+        return new class implements TransportInterface {
+            /**
+             * @var Event[]
+             */
+            public $events = [];
+
+            public function send(Event $event): Result
+            {
+                $this->events[] = $event;
+
+                return new Result(ResultStatus::success(), $event);
+            }
+
+            public function close(?int $timeout = null): Result
+            {
+                return new Result(ResultStatus::success());
+            }
+        };
+    }
+
+    public function testMetricsBufferFullWhenMetricFlushThresholdIsNull(): void
+    {
+        SentrySdk::init(new Client(new Options([
+            'metric_flush_threshold' => null,
+        ]), StubTransport::getInstance()));
+
+        for ($i = 0; $i < MetricsAggregator::METRICS_BUFFER_SIZE + 100; ++$i) {
+            metrics()->count('test', 1, ['foo' => 'bar']);
+        }
+
+        metrics()->flush();
+
+        $this->assertCount(1, StubTransport::$events);
+        $event = StubTransport::$events[0];
+        $metrics = $event->getMetrics();
+
+        $this->assertCount(MetricsAggregator::METRICS_BUFFER_SIZE, $metrics);
+    }
+
+    public function testRecordsClientReportWhenMetricsBufferOverflows(): void
+    {
+        SentrySdk::init(new Client(new Options([
+            'metric_flush_threshold' => null,
+            'send_client_reports' => true,
+        ]), StubTransport::getInstance()));
+
+        for ($i = 0; $i < MetricsAggregator::METRICS_BUFFER_SIZE; ++$i) {
+            metrics()->count('test', 1);
+        }
+
+        $this->assertClientReports([]);
+
+        metrics()->count('test', 1);
+
+        $this->assertClientReports(['trace_metric' => ['buffer_overflow' => 1]]);
+
+        metrics()->flush();
+
+        $this->assertCount(MetricsAggregator::METRICS_BUFFER_SIZE, StubTransport::$events[0]->getMetrics());
+    }
+
+    public function testBeforeSendMetricExceptionDropsMetricAndIsLogged(): void
+    {
+        StubLogger::$logs = [];
+        SentrySdk::init(new Client(new Options([
+            'before_send_metric' => static function (): void {
+                throw new \RuntimeException('test');
+            },
+            'logger' => StubLogger::getInstance(),
+            'send_client_reports' => true,
+        ]), StubTransport::getInstance()));
+
+        metrics()->count('test-count', 2);
+        metrics()->flush();
+
+        $this->assertEmpty(StubTransport::$events);
+        $this->assertContains([
+            'level' => 'error',
+            'message' => 'The "before_send_metric" callback failed with exception: "test".',
+            'context' => [],
+        ], StubLogger::$logs);
+        $this->assertClientReports(['trace_metric' => ['before_send' => 1]]);
+    }
+
+    public function testRecordsClientReportWhenBeforeSendMetricDiscardsMetric(): void
+    {
+        SentrySdk::init(new Client(new Options([
+            'before_send_metric' => static function (): ?Metric {
+                return null;
+            },
+            'send_client_reports' => true,
+        ]), StubTransport::getInstance()));
+
+        metrics()->count('test-count', 2);
+        metrics()->flush();
+
+        $this->assertEmpty(StubTransport::$events);
+        $this->assertClientReports(['trace_metric' => ['before_send' => 1]]);
+    }
+
+    public function testBeforeSendMetricAltersContent(): void
+    {
+        SentrySdk::init(new Client(new Options([
+            'before_send_metric' => static function (Metric $metric) {
+                $metric->setValue(99999);
+
+                return $metric;
+            },
+        ]), StubTransport::getInstance()));
+
+        metrics()->count('test-count', 2, ['foo' => 'bar']);
+        metrics()->flush();
+
+        $this->assertCount(1, StubTransport::$events);
+        $event = StubTransport::$events[0];
+
+        $this->assertCount(1, $event->getMetrics());
+        $metric = $event->getMetrics()[0];
+        $this->assertEquals(99999, $metric->getValue());
+    }
+
+    public function testIntType(): void
+    {
+        metrics()->count('test-count', 2, ['foo' => 'bar']);
+        metrics()->flush();
+
+        $this->assertCount(1, StubTransport::$events);
+        $event = StubTransport::$events[0];
+
+        $this->assertCount(1, $event->getMetrics());
+        $metric = $event->getMetrics()[0];
+
+        $this->assertEquals('test-count', $metric->getName());
+        $this->assertEquals(2, $metric->getValue());
+    }
+
+    public function testFloatType(): void
+    {
+        metrics()->gauge('test-gauge', 10.50, ['foo' => 'bar']);
+        metrics()->flush();
+
+        $this->assertCount(1, StubTransport::$events);
+        $event = StubTransport::$events[0];
+
+        $this->assertCount(1, $event->getMetrics());
+        $metric = $event->getMetrics()[0];
+
+        $this->assertEquals('test-gauge', $metric->getName());
+        $this->assertEquals(10.50, $metric->getValue());
+    }
+
+    public function testNullAttributeValueIsStringified(): void
+    {
+        metrics()->count('test-count', 2, ['foo' => null]);
+        metrics()->flush();
+
+        $this->assertCount(1, StubTransport::$events);
+        $event = StubTransport::$events[0];
+
+        $this->assertCount(1, $event->getMetrics());
+        $metric = $event->getMetrics()[0];
+
+        $this->assertSame('null', $metric->getAttributes()->toSimpleArray()['foo']);
+    }
+
+    public function testAttributesWithNonStringKeysAreDropped(): void
+    {
+        // @phpstan-ignore-next-line
+        metrics()->count('test-count', 2, ['404' => 'numeric name', 'foo' => 'bar']);
+        // @phpstan-ignore-next-line
+        metrics()->gauge('test-gauge', 10.50, ['list item', 'foo' => 'bar']);
+        // @phpstan-ignore-next-line
+        metrics()->distribution('test-distribution', 3, ['404' => 'numeric name', 'foo' => 'bar']);
+        metrics()->flush();
+
+        $this->assertCount(1, StubTransport::$events);
+
+        $metrics = StubTransport::$events[0]->getMetrics();
+
+        $this->assertCount(3, $metrics);
+
+        foreach ($metrics as $metric) {
+            $attributes = $metric->getAttributes()->toSimpleArray();
+
+            $this->assertSame('bar', $attributes['foo']);
+            $this->assertArrayNotHasKey(404, $attributes);
+            $this->assertArrayNotHasKey(0, $attributes);
+        }
+    }
+
+    public function testInvalidTypeIsDiscarded(): void
+    {
+        // @phpstan-ignore-next-line
+        metrics()->count('test-count', 'test-value');
+        metrics()->flush();
+
+        $this->assertEmpty(StubTransport::$events);
+    }
+
+    public function testMetricsUseSpanIdOfActiveSpan(): void
+    {
+        $span = new Span();
+        SentrySdk::getIsolationScope()->setSpan($span);
+
+        metrics()->count('test-count', 2);
+        metrics()->flush();
+
+        $this->assertCount(1, StubTransport::$events);
+        $metric = StubTransport::$events[0]->getMetrics()[0];
+        $this->assertSame((string) $span->getTraceId(), (string) $metric->getTraceId());
+        $this->assertSame((string) $span->getSpanId(), (string) $metric->getSpanId());
+    }
+
+    public function testMetricsHaveNoSpanIdWhenNoSpanIsActive(): void
+    {
+        $traceId = (string) SentrySdk::getIsolationScope()->getPropagationContext()->getTraceId();
+
+        metrics()->count('test-count', 2);
+        metrics()->flush();
+
+        $this->assertCount(1, StubTransport::$events);
+        $metric = StubTransport::$events[0]->getMetrics()[0];
+        $this->assertSame($traceId, (string) $metric->getTraceId());
+        $this->assertNull($metric->getSpanId());
+    }
+
+    public function testMetricsUseExternalPropagationContextWhenNoLocalSpanExists(): void
+    {
+        Scope::registerExternalPropagationContext(static function (): array {
+            return [
+                'trace_id' => '771a43a4192642f0b136d5159a501700',
+                'span_id' => '1234567890abcdef',
+            ];
+        });
+
+        metrics()->count('test-count', 2, ['foo' => 'bar']);
+        metrics()->flush();
+
+        $this->assertCount(1, StubTransport::$events);
+        $metric = StubTransport::$events[0]->getMetrics()[0];
+        $this->assertSame('771a43a4192642f0b136d5159a501700', (string) $metric->getTraceId());
+        $this->assertSame('1234567890abcdef', (string) $metric->getSpanId());
+
+        Scope::clearExternalPropagationContext();
     }
 }

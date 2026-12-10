@@ -6,12 +6,10 @@ namespace Sentry\Integration;
 
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
-use Sentry\DataCollection\DataCollectionPolicy;
 use Sentry\Event;
 use Sentry\Frame;
 use Sentry\SentrySdk;
 use Sentry\Stacktrace;
-use Sentry\State\Scope;
 
 /**
  * This integration reads excerpts of code around the line that originated an
@@ -50,17 +48,13 @@ final class FrameContextifierIntegration implements IntegrationInterface
      */
     public function setupOnce(): void
     {
-        Scope::addGlobalEventProcessor(static function (Event $event): Event {
-            $client = SentrySdk::getCurrentHub()->getClient();
+        SentrySdk::getGlobalScope()->addEventProcessor(static function (Event $event): Event {
+            $client = SentrySdk::getClient();
 
-            if ($client === null) {
-                return $event;
-            }
-
-            $maxContextLines = DataCollectionPolicy::fromOptions($client->getOptions())->getFrameContextLines();
+            $maxContextLines = $client->getOptions()->getDataCollection()->getFrameContextLines();
             $integration = $client->getIntegration(self::class);
 
-            if ($integration === null || $maxContextLines === null) {
+            if ($integration === null) {
                 return $event;
             }
 

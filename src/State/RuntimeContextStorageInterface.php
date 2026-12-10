@@ -10,8 +10,8 @@ use Sentry\SentrySdk;
  * Stores the SDK runtime context for the current logical execution.
  *
  * Concurrent runtimes should back this interface with execution-local storage.
- * They must start a context before replacing the current Hub so one execution
- * cannot modify the process-wide baseline used by other executions.
+ * They must start a context before writing to the isolation scope so one execution
+ * cannot modify the process-wide fallback isolation scope used by other executions.
  *
  * Integrations must call {@see SentrySdk::endContext()} before execution-local
  * state is released so buffered telemetry is flushed. Storage must still release

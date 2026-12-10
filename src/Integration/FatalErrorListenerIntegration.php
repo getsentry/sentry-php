@@ -8,7 +8,7 @@ use Sentry\Breadcrumb;
 use Sentry\ErrorHandler;
 use Sentry\Exception\FatalErrorException;
 use Sentry\SentrySdk;
-use Sentry\State\Scope;
+use Sentry\State\IsolationScope;
 
 /**
  * This integration hooks into the error handler and captures fatal errors.
@@ -30,42 +30,44 @@ final class FatalErrorListenerIntegration extends AbstractErrorListenerIntegrati
     {
         $errorHandler = ErrorHandler::registerOnceFatalErrorHandler();
         $errorHandler->addFatalErrorHandlerListener(static function (FatalErrorException $exception): void {
-            $currentHub = SentrySdk::getCurrentHub();
-            $integration = $currentHub->getIntegration(self::class);
-            $client = $currentHub->getClient();
+            $client = SentrySdk::getClient();
+            $integration = $client->getIntegration(self::class);
 
-            // The client bound to the current hub, if any, could not have this
-            // integration enabled. If this is the case, bail out
-            if ($integration === null || $client === null) {
+            if ($integration === null) {
                 return;
             }
 
-            if (!($client->getOptions()->getErrorTypes() & $exception->getSeverity())) {
+            if (($client->getOptions()->getErrorTypes() & $exception->getSeverity()) === 0) {
                 return;
             }
 
             if (preg_match(self::OOM_MESSAGE_MATCHER, $exception->getMessage()) === 1) {
-                $currentHub->configureScope(static function (Scope $scope): void {
-                    $strippedBreadcrumbs = array_map(static function (Breadcrumb $breadcrumb): Breadcrumb {
-                        return new Breadcrumb(
-                            $breadcrumb->getLevel(),
-                            $breadcrumb->getType(),
-                            $breadcrumb->getCategory(),
-                            $breadcrumb->getMessage(),
-                            [],
-                            $breadcrumb->getTimestamp()
-                        );
-                    }, $scope->getBreadcrumbs());
-
-                    $scope->clearBreadcrumbs();
-
-                    foreach ($strippedBreadcrumbs as $breadcrumb) {
-                        $scope->addBreadcrumb($breadcrumb, \count($strippedBreadcrumbs));
-                    }
-                });
+                // Strip breadcrumb metadata to prevent a secondary OOM while serializing the event.
+                // The process is terminating.
+                self::stripBreadcrumbMetadata(SentrySdk::getIsolationScope());
             }
 
-            $integration->captureException($currentHub, $exception);
+            $integration->captureException($exception);
         });
+    }
+
+    private static function stripBreadcrumbMetadata(IsolationScope $scope): void
+    {
+        $strippedBreadcrumbs = array_map(static function (Breadcrumb $breadcrumb): Breadcrumb {
+            return new Breadcrumb(
+                $breadcrumb->getLevel(),
+                $breadcrumb->getType(),
+                $breadcrumb->getCategory(),
+                $breadcrumb->getMessage(),
+                [],
+                $breadcrumb->getTimestamp()
+            );
+        }, $scope->getBreadcrumbs());
+
+        $scope->clearBreadcrumbs();
+
+        foreach ($strippedBreadcrumbs as $breadcrumb) {
+            $scope->recordBreadcrumb($breadcrumb, \count($strippedBreadcrumbs));
+        }
     }
 }

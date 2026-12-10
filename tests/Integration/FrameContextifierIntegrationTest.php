@@ -14,9 +14,9 @@ use Sentry\Integration\FrameContextifierIntegration;
 use Sentry\Options;
 use Sentry\SentrySdk;
 use Sentry\Stacktrace;
-use Sentry\State\Scope;
+use Sentry\State\IsolationScope;
 
-use function Sentry\withScope;
+use function Sentry\withIsolationScope;
 
 final class FrameContextifierIntegrationTest extends TestCase
 {
@@ -28,16 +28,9 @@ final class FrameContextifierIntegrationTest extends TestCase
         int $lineNumber,
         int $contextLines,
         int $preContextCount,
-        int $postContextCount,
-        ?int $dataCollectionContextLines = null
+        int $postContextCount
     ): void {
-        $options = ['context_lines' => $contextLines];
-
-        if ($dataCollectionContextLines !== null) {
-            $options['data_collection'] = ['frame_context_lines' => $dataCollectionContextLines];
-        }
-
-        $options = new Options($options);
+        $options = new Options(['data_collection' => ['frame_context_lines' => $contextLines]]);
         /** @var MockObject&LoggerInterface $logger */
         $logger = $this->createMock(LoggerInterface::class);
         $logger->expects($this->never())
@@ -57,7 +50,7 @@ final class FrameContextifierIntegrationTest extends TestCase
             ->method('getOptions')
             ->willReturn($options);
 
-        SentrySdk::getCurrentHub()->bindClient($client);
+        SentrySdk::init($client);
 
         $stacktrace = new Stacktrace([
             new Frame('[unknown]', $fixtureFilePath, $lineNumber, null, $fixtureFilePath),
@@ -66,8 +59,8 @@ final class FrameContextifierIntegrationTest extends TestCase
         $event = Event::createEvent();
         $event->setStacktrace($stacktrace);
 
-        withScope(static function (Scope $scope) use (&$event): void {
-            $event = $scope->applyToEvent($event);
+        withIsolationScope(static function (IsolationScope $scope) use (&$event): void {
+            $event = SentrySdk::getGlobalScope()->merge($scope)->applyToEvent($event);
         });
 
         $this->assertNotNull($event);
@@ -126,19 +119,9 @@ final class FrameContextifierIntegrationTest extends TestCase
             5,
         ];
 
-        yield 'data collection context lines take precedence over legacy option' => [
+        yield 'surrounding context lines can be omitted' => [
             realpath(__DIR__ . '/../Fixtures/code/LongFile.php'),
             8,
-            1,
-            3,
-            3,
-            3,
-        ];
-
-        yield 'data collection can omit surrounding context lines' => [
-            realpath(__DIR__ . '/../Fixtures/code/LongFile.php'),
-            8,
-            5,
             0,
             0,
             0,
@@ -168,7 +151,7 @@ final class FrameContextifierIntegrationTest extends TestCase
             ->method('getOptions')
             ->willReturn($options);
 
-        SentrySdk::getCurrentHub()->bindClient($client);
+        SentrySdk::init($client);
 
         $stacktrace = new Stacktrace([
             new Frame(null, '[internal]', 0),
@@ -178,8 +161,8 @@ final class FrameContextifierIntegrationTest extends TestCase
         $event = Event::createEvent();
         $event->setStacktrace($stacktrace);
 
-        withScope(static function (Scope $scope) use (&$event): void {
-            $event = $scope->applyToEvent($event);
+        withIsolationScope(static function (IsolationScope $scope) use (&$event): void {
+            $event = SentrySdk::getGlobalScope()->merge($scope)->applyToEvent($event);
         });
 
         $this->assertNotNull($event);

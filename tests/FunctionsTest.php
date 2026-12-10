@@ -9,25 +9,31 @@ use PHPUnit\Framework\TestCase;
 use Sentry\Attachment\Attachment;
 use Sentry\Breadcrumb;
 use Sentry\CheckInStatus;
+use Sentry\Client;
 use Sentry\ClientInterface;
 use Sentry\Event;
 use Sentry\EventHint;
 use Sentry\EventId;
 use Sentry\EventType;
 use Sentry\Integration\OTLPIntegration;
+use Sentry\Logs\Logs;
+use Sentry\Metrics\Metrics;
 use Sentry\MonitorConfig;
 use Sentry\MonitorSchedule;
+use Sentry\NoOpClient;
 use Sentry\Options;
 use Sentry\Profiling\Profiles;
 use Sentry\SentrySdk;
 use Sentry\Severity;
-use Sentry\State\Hub;
-use Sentry\State\HubInterface;
+use Sentry\State\GlobalScope;
+use Sentry\State\IsolationScope;
 use Sentry\State\Scope;
+use Sentry\Tests\TestUtil\ClockMock;
 use Sentry\Tracing\PropagationContext;
 use Sentry\Tracing\Span;
 use Sentry\Tracing\SpanContext;
 use Sentry\Tracing\SpanId;
+use Sentry\Tracing\SpanStatus;
 use Sentry\Tracing\TraceId;
 use Sentry\Tracing\Transaction;
 use Sentry\Tracing\TransactionContext;
@@ -37,25 +43,35 @@ use Sentry\Util\SentryUid;
 
 use function Sentry\addAttachment;
 use function Sentry\addBreadcrumb;
+use function Sentry\addFeatureFlag;
 use function Sentry\captureCheckIn;
 use function Sentry\captureEvent;
 use function Sentry\captureException;
 use function Sentry\captureLastError;
 use function Sentry\captureMessage;
-use function Sentry\configureScope;
+use function Sentry\configureIsolationScope;
 use function Sentry\continueTrace;
 use function Sentry\endContext;
+use function Sentry\flush;
 use function Sentry\getBaggage;
+use function Sentry\getClient;
+use function Sentry\getGlobalScope;
+use function Sentry\getIsolationScope;
+use function Sentry\getLastEventId;
 use function Sentry\getOtlpTracesEndpointUrl;
 use function Sentry\getTraceparent;
 use function Sentry\init;
+use function Sentry\logger;
+use function Sentry\metrics;
+use function Sentry\popIsolationScope;
 use function Sentry\profiler;
+use function Sentry\pushIsolationScope;
 use function Sentry\startContext;
 use function Sentry\startTransaction;
 use function Sentry\trace;
 use function Sentry\withContext;
+use function Sentry\withIsolationScope;
 use function Sentry\withMonitor;
-use function Sentry\withScope;
 
 final class FunctionsTest extends TestCase
 {
@@ -63,7 +79,26 @@ final class FunctionsTest extends TestCase
     {
         init(['default_integrations' => false]);
 
-        $this->assertNotNull(SentrySdk::getCurrentHub()->getClient());
+        $client = SentrySdk::getClient();
+
+        $this->assertNotInstanceOf(NoOpClient::class, $client);
+        $this->assertSame($client, SentrySdk::getGlobalScope()->getClient());
+    }
+
+    public function testInitPreservesGlobalScope(): void
+    {
+        $globalScope = SentrySdk::getGlobalScope();
+        $globalScope->setTag('baseline', 'yes');
+
+        init(['default_integrations' => false]);
+
+        $this->assertSame($globalScope, SentrySdk::getGlobalScope());
+        $this->assertSame(SentrySdk::getClient(), $globalScope->getClient());
+
+        $event = $globalScope->merge(new IsolationScope())->applyToEvent(Event::createEvent());
+
+        $this->assertNotNull($event);
+        $this->assertSame(['baseline' => 'yes'], $event->getTags());
     }
 
     public function testInitUsesRuntimeContextStorage(): void
@@ -89,16 +124,20 @@ final class FunctionsTest extends TestCase
     public function testCaptureMessage(array $functionCallArgs, array $expectedFunctionCallArgs): void
     {
         $eventId = EventId::generate();
+        $message = $expectedFunctionCallArgs[0];
+        $level = $expectedFunctionCallArgs[1];
+        $hint = $expectedFunctionCallArgs[2];
 
-        $hub = $this->createMock(HubInterface::class);
-        $hub->expects($this->once())
+        $client = $this->createMock(ClientInterface::class);
+        $scope = $this->setClientAndIsolationScope($client);
+
+        $client->expects($this->once())
             ->method('captureMessage')
-            ->with(...$expectedFunctionCallArgs)
+            ->with($message, $level, $this->captureScopeConstraint($scope), $hint)
             ->willReturn($eventId);
 
-        SentrySdk::setCurrentHub($hub);
-
         $this->assertSame($eventId, captureMessage(...$functionCallArgs));
+        $this->assertSame($eventId, SentrySdk::getLastEventId());
     }
 
     public static function captureMessageDataProvider(): \Generator
@@ -136,15 +175,16 @@ final class FunctionsTest extends TestCase
     {
         $eventId = EventId::generate();
 
-        $hub = $this->createMock(HubInterface::class);
-        $hub->expects($this->once())
+        $client = $this->createMock(ClientInterface::class);
+        $scope = $this->setClientAndIsolationScope($client);
+
+        $client->expects($this->once())
             ->method('captureException')
-            ->with(...$expectedFunctionCallArgs)
+            ->with($expectedFunctionCallArgs[0], $this->captureScopeConstraint($scope), $expectedFunctionCallArgs[1])
             ->willReturn($eventId);
 
-        SentrySdk::setCurrentHub($hub);
-
         $this->assertSame($eventId, captureException(...$functionCallArgs));
+        $this->assertSame($eventId, SentrySdk::getLastEventId());
     }
 
     public static function captureExceptionDataProvider(): \Generator
@@ -176,15 +216,16 @@ final class FunctionsTest extends TestCase
         $event = Event::createEvent();
         $hint = new EventHint();
 
-        $hub = $this->createMock(HubInterface::class);
-        $hub->expects($this->once())
+        $client = $this->createMock(ClientInterface::class);
+        $scope = $this->setClientAndIsolationScope($client);
+
+        $client->expects($this->once())
             ->method('captureEvent')
-            ->with($event, $hint)
+            ->with($event, $hint, $this->captureScopeConstraint($scope))
             ->willReturn($event->getId());
 
-        SentrySdk::setCurrentHub($hub);
-
         $this->assertSame($event->getId(), captureEvent($event, $hint));
+        $this->assertSame($event->getId(), SentrySdk::getLastEventId());
     }
 
     /**
@@ -194,17 +235,18 @@ final class FunctionsTest extends TestCase
     {
         $eventId = EventId::generate();
 
-        $hub = $this->createMock(HubInterface::class);
-        $hub->expects($this->once())
-            ->method('captureLastError')
-            ->with(...$expectedFunctionCallArgs)
-            ->willReturn($eventId);
+        $client = $this->createMock(ClientInterface::class);
+        $scope = $this->setClientAndIsolationScope($client);
 
-        SentrySdk::setCurrentHub($hub);
+        $client->expects($this->once())
+            ->method('captureLastError')
+            ->with($this->captureScopeConstraint($scope), $expectedFunctionCallArgs[0])
+            ->willReturn($eventId);
 
         @trigger_error('foo', \E_USER_NOTICE);
 
         $this->assertSame($eventId, captureLastError(...$functionCallArgs));
+        $this->assertSame($eventId, SentrySdk::getLastEventId());
     }
 
     public static function captureLastErrorDataProvider(): \Generator
@@ -220,9 +262,97 @@ final class FunctionsTest extends TestCase
         ];
     }
 
+    public function testCaptureMessageDoesNotClearLastEventIdWhenClientReturnsNull(): void
+    {
+        $previousEventId = EventId::generate();
+        $client = $this->createMock(ClientInterface::class);
+        $scope = $this->setClientAndIsolationScope($client);
+        SentrySdk::getCurrentRuntimeContext()->setLastEventId($previousEventId);
+
+        $client->expects($this->once())
+            ->method('captureMessage')
+            ->with('foo', null, $this->captureScopeConstraint($scope), null)
+            ->willReturn(null);
+
+        $this->assertNull(captureMessage('foo'));
+        $this->assertSame($previousEventId, SentrySdk::getLastEventId());
+    }
+
+    public function testCaptureExceptionDoesNotClearLastEventIdWhenClientReturnsNull(): void
+    {
+        $previousEventId = EventId::generate();
+        $exception = new \RuntimeException('foo');
+        $client = $this->createMock(ClientInterface::class);
+        $scope = $this->setClientAndIsolationScope($client);
+        SentrySdk::getCurrentRuntimeContext()->setLastEventId($previousEventId);
+
+        $client->expects($this->once())
+            ->method('captureException')
+            ->with($exception, $this->captureScopeConstraint($scope), null)
+            ->willReturn(null);
+
+        $this->assertNull(captureException($exception));
+        $this->assertSame($previousEventId, SentrySdk::getLastEventId());
+    }
+
+    public function testCaptureEventDoesNotClearLastEventIdWhenClientReturnsNull(): void
+    {
+        $previousEventId = EventId::generate();
+        $event = Event::createEvent();
+        $client = $this->createMock(ClientInterface::class);
+        $scope = $this->setClientAndIsolationScope($client);
+        SentrySdk::getCurrentRuntimeContext()->setLastEventId($previousEventId);
+
+        $client->expects($this->once())
+            ->method('captureEvent')
+            ->with($event, null, $this->captureScopeConstraint($scope))
+            ->willReturn(null);
+
+        $this->assertNull(captureEvent($event));
+        $this->assertSame($previousEventId, SentrySdk::getLastEventId());
+    }
+
+    public function testCaptureLastErrorDoesNotClearLastEventIdWhenClientReturnsNull(): void
+    {
+        $previousEventId = EventId::generate();
+        $client = $this->createMock(ClientInterface::class);
+        $scope = $this->setClientAndIsolationScope($client);
+        SentrySdk::getCurrentRuntimeContext()->setLastEventId($previousEventId);
+
+        $client->expects($this->once())
+            ->method('captureLastError')
+            ->with($this->captureScopeConstraint($scope), null)
+            ->willReturn(null);
+
+        $this->assertNull(captureLastError());
+        $this->assertSame($previousEventId, SentrySdk::getLastEventId());
+    }
+
+    public function testCaptureExceptionInsideWithIsolationScopeUpdatesLastEventId(): void
+    {
+        $eventId = EventId::generate();
+        $exception = new \RuntimeException('foo');
+        $client = $this->createMock(ClientInterface::class);
+        $this->setClientAndIsolationScope($client);
+
+        $client->expects($this->once())
+            ->method('captureException')
+            ->willReturn($eventId);
+
+        withIsolationScope(static function () use ($exception): void {
+            captureException($exception);
+        });
+
+        // The forked isolation scope is discarded after the callback, but the
+        // captured event ID must remain readable from the runtime context.
+        $this->assertSame($eventId, SentrySdk::getLastEventId());
+    }
+
     public function testCaptureCheckIn(): void
     {
         $checkInId = SentryUid::generate();
+        $previousEventId = EventId::generate();
+        $eventId = EventId::generate();
         $monitorConfig = new MonitorConfig(
             MonitorSchedule::crontab('*/5 * * * *'),
             5,
@@ -230,13 +360,31 @@ final class FunctionsTest extends TestCase
             'UTC'
         );
 
-        $hub = $this->createMock(HubInterface::class);
-        $hub->expects($this->once())
-            ->method('captureCheckIn')
-            ->with('test-crontab', CheckInStatus::ok(), 10, $monitorConfig, $checkInId)
-            ->willReturn($checkInId);
+        $client = $this->createMock(ClientInterface::class);
+        $scope = $this->setClientAndIsolationScope($client);
+        SentrySdk::getCurrentRuntimeContext()->setLastEventId($previousEventId);
 
-        SentrySdk::setCurrentHub($hub);
+        $client->expects($this->once())
+            ->method('getOptions')
+            ->willReturn(new Options([
+                'environment' => Event::DEFAULT_ENVIRONMENT,
+                'release' => '1.0.0',
+            ]));
+        $client->expects($this->once())
+            ->method('captureEvent')
+            ->with($this->callback(static function (Event $event) use ($checkInId, $monitorConfig): bool {
+                $checkIn = $event->getCheckIn();
+
+                return $checkIn !== null
+                    && $checkIn->getId() === $checkInId
+                    && $checkIn->getMonitorSlug() === 'test-crontab'
+                    && $checkIn->getStatus() == CheckInStatus::ok()
+                    && $checkIn->getRelease() === '1.0.0'
+                    && $checkIn->getEnvironment() === Event::DEFAULT_ENVIRONMENT
+                    && $checkIn->getDuration() === 10
+                    && $checkIn->getMonitorConfig() === $monitorConfig;
+            }), null, $this->captureScopeConstraint($scope))
+            ->willReturn($eventId);
 
         $this->assertSame($checkInId, captureCheckIn(
             'test-crontab',
@@ -245,218 +393,517 @@ final class FunctionsTest extends TestCase
             $monitorConfig,
             $checkInId
         ));
+        $this->assertSame($previousEventId, SentrySdk::getLastEventId());
+    }
+
+    public function testCaptureCheckInReturnsNullForNoOpClient(): void
+    {
+        SentrySdk::init(new NoOpClient());
+
+        $this->assertNull(captureCheckIn('test-crontab', CheckInStatus::ok()));
     }
 
     public function testWithMonitor(): void
     {
-        $hub = $this->createMock(HubInterface::class);
-        $hub->expects($this->exactly(2))
-            ->method('captureCheckIn')
-            ->with(
-                $this->callback(static function (string $slug): bool {
-                    return $slug === 'test-crontab';
-                }),
-                $this->callback(static function (CheckInStatus $checkInStatus): bool {
-                    // just check for type CheckInStatus
-                    return true;
-                }),
-                $this->anything(),
-                $this->callback(static function (MonitorConfig $monitorConfig): bool {
-                    return $monitorConfig->getSchedule()->getValue() === '*/5 * * * *'
-                        && $monitorConfig->getSchedule()->getType() === MonitorSchedule::TYPE_CRONTAB
-                        && $monitorConfig->getCheckinMargin() === 5
-                        && $monitorConfig->getMaxRuntime() === 30
-                        && $monitorConfig->getTimezone() === 'UTC';
-                })
-            );
-
-        SentrySdk::setCurrentHub($hub);
-
-        withMonitor('test-crontab', static function () {
-            // Do something...
-        }, new MonitorConfig(
+        $events = [];
+        $monitorConfig = new MonitorConfig(
             new MonitorSchedule(MonitorSchedule::TYPE_CRONTAB, '*/5 * * * *'),
             5,
             30,
             'UTC'
-        ));
+        );
+
+        $client = $this->createMock(ClientInterface::class);
+        $scope = $this->setClientAndIsolationScope($client);
+
+        $client->expects($this->exactly(2))
+            ->method('getOptions')
+            ->willReturn(new Options());
+        $client->expects($this->exactly(2))
+            ->method('captureEvent')
+            ->with($this->callback(static function (Event $event): bool {
+                $checkIn = $event->getCheckIn();
+
+                return $checkIn !== null
+                    && $checkIn->getMonitorSlug() === 'test-crontab'
+                    && $checkIn->getMonitorConfig() !== null
+                    && $checkIn->getMonitorConfig()->getSchedule()->getValue() === '*/5 * * * *';
+            }), null, $this->captureScopeConstraint($scope))
+            ->willReturnCallback(static function (Event $event, ?EventHint $hint = null, ?IsolationScope $scope = null) use (&$events): EventId {
+                $events[] = $event;
+
+                return EventId::generate();
+            });
+
+        $result = withMonitor('test-crontab', static function (): string {
+            // Do something...
+            return 'done';
+        }, $monitorConfig);
+
+        $this->assertSame('done', $result);
+        $this->assertCount(2, $events);
+        $this->assertSame(CheckInStatus::inProgress(), $events[0]->getCheckIn()->getStatus());
+        $this->assertSame(CheckInStatus::ok(), $events[1]->getCheckIn()->getStatus());
+        $this->assertSame($events[0]->getCheckIn()->getId(), $events[1]->getCheckIn()->getId());
     }
 
     public function testWithMonitorCallableThrows(): void
     {
-        $this->expectException(\Exception::class);
+        $events = [];
 
-        $hub = $this->createMock(HubInterface::class);
-        $hub->expects($this->exactly(2))
-            ->method('captureCheckIn')
-            ->with(
-                $this->callback(static function (string $slug): bool {
-                    return $slug === 'test-crontab';
-                }),
-                $this->callback(static function (CheckInStatus $checkInStatus): bool {
-                    // just check for type CheckInStatus
-                    return true;
-                }),
-                $this->anything(),
-                $this->callback(static function (MonitorConfig $monitorConfig): bool {
-                    return $monitorConfig->getSchedule()->getValue() === '*/5 * * * *'
-                        && $monitorConfig->getSchedule()->getType() === MonitorSchedule::TYPE_CRONTAB
-                        && $monitorConfig->getCheckinMargin() === 5
-                        && $monitorConfig->getMaxRuntime() === 30
-                        && $monitorConfig->getTimezone() === 'UTC';
-                })
-            );
+        $client = $this->createMock(ClientInterface::class);
+        $scope = $this->setClientAndIsolationScope($client);
 
-        SentrySdk::setCurrentHub($hub);
+        $client->expects($this->exactly(2))
+            ->method('getOptions')
+            ->willReturn(new Options());
+        $client->expects($this->exactly(2))
+            ->method('captureEvent')
+            ->with($this->isInstanceOf(Event::class), null, $this->captureScopeConstraint($scope))
+            ->willReturnCallback(static function (Event $event, ?EventHint $hint = null, ?IsolationScope $scope = null) use (&$events): EventId {
+                $events[] = $event;
 
-        withMonitor('test-crontab', static function () {
-            throw new \Exception();
-        }, new MonitorConfig(
-            new MonitorSchedule(MonitorSchedule::TYPE_CRONTAB, '*/5 * * * *'),
-            5,
-            30,
-            'UTC'
-        ));
+                return EventId::generate();
+            });
+
+        try {
+            withMonitor('test-crontab', static function (): void {
+                throw new \Exception('monitor failed');
+            }, new MonitorConfig(
+                new MonitorSchedule(MonitorSchedule::TYPE_CRONTAB, '*/5 * * * *'),
+                5,
+                30,
+                'UTC'
+            ));
+
+            $this->fail('The callback exception should be rethrown.');
+        } catch (\Exception $exception) {
+            $this->assertSame('monitor failed', $exception->getMessage());
+        }
+
+        $this->assertCount(2, $events);
+        $this->assertSame(CheckInStatus::inProgress(), $events[0]->getCheckIn()->getStatus());
+        $this->assertSame(CheckInStatus::error(), $events[1]->getCheckIn()->getStatus());
+        $this->assertSame($events[0]->getCheckIn()->getId(), $events[1]->getCheckIn()->getId());
+    }
+
+    public function testWithMonitorReportsTheDurationOfAFailedRun(): void
+    {
+        ClockMock::withClockMock(1600640877.0);
+
+        $events = [];
+
+        $client = $this->createMock(ClientInterface::class);
+        $this->setClientAndIsolationScope($client);
+
+        $client->expects($this->exactly(2))
+            ->method('getOptions')
+            ->willReturn(new Options());
+        $client->expects($this->exactly(2))
+            ->method('captureEvent')
+            ->willReturnCallback(static function (Event $event) use (&$events): EventId {
+                $events[] = $event;
+
+                return EventId::generate();
+            });
+
+        try {
+            withMonitor('test-crontab', static function (): void {
+                ClockMock::usleep(250000);
+
+                throw new \Exception('monitor failed');
+            });
+
+            $this->fail('The callback exception should be rethrown.');
+        } catch (\Exception $exception) {
+            $this->assertSame('monitor failed', $exception->getMessage());
+        }
+
+        $this->assertCount(2, $events);
+        $this->assertSame(CheckInStatus::error(), $events[1]->getCheckIn()->getStatus());
+        $this->assertEqualsWithDelta(0.25, $events[1]->getCheckIn()->getDuration(), 0.0001);
     }
 
     public function testAddBreadcrumb(): void
     {
         $breadcrumb = new Breadcrumb(Breadcrumb::LEVEL_ERROR, Breadcrumb::TYPE_ERROR, 'error_reporting');
+        $otherScope = new IsolationScope();
 
         /** @var ClientInterface&MockObject $client */
         $client = $this->createMock(ClientInterface::class);
+        $scope = $this->setClientAndIsolationScope($client);
+
         $client->expects($this->once())
             ->method('getOptions')
             ->willReturn(new Options(['default_integrations' => false]));
 
-        SentrySdk::getCurrentHub()->bindClient($client);
+        addBreadcrumb($breadcrumb);
+
+        $this->assertScopeBreadcrumbs($scope, [$breadcrumb]);
+        $this->assertScopeBreadcrumbs($otherScope, []);
+    }
+
+    public function testAddBreadcrumbDoesNothingIfMaxBreadcrumbsLimitIsZero(): void
+    {
+        $breadcrumb = new Breadcrumb(Breadcrumb::LEVEL_ERROR, Breadcrumb::TYPE_ERROR, 'error_reporting');
+
+        $client = $this->createMock(ClientInterface::class);
+        $scope = $this->setClientAndIsolationScope($client);
+
+        $client->expects($this->once())
+            ->method('getOptions')
+            ->willReturn(new Options(['max_breadcrumbs' => 0]));
 
         addBreadcrumb($breadcrumb);
-        configureScope(function (Scope $scope) use ($breadcrumb): void {
-            $event = $scope->applyToEvent(Event::createEvent());
 
-            $this->assertNotNull($event);
-            $this->assertSame([$breadcrumb], $event->getBreadcrumbs());
-        });
+        $this->assertScopeBreadcrumbs($scope, []);
+    }
+
+    public function testAddBreadcrumbDoesNothingForNoOpClient(): void
+    {
+        SentrySdk::init(new NoOpClient());
+        $scope = SentrySdk::getIsolationScope();
+
+        addBreadcrumb(new Breadcrumb(Breadcrumb::LEVEL_ERROR, Breadcrumb::TYPE_ERROR, 'error_reporting'));
+
+        $this->assertScopeBreadcrumbs($scope, []);
+    }
+
+    public function testAddBreadcrumbDoesNothingWhenBeforeBreadcrumbCallbackReturnsNull(): void
+    {
+        $breadcrumb = new Breadcrumb(Breadcrumb::LEVEL_ERROR, Breadcrumb::TYPE_ERROR, 'error_reporting');
+
+        $client = $this->createMock(ClientInterface::class);
+        $scope = $this->setClientAndIsolationScope($client);
+
+        $client->expects($this->once())
+            ->method('getOptions')
+            ->willReturn(new Options([
+                'before_breadcrumb' => static function () {
+                    return null;
+                },
+            ]));
+
+        addBreadcrumb($breadcrumb);
+
+        $this->assertScopeBreadcrumbs($scope, []);
+    }
+
+    public function testAddBreadcrumbStoresBreadcrumbReturnedByBeforeBreadcrumbCallback(): void
+    {
+        $breadcrumb1 = new Breadcrumb(Breadcrumb::LEVEL_ERROR, Breadcrumb::TYPE_ERROR, 'error_reporting');
+        $breadcrumb2 = new Breadcrumb(Breadcrumb::LEVEL_WARNING, Breadcrumb::TYPE_DEFAULT, 'custom');
+
+        $client = $this->createMock(ClientInterface::class);
+        $scope = $this->setClientAndIsolationScope($client);
+
+        $client->expects($this->once())
+            ->method('getOptions')
+            ->willReturn(new Options([
+                'before_breadcrumb' => static function () use ($breadcrumb2): Breadcrumb {
+                    return $breadcrumb2;
+                },
+            ]));
+
+        addBreadcrumb($breadcrumb1);
+
+        $this->assertScopeBreadcrumbs($scope, [$breadcrumb2]);
     }
 
     public function testAddAttachment(): void
     {
         $attachment = Attachment::fromBytes('test.txt', 'test');
-        $scope = new Scope();
-        SentrySdk::setCurrentHub(new Hub(null, $scope));
+        $globalScope = SentrySdk::getGlobalScope();
+        $isolationScope = new IsolationScope();
+        SentrySdk::getCurrentRuntimeContext()->setIsolationScope($isolationScope);
 
         addAttachment($attachment);
 
-        $event = $scope->applyToEvent(Event::createEvent());
+        $event = (new GlobalScope())->merge($isolationScope)->applyToEvent(Event::createEvent());
 
         $this->assertNotNull($event);
         $this->assertSame([$attachment], $event->getAttachments());
         $this->assertSame('void', (string) (new \ReflectionFunction('Sentry\addAttachment'))->getReturnType());
+
+        $globalEvent = $globalScope->merge(new IsolationScope())->applyToEvent(Event::createEvent());
+
+        $this->assertNotNull($globalEvent);
+        $this->assertSame([], $globalEvent->getAttachments());
     }
 
-    public function testWithScope(): void
+    public function testWithIsolationScopeForksCurrentIsolationScope(): void
     {
-        $returnValue = withScope(static function (): string {
-            return 'foobarbaz';
+        $previousScope = new IsolationScope();
+        $previousScope->setTag('previous', 'yes');
+        SentrySdk::getCurrentRuntimeContext()->setIsolationScope($previousScope);
+
+        $callbackScope = withIsolationScope(static function (IsolationScope $scope): IsolationScope {
+            $scope->setTag('callback', 'yes');
+
+            return $scope;
         });
 
-        $this->assertSame('foobarbaz', $returnValue);
+        $this->assertNotSame($previousScope, $callbackScope);
+        $this->assertSame($previousScope, SentrySdk::getIsolationScope());
+
+        $event = (new GlobalScope())->merge($callbackScope)->applyToEvent(Event::createEvent());
+        $this->assertNotNull($event);
+        $this->assertSame(['previous' => 'yes', 'callback' => 'yes'], $event->getTags());
+
+        $event = (new GlobalScope())->merge($previousScope)->applyToEvent(Event::createEvent());
+        $this->assertNotNull($event);
+        $this->assertSame(['previous' => 'yes'], $event->getTags());
     }
 
-    public function testConfigureScope(): void
+    public function testWithIsolationScopeUsesGivenIsolationScope(): void
     {
-        $callbackInvoked = false;
+        $client = $this->createMock(ClientInterface::class);
+        $previousScope = $this->setClientAndIsolationScope($client);
 
-        configureScope(static function () use (&$callbackInvoked): void {
-            $callbackInvoked = true;
+        $givenScope = new IsolationScope();
+        $givenScope->setTag('scope', 'isolation');
+        $givenScope->setTag('isolation', 'yes');
+
+        $client->expects($this->once())
+            ->method('captureMessage')
+            ->with('foo', null, $this->captureScopeConstraint($givenScope), null)
+            ->willReturn(null);
+
+        $callbackScope = withIsolationScope(static function (IsolationScope $scope): IsolationScope {
+            captureMessage('foo');
+
+            return $scope;
+        }, $givenScope);
+
+        $this->assertSame($givenScope, $callbackScope);
+        $this->assertSame($previousScope, SentrySdk::getIsolationScope());
+    }
+
+    public function testWithIsolationScopeRestoresPreviousScopeWhenCallbackThrows(): void
+    {
+        $previousScope = new IsolationScope();
+        SentrySdk::getCurrentRuntimeContext()->setIsolationScope($previousScope);
+
+        try {
+            withIsolationScope(static function (): void {
+                throw new \RuntimeException('foo');
+            }, new IsolationScope());
+
+            $this->fail('Expected the callback exception.');
+        } catch (\RuntimeException $exception) {
+            $this->assertSame('foo', $exception->getMessage());
+        }
+
+        $this->assertSame($previousScope, SentrySdk::getIsolationScope());
+    }
+
+    public function testConfigureIsolationScopeMutatesCurrentIsolationScopeOnly(): void
+    {
+        $globalScope = SentrySdk::getGlobalScope();
+        $globalScope->setTag('scope', 'global');
+
+        $isolationScope = new IsolationScope();
+        SentrySdk::getCurrentRuntimeContext()->setIsolationScope($isolationScope);
+
+        $callbackScope = null;
+
+        configureIsolationScope(static function (IsolationScope $scope) use (&$callbackScope): void {
+            $callbackScope = $scope;
+            $scope->setTag('scope', 'isolation');
         });
 
-        $this->assertTrue($callbackInvoked);
+        $this->assertSame($isolationScope, $callbackScope);
+
+        $isolationEvent = (new GlobalScope())->merge($isolationScope)->applyToEvent(Event::createEvent());
+        $this->assertNotNull($isolationEvent);
+        $this->assertSame(['scope' => 'isolation'], $isolationEvent->getTags());
+
+        $globalEvent = $globalScope->merge(new IsolationScope())->applyToEvent(Event::createEvent());
+        $this->assertNotNull($globalEvent);
+        $this->assertSame(['scope' => 'global'], $globalEvent->getTags());
+    }
+
+    public function testGetGlobalScopeAndGetIsolationScope(): void
+    {
+        SentrySdk::init();
+
+        $this->assertSame(SentrySdk::getGlobalScope(), getGlobalScope());
+        $this->assertSame(SentrySdk::getIsolationScope(), getIsolationScope());
+    }
+
+    public function testGetClientReturnsCurrentAndGivenScopeClient(): void
+    {
+        $globalClient = $this->createMock(ClientInterface::class);
+        $customClient = $this->createMock(ClientInterface::class);
+
+        SentrySdk::init($globalClient);
+
+        $customScope = new IsolationScope();
+        $customScope->setClient($customClient);
+
+        $this->assertSame($globalClient, getClient());
+        $this->assertSame($customClient, getClient($customScope));
+    }
+
+    public function testGetLastEventId(): void
+    {
+        $eventId = EventId::generate();
+        $client = $this->createMock(ClientInterface::class);
+        $this->setClientAndIsolationScope($client);
+
+        $this->assertNull(getLastEventId());
+
+        $client->expects($this->once())
+            ->method('captureMessage')
+            ->willReturn($eventId);
+
+        captureMessage('foo');
+
+        $this->assertSame($eventId, getLastEventId());
+    }
+
+    public function testPushAndPopIsolationScope(): void
+    {
+        SentrySdk::init();
+
+        $previousScope = getIsolationScope();
+        $previousScope->setTag('baseline', 'yes');
+
+        $pushedScope = pushIsolationScope();
+        $pushedScope->setTag('pushed', 'yes');
+
+        $this->assertNotSame($previousScope, $pushedScope);
+        $this->assertSame($pushedScope, getIsolationScope());
+
+        $this->assertTrue(popIsolationScope());
+        $this->assertSame($previousScope, getIsolationScope());
+        $this->assertFalse(popIsolationScope());
+    }
+
+    public function testLoggerMetricsProfilerAndFlush(): void
+    {
+        $client = $this->createMock(ClientInterface::class);
+        $client->expects($this->once())
+            ->method('flush')
+            ->with(null)
+            ->willReturn(new Result(ResultStatus::success()));
+
+        SentrySdk::init($client);
+
+        $this->assertSame(Logs::getInstance(), logger());
+        $this->assertSame(Metrics::getInstance(), metrics());
+        $this->assertSame(Profiles::getInstance(), profiler());
+
+        flush();
+    }
+
+    public function testAddFeatureFlagMutatesCurrentIsolationScopeOnly(): void
+    {
+        $globalScope = SentrySdk::getGlobalScope();
+
+        $isolationScope = new IsolationScope();
+        SentrySdk::getCurrentRuntimeContext()->setIsolationScope($isolationScope);
+
+        addFeatureFlag('isolation-only', false);
+
+        $isolationEvent = (new GlobalScope())->merge($isolationScope)->applyToEvent(Event::createEvent());
+        $this->assertNotNull($isolationEvent);
+        $this->assertSame([
+            'values' => [
+                [
+                    'flag' => 'isolation-only',
+                    'result' => false,
+                ],
+            ],
+        ], $isolationEvent->getContexts()['flags']);
+
+        $globalEvent = $globalScope->merge(new IsolationScope())->applyToEvent(Event::createEvent());
+        $this->assertNotNull($globalEvent);
+        $this->assertArrayNotHasKey('flags', $globalEvent->getContexts());
     }
 
     public function testStartAndEndContext(): void
     {
         SentrySdk::init();
 
-        $globalHub = SentrySdk::getCurrentHub();
+        $globalScope = SentrySdk::getIsolationScope();
 
         startContext();
 
-        $requestHub = SentrySdk::getCurrentHub();
+        $requestScope = SentrySdk::getIsolationScope();
 
-        $this->assertNotSame($globalHub, $requestHub);
+        $this->assertNotSame($globalScope, $requestScope);
 
         endContext();
 
-        $this->assertSame($globalHub, SentrySdk::getCurrentHub());
+        $this->assertSame($globalScope, SentrySdk::getIsolationScope());
     }
 
-    public function testStartContextForwardsProvidedHub(): void
+    public function testStartContextForwardsProvidedIsolationScope(): void
     {
         SentrySdk::init();
 
-        $globalHub = SentrySdk::getCurrentHub();
-        $hub = new Hub();
+        $globalScope = SentrySdk::getIsolationScope();
+        $isolationScope = new IsolationScope();
 
-        startContext($hub);
+        startContext($isolationScope);
 
-        $this->assertSame($hub, SentrySdk::getCurrentHub());
+        $this->assertSame($isolationScope, SentrySdk::getIsolationScope());
 
         endContext();
 
-        $this->assertSame($globalHub, SentrySdk::getCurrentHub());
+        $this->assertSame($globalScope, SentrySdk::getIsolationScope());
     }
 
     public function testWithContext(): void
     {
         SentrySdk::init();
 
-        $globalHub = SentrySdk::getCurrentHub();
+        $globalScope = SentrySdk::getIsolationScope();
 
-        $result = withContext(function () use ($globalHub): string {
-            $this->assertNotSame($globalHub, SentrySdk::getCurrentHub());
+        $result = withContext(function () use ($globalScope): string {
+            $this->assertNotSame($globalScope, SentrySdk::getIsolationScope());
 
             return 'ok';
         });
 
         $this->assertSame('ok', $result);
-        $this->assertSame($globalHub, SentrySdk::getCurrentHub());
+        $this->assertSame($globalScope, SentrySdk::getIsolationScope());
     }
 
     public function testNestedWithContextReusesOuterContext(): void
     {
         SentrySdk::init();
 
-        $globalHub = SentrySdk::getCurrentHub();
-        $outerHub = null;
-        $innerHub = null;
+        $globalScope = SentrySdk::getIsolationScope();
+        $outerScope = null;
+        $innerScope = null;
 
-        withContext(function () use (&$outerHub, &$innerHub, $globalHub): void {
-            $outerHub = SentrySdk::getCurrentHub();
+        withContext(function () use (&$outerScope, &$innerScope, $globalScope): void {
+            $outerScope = SentrySdk::getIsolationScope();
 
-            configureScope(static function (Scope $scope): void {
+            configureIsolationScope(static function (IsolationScope $scope): void {
                 $scope->setTag('outer', 'yes');
             });
 
-            withContext(static function () use (&$innerHub): void {
-                $innerHub = SentrySdk::getCurrentHub();
+            withContext(static function () use (&$innerScope): void {
+                $innerScope = SentrySdk::getIsolationScope();
             });
 
             $event = Event::createEvent();
 
-            configureScope(static function (Scope $scope) use (&$event): void {
-                $event = $scope->applyToEvent($event);
+            configureIsolationScope(static function (IsolationScope $scope) use (&$event): void {
+                $event = SentrySdk::getGlobalScope()->merge($scope)->applyToEvent($event);
             });
 
-            $this->assertNotSame($globalHub, SentrySdk::getCurrentHub());
+            $this->assertNotSame($globalScope, SentrySdk::getIsolationScope());
             $this->assertSame('yes', $event->getTags()['outer'] ?? null);
         });
 
-        $this->assertNotNull($outerHub);
-        $this->assertNotNull($innerHub);
-        $this->assertSame($outerHub, $innerHub);
-        $this->assertSame($globalHub, SentrySdk::getCurrentHub());
+        $this->assertNotNull($outerScope);
+        $this->assertNotNull($innerScope);
+        $this->assertSame($outerScope, $innerScope);
+        $this->assertSame($globalScope, SentrySdk::getIsolationScope());
     }
 
     public function testWithContextAlwaysEndsContextWithOptionalTimeout(): void
@@ -471,7 +918,7 @@ final class FunctionsTest extends TestCase
             ->with(13)
             ->willReturn(new Result(ResultStatus::success()));
 
-        SentrySdk::init()->bindClient($client);
+        SentrySdk::init($client);
 
         try {
             withContext(static function (): void {
@@ -484,21 +931,37 @@ final class FunctionsTest extends TestCase
         }
     }
 
+    public function testFlushForwardsOptionalTimeout(): void
+    {
+        /** @var ClientInterface&MockObject $client */
+        $client = $this->createMock(ClientInterface::class);
+        $client->expects($this->exactly(2))
+            ->method('flush')
+            ->withConsecutive([null], [7])
+            ->willReturn(new Result(ResultStatus::success()));
+
+        SentrySdk::init($client);
+
+        flush();
+        flush(7);
+    }
+
     public function testStartTransaction(): void
     {
         $transactionContext = new TransactionContext('foo');
         $transaction = new Transaction($transactionContext);
         $customSamplingContext = ['foo' => 'bar'];
 
-        $hub = $this->createMock(HubInterface::class);
-        $hub->expects($this->once())
-            ->method('startTransaction')
-            ->with($transactionContext, $customSamplingContext)
-            ->willReturn($transaction);
+        $client = $this->createMock(ClientInterface::class);
+        $client->expects($this->once())
+            ->method('getOptions')
+            ->willReturn(new Options());
 
-        SentrySdk::setCurrentHub($hub);
+        SentrySdk::getGlobalScope()->setClient($client);
 
-        $this->assertSame($transaction, startTransaction($transactionContext, $customSamplingContext));
+        $transaction = startTransaction($transactionContext, $customSamplingContext);
+
+        $this->assertSame('foo', $transaction->getName());
     }
 
     public function testTraceReturnsClosureResult(): void
@@ -514,54 +977,120 @@ final class FunctionsTest extends TestCase
 
     public function testTraceCorrectlyReplacesAndRestoresCurrentSpan(): void
     {
-        $hub = new Hub();
-
         $transaction = new Transaction(TransactionContext::make());
         $transaction->setSampled(true);
+        $outerScope = SentrySdk::getIsolationScope();
+        $outerScope->setSpan($transaction);
 
-        $hub->setSpan($transaction);
+        $this->assertSame($transaction, SentrySdk::getIsolationScope()->getSpan());
 
-        SentrySdk::setCurrentHub($hub);
+        $childSpan = null;
 
-        $this->assertSame($transaction, $hub->getSpan());
+        trace(function (IsolationScope $scope) use ($outerScope, $transaction, &$childSpan): void {
+            $childSpan = $scope->getSpan();
 
-        trace(function () use ($transaction, $hub) {
-            $this->assertNotSame($transaction, $hub->getSpan());
+            $this->assertNotSame($outerScope, $scope);
+            $this->assertNotSame($transaction, $childSpan);
+            $this->assertSame($childSpan, SentrySdk::getIsolationScope()->getSpan());
+            $this->assertNull($childSpan->getEndTimestamp());
         }, new SpanContext());
 
-        $this->assertSame($transaction, $hub->getSpan());
+        $this->assertNotNull($childSpan);
+        $this->assertNotNull($childSpan->getEndTimestamp());
+        $this->assertSame($outerScope, SentrySdk::getIsolationScope());
+        $this->assertSame($transaction, SentrySdk::getIsolationScope()->getSpan());
 
         try {
-            trace(static function () {
+            trace(function (IsolationScope $scope) use ($transaction): void {
+                $this->assertNotSame($transaction, $scope->getSpan());
+
                 throw new \RuntimeException('Throwing should still restore the previous span');
             }, new SpanContext());
         } catch (\RuntimeException $e) {
-            $this->assertSame($transaction, $hub->getSpan());
+            $this->assertSame($outerScope, SentrySdk::getIsolationScope());
+            $this->assertSame($transaction, SentrySdk::getIsolationScope()->getSpan());
         }
+    }
+
+    public function testTraceSetsAnErrorStatusWhenTheCallableThrows(): void
+    {
+        $transaction = new Transaction(TransactionContext::make());
+        $transaction->setSampled(true);
+        SentrySdk::getIsolationScope()->setSpan($transaction);
+
+        $span = null;
+
+        try {
+            trace(static function (IsolationScope $scope) use (&$span): void {
+                $span = $scope->getSpan();
+
+                throw new \RuntimeException('failed');
+            }, new SpanContext());
+
+            $this->fail('The exception of the callable should be rethrown.');
+        } catch (\RuntimeException $exception) {
+            $this->assertSame('failed', $exception->getMessage());
+        }
+
+        $this->assertNotNull($span);
+        $this->assertSame(SpanStatus::internalError(), $span->getStatus());
+    }
+
+    public function testTraceKeepsTheStatusSetByTheCallableWhenItThrows(): void
+    {
+        $transaction = new Transaction(TransactionContext::make());
+        $transaction->setSampled(true);
+        SentrySdk::getIsolationScope()->setSpan($transaction);
+
+        $span = null;
+
+        try {
+            trace(static function (IsolationScope $scope) use (&$span): void {
+                $span = $scope->getSpan();
+                $span->setStatus(SpanStatus::notFound());
+
+                throw new \RuntimeException('failed');
+            }, new SpanContext());
+        } catch (\RuntimeException $exception) {
+        }
+
+        $this->assertNotNull($span);
+        $this->assertSame(SpanStatus::notFound(), $span->getStatus());
+    }
+
+    public function testTraceLeavesTheStatusUnsetWhenTheCallableReturns(): void
+    {
+        $transaction = new Transaction(TransactionContext::make());
+        $transaction->setSampled(true);
+        SentrySdk::getIsolationScope()->setSpan($transaction);
+
+        $span = trace(static function (IsolationScope $scope): ?Span {
+            return $scope->getSpan();
+        }, new SpanContext());
+
+        $this->assertNotNull($span);
+        $this->assertNull($span->getStatus());
     }
 
     public function testTraceDoesntCreateSpanIfTransactionIsNotSampled(): void
     {
-        $scope = $this->createMock(Scope::class);
-
-        $hub = new Hub(null, $scope);
-
         $transaction = new Transaction(TransactionContext::make());
         $transaction->setSampled(false);
 
-        $scope->expects($this->never())
-            ->method('setSpan');
-        $scope->expects($this->exactly(3))
-            ->method('getSpan')
-            ->willReturn($transaction);
+        $outerScope = SentrySdk::getIsolationScope();
+        $outerScope->setSpan($transaction);
+        $callbackScope = null;
 
-        SentrySdk::setCurrentHub($hub);
+        trace(function (IsolationScope $scope) use ($transaction, &$callbackScope): void {
+            $callbackScope = $scope;
 
-        trace(function () use ($transaction, $hub) {
-            $this->assertSame($transaction, $hub->getSpan());
+            $this->assertSame($transaction, $scope->getSpan());
+            $this->assertSame($transaction, SentrySdk::getIsolationScope()->getSpan());
         }, SpanContext::make());
 
-        $this->assertSame($transaction, $hub->getSpan());
+        $this->assertNotSame($outerScope, $callbackScope);
+        $this->assertSame($outerScope, SentrySdk::getIsolationScope());
+        $this->assertSame($transaction, SentrySdk::getIsolationScope()->getSpan());
     }
 
     public function testTraceparentWithTracingDisabled(): void
@@ -570,11 +1099,7 @@ final class FunctionsTest extends TestCase
         $propagationContext->setTraceId(new TraceId('566e3688a61d4bc888951642d6f14a19'));
         $propagationContext->setSpanId(new SpanId('566e3688a61d4bc8'));
 
-        $scope = new Scope($propagationContext);
-
-        $hub = new Hub(null, $scope);
-
-        SentrySdk::setCurrentHub($hub);
+        SentrySdk::getCurrentRuntimeContext()->setIsolationScope(new IsolationScope($propagationContext));
 
         $traceParent = getTraceparent();
 
@@ -590,9 +1115,7 @@ final class FunctionsTest extends TestCase
                 'traces_sample_rate' => 1.0,
             ]));
 
-        $hub = new Hub($client);
-
-        SentrySdk::setCurrentHub($hub);
+        SentrySdk::getGlobalScope()->setClient($client);
 
         $spanContext = (new SpanContext())
             ->setTraceId(new TraceId('566e3688a61d4bc888951642d6f14a19'))
@@ -600,7 +1123,7 @@ final class FunctionsTest extends TestCase
 
         $span = new Span($spanContext);
 
-        $hub->setSpan($span);
+        SentrySdk::getIsolationScope()->setSpan($span);
 
         $traceParent = getTraceparent();
 
@@ -620,7 +1143,7 @@ final class FunctionsTest extends TestCase
             ];
         });
 
-        SentrySdk::setCurrentHub(new Hub(null, new Scope($propagationContext)));
+        SentrySdk::getCurrentRuntimeContext()->setIsolationScope(new IsolationScope($propagationContext));
 
         $this->assertSame('', getTraceparent());
         $this->assertSame('', getBaggage());
@@ -634,8 +1157,6 @@ final class FunctionsTest extends TestCase
         $propagationContext->setTraceId(new TraceId('566e3688a61d4bc888951642d6f14a19'));
         $propagationContext->setSampleRand(0.25);
 
-        $scope = new Scope($propagationContext);
-
         $client = $this->createMock(ClientInterface::class);
         $client->expects($this->atLeastOnce())
             ->method('getOptions')
@@ -644,13 +1165,13 @@ final class FunctionsTest extends TestCase
                 'environment' => 'development',
             ]));
 
-        $hub = new Hub($client, $scope);
-
-        SentrySdk::setCurrentHub($hub);
+        SentrySdk::getGlobalScope()->setClient($client);
+        SentrySdk::getCurrentRuntimeContext()->setIsolationScope(new IsolationScope($propagationContext));
 
         $baggage = getBaggage();
 
         $this->assertSame('sentry-trace_id=566e3688a61d4bc888951642d6f14a19,sentry-sample_rand=0.25,sentry-release=1.0.0,sentry-environment=development', $baggage);
+        $this->assertNotNull($propagationContext->getDynamicSamplingContext());
     }
 
     public function testBaggageWithTracingEnabled(): void
@@ -664,9 +1185,7 @@ final class FunctionsTest extends TestCase
                 'environment' => 'development',
             ]));
 
-        $hub = new Hub($client);
-
-        SentrySdk::setCurrentHub($hub);
+        SentrySdk::getGlobalScope()->setClient($client);
 
         $transactionContext = new TransactionContext();
         $transactionContext->setName('Test');
@@ -679,50 +1198,50 @@ final class FunctionsTest extends TestCase
 
         $span = $transaction->startChild($spanContext);
 
-        $hub->setSpan($span);
+        SentrySdk::getIsolationScope()->setSpan($span);
 
         $baggage = getBaggage();
 
         $this->assertSame('sentry-trace_id=566e3688a61d4bc888951642d6f14a19,sentry-sample_rate=1,sentry-transaction=Test,sentry-release=1.0.0,sentry-environment=development,sentry-sampled=true,sentry-sample_rand=0.25', $baggage);
     }
 
-    public function testTraceHeadersUseTheGivenHub(): void
+    public function testTraceHeadersUseTheGivenScope(): void
     {
-        $currentHubClient = $this->createMock(ClientInterface::class);
-        $currentHubClient->method('getOptions')->willReturn(new Options(['traces_sample_rate' => 1.0]));
+        $currentClient = $this->createMock(ClientInterface::class);
+        $currentClient->method('getOptions')->willReturn(new Options(['traces_sample_rate' => 1.0]));
 
-        $currentHub = new Hub($currentHubClient);
-        $currentHub->setSpan($currentHub->startTransaction(new TransactionContext()));
-
-        SentrySdk::setCurrentHub($currentHub);
+        SentrySdk::init($currentClient);
+        SentrySdk::getIsolationScope()->setSpan(startTransaction(new TransactionContext()));
 
         $client = $this->createMock(ClientInterface::class);
         $client->method('getOptions')->willReturn(new Options(['traces_sample_rate' => 1.0]));
 
-        $hub = new Hub($client);
-        $transaction = $hub->startTransaction(new TransactionContext());
-        $hub->setSpan($transaction);
+        $scope = new IsolationScope();
+        $scope->setClient($client);
+        $transaction = new Transaction(TransactionContext::make()->setSampled(true), $scope);
+        $scope->setSpan($transaction);
 
-        $this->assertSame($transaction->toTraceparent(), getTraceparent($hub));
-        $this->assertSame($transaction->toBaggage(), getBaggage($hub));
+        $this->assertSame($transaction->toTraceparent(), getTraceparent($scope));
+        $this->assertSame($transaction->toBaggage(), getBaggage($scope));
     }
 
-    public function testBaggageUsesTheGivenHubWithoutASpan(): void
+    public function testBaggageUsesTheGivenScopeWithoutASpan(): void
     {
-        $currentHubClient = $this->createMock(ClientInterface::class);
-        $currentHubClient->method('getOptions')->willReturn(new Options(['release' => 'current-hub-release']));
+        $currentClient = $this->createMock(ClientInterface::class);
+        $currentClient->method('getOptions')->willReturn(new Options(['release' => 'current-scope-release']));
 
-        SentrySdk::setCurrentHub(new Hub($currentHubClient));
+        SentrySdk::init($currentClient);
 
         $client = $this->createMock(ClientInterface::class);
-        $client->method('getOptions')->willReturn(new Options(['release' => 'given-hub-release']));
+        $client->method('getOptions')->willReturn(new Options(['release' => 'given-scope-release']));
 
-        $hub = new Hub($client);
+        $scope = new IsolationScope();
+        $scope->setClient($client);
 
-        $baggage = getBaggage($hub);
+        $baggage = getBaggage($scope);
 
-        $this->assertStringContainsString('sentry-release=given-hub-release', $baggage);
-        $this->assertStringNotContainsString('current-hub-release', $baggage);
+        $this->assertStringContainsString('sentry-release=given-scope-release', $baggage);
+        $this->assertStringNotContainsString('current-scope-release', $baggage);
     }
 
     public function testGetOtlpTracesEndpointUrlFallsBackToDsn(): void
@@ -738,7 +1257,7 @@ final class FunctionsTest extends TestCase
                 'dsn' => 'https://public@example.com/1',
             ]));
 
-        SentrySdk::setCurrentHub(new Hub($client));
+        SentrySdk::getGlobalScope()->setClient($client);
 
         $this->assertSame('https://example.com/api/1/integration/otlp/v1/traces/', getOtlpTracesEndpointUrl());
     }
@@ -757,16 +1276,17 @@ final class FunctionsTest extends TestCase
                 'dsn' => 'https://public@example.com/1',
             ]));
 
-        SentrySdk::setCurrentHub(new Hub($client));
+        SentrySdk::getGlobalScope()->setClient($client);
 
         $this->assertSame('http://collector:4318/v1/traces', getOtlpTracesEndpointUrl());
     }
 
     public function testContinueTrace(): void
     {
-        $hub = new Hub();
+        SentrySdk::getGlobalScope()->setClient(new NoOpClient());
 
-        SentrySdk::setCurrentHub($hub);
+        $scope = new IsolationScope();
+        SentrySdk::getCurrentRuntimeContext()->setIsolationScope($scope);
 
         $transactionContext = continueTrace(
             '566e3688a61d4bc888951642d6f14a19-566e3688a61d4bc8-1',
@@ -777,17 +1297,15 @@ final class FunctionsTest extends TestCase
         $this->assertSame('566e3688a61d4bc8', (string) $transactionContext->getParentSpanId());
         $this->assertTrue($transactionContext->getParentSampled());
 
-        configureScope(function (Scope $scope): void {
-            $propagationContext = $scope->getPropagationContext();
+        $propagationContext = $scope->getPropagationContext();
 
-            $this->assertSame('566e3688a61d4bc888951642d6f14a19', (string) $propagationContext->getTraceId());
-            $this->assertSame('566e3688a61d4bc8', (string) $propagationContext->getParentSpanId());
+        $this->assertSame('566e3688a61d4bc888951642d6f14a19', (string) $propagationContext->getTraceId());
+        $this->assertSame('566e3688a61d4bc8', (string) $propagationContext->getParentSpanId());
 
-            $dynamicSamplingContext = $propagationContext->getDynamicSamplingContext();
+        $dynamicSamplingContext = $propagationContext->getDynamicSamplingContext();
 
-            $this->assertSame('566e3688a61d4bc888951642d6f14a19', (string) $dynamicSamplingContext->get('trace_id'));
-            $this->assertTrue($dynamicSamplingContext->isFrozen());
-        });
+        $this->assertSame('566e3688a61d4bc888951642d6f14a19', (string) $dynamicSamplingContext->get('trace_id'));
+        $this->assertTrue($dynamicSamplingContext->isFrozen());
     }
 
     public function testContinueTraceWhenOrgMismatch(): void
@@ -800,8 +1318,10 @@ final class FunctionsTest extends TestCase
                 'org_id' => 1,
             ]));
 
-        $hub = new Hub($client);
-        SentrySdk::setCurrentHub($hub);
+        SentrySdk::getGlobalScope()->setClient($client);
+
+        $scope = new IsolationScope();
+        SentrySdk::getCurrentRuntimeContext()->setIsolationScope($scope);
 
         $transactionContext = continueTrace(
             '566e3688a61d4bc888951642d6f14a19-566e3688a61d4bc8-1',
@@ -818,14 +1338,12 @@ final class FunctionsTest extends TestCase
         $this->assertNull($transactionContext->getMetadata()->getDynamicSamplingContext());
         $this->assertNotNull($newSampleRand);
 
-        configureScope(function (Scope $scope) use ($newTraceId, $newSampleRand): void {
-            $propagationContext = $scope->getPropagationContext();
+        $propagationContext = $scope->getPropagationContext();
 
-            $this->assertSame($newTraceId, (string) $propagationContext->getTraceId());
-            $this->assertNull($propagationContext->getParentSpanId());
-            $this->assertNull($propagationContext->getDynamicSamplingContext());
-            $this->assertSame($newSampleRand, $propagationContext->getSampleRand());
-        });
+        $this->assertSame($newTraceId, (string) $propagationContext->getTraceId());
+        $this->assertNull($propagationContext->getParentSpanId());
+        $this->assertNull($propagationContext->getDynamicSamplingContext());
+        $this->assertSame($newSampleRand, $propagationContext->getSampleRand());
     }
 
     public function testContinueTraceWhenOrgMatch(): void
@@ -838,8 +1356,10 @@ final class FunctionsTest extends TestCase
                 'org_id' => 1,
             ]));
 
-        $hub = new Hub($client);
-        SentrySdk::setCurrentHub($hub);
+        SentrySdk::getGlobalScope()->setClient($client);
+
+        $scope = new IsolationScope();
+        SentrySdk::getCurrentRuntimeContext()->setIsolationScope($scope);
 
         $transactionContext = continueTrace(
             '566e3688a61d4bc888951642d6f14a19-566e3688a61d4bc8-1',
@@ -850,16 +1370,103 @@ final class FunctionsTest extends TestCase
         $this->assertSame('566e3688a61d4bc8', (string) $transactionContext->getParentSpanId());
         $this->assertTrue($transactionContext->getParentSampled());
 
-        configureScope(function (Scope $scope): void {
-            $propagationContext = $scope->getPropagationContext();
+        $propagationContext = $scope->getPropagationContext();
 
-            $this->assertSame('566e3688a61d4bc888951642d6f14a19', (string) $propagationContext->getTraceId());
-            $this->assertSame('566e3688a61d4bc8', (string) $propagationContext->getParentSpanId());
+        $this->assertSame('566e3688a61d4bc888951642d6f14a19', (string) $propagationContext->getTraceId());
+        $this->assertSame('566e3688a61d4bc8', (string) $propagationContext->getParentSpanId());
 
-            $dynamicSamplingContext = $propagationContext->getDynamicSamplingContext();
+        $dynamicSamplingContext = $propagationContext->getDynamicSamplingContext();
 
-            $this->assertNotNull($dynamicSamplingContext);
-            $this->assertSame('1', $dynamicSamplingContext->get('org_id'));
+        $this->assertNotNull($dynamicSamplingContext);
+        $this->assertSame('1', $dynamicSamplingContext->get('org_id'));
+    }
+
+    /**
+     * @backupGlobals enabled
+     */
+    public function testStartTransactionInheritsStartupEnvironmentTrace(): void
+    {
+        $_SERVER['SENTRY_TRACE'] = '771a43a4192642f0b136d5159a501700-1234567890abcdef-1';
+        $_SERVER['SENTRY_BAGGAGE'] = 'sentry-trace_id=771a43a4192642f0b136d5159a501700,sentry-sample_rate=0.5,sentry-sample_rand=0.25';
+
+        init([
+            'dsn' => 'https://public@example.invalid/1',
+            'traces_sample_rate' => 0.0,
+            'transport' => StubTransport::getInstance(),
+        ]);
+
+        $context = TransactionContext::make()->setName('console:job');
+        $transaction = startTransaction($context);
+
+        $this->assertSame('771a43a4192642f0b136d5159a501700', (string) $transaction->getTraceId());
+        $this->assertSame('1234567890abcdef', (string) $transaction->getParentSpanId());
+        $this->assertTrue($transaction->getSampled());
+        $this->assertSame('771a43a4192642f0b136d5159a501700', $transaction->getDynamicSamplingContext()->get('trace_id'));
+
+        // Caller's context object is not mutated in place
+        $this->assertNull($context->getTraceId());
+
+        // An explicit trace ID on TransactionContext is preserved
+        $explicitTraceId = new TraceId('566e3688a61d4bc888951642d6f14a19');
+        $explicitTransaction = startTransaction(TransactionContext::make()->setTraceId($explicitTraceId));
+
+        $this->assertSame('566e3688a61d4bc888951642d6f14a19', (string) $explicitTransaction->getTraceId());
+        $this->assertNull($explicitTransaction->getParentSpanId());
+    }
+
+    public function testStartTransactionInheritsIncomingTraceFromContinueTrace(): void
+    {
+        init([
+            'dsn' => 'https://public@example.invalid/1',
+            'traces_sample_rate' => 0.0,
+            'transport' => StubTransport::getInstance(),
+        ]);
+
+        continueTrace(
+            '566e3688a61d4bc888951642d6f14a19-566e3688a61d4bc8-1',
+            'sentry-trace_id=566e3688a61d4bc888951642d6f14a19'
+        );
+
+        $transaction = startTransaction(TransactionContext::make()->setName('child-command'));
+
+        $this->assertSame('566e3688a61d4bc888951642d6f14a19', (string) $transaction->getTraceId());
+        $this->assertSame('566e3688a61d4bc8', (string) $transaction->getParentSpanId());
+        $this->assertTrue($transaction->getSampled());
+        $this->assertSame('566e3688a61d4bc888951642d6f14a19', $transaction->getDynamicSamplingContext()->get('trace_id'));
+    }
+
+    private function setClientAndIsolationScope(ClientInterface $client): IsolationScope
+    {
+        SentrySdk::init();
+
+        SentrySdk::getGlobalScope()->clear();
+        SentrySdk::getGlobalScope()->setTag('scope', 'global');
+        SentrySdk::getGlobalScope()->setTag('global', 'yes');
+        SentrySdk::getGlobalScope()->setClient($client);
+
+        $scope = new IsolationScope();
+        $scope->setTag('scope', 'isolation');
+        $scope->setTag('isolation', 'yes');
+        SentrySdk::getCurrentRuntimeContext()->setIsolationScope($scope);
+
+        return $scope;
+    }
+
+    private function captureScopeConstraint(IsolationScope $isolationScope)
+    {
+        return $this->callback(function (IsolationScope $captureScope) use ($isolationScope): bool {
+            $this->assertSame($isolationScope, $captureScope);
+
+            $event = SentrySdk::getGlobalScope()->merge($captureScope)->applyToEvent(Event::createEvent());
+
+            $this->assertNotNull($event);
+            $this->assertSame([
+                'scope' => 'isolation',
+                'global' => 'yes',
+                'isolation' => 'yes',
+            ], $event->getTags());
+
+            return true;
         });
     }
 
@@ -881,7 +1488,7 @@ final class FunctionsTest extends TestCase
                 return $event->getType() === EventType::profileChunk() && $event->getProfileChunk() !== null;
             }));
 
-        SentrySdk::setCurrentHub(new Hub($client));
+        SentrySdk::init($client);
 
         profiler()->start();
 
@@ -912,7 +1519,7 @@ final class FunctionsTest extends TestCase
                 return $event->getType() === EventType::profileChunk() && $event->getProfileChunk() !== null;
             }));
 
-        SentrySdk::setCurrentHub(new Hub($client));
+        SentrySdk::init($client);
 
         $profiler = Profiles::getInstance()->continuousProfiler();
         $profiler->start();
@@ -938,7 +1545,7 @@ final class FunctionsTest extends TestCase
                 'profile_session_sample_rate' => 1.0,
             ]));
 
-        SentrySdk::setCurrentHub(new Hub($client));
+        SentrySdk::init($client);
 
         $profiler = Profiles::getInstance()->continuousProfiler();
 
@@ -966,7 +1573,7 @@ final class FunctionsTest extends TestCase
                 'profile_session_sample_rate' => 1.0,
             ]));
 
-        SentrySdk::setCurrentHub(new Hub($client));
+        SentrySdk::init($client);
 
         $profiler = Profiles::getInstance()->continuousProfiler();
         $profiler->start();
@@ -978,6 +1585,136 @@ final class FunctionsTest extends TestCase
         $profiler->stop();
     }
 
+    /**
+     * @requires extension excimer
+     */
+    public function testStartTransactionProfilesSampledTransactionsInTraceLifecycle(): void
+    {
+        StubTransport::$events = [];
+
+        self::initWithProfileLifecycleTrace();
+
+        $profiler = Profiles::getInstance()->continuousProfiler();
+
+        $transaction = startTransaction(TransactionContext::make());
+
+        $this->assertTrue($profiler->isRunning());
+
+        $profilerId = $profiler->getProfilerId();
+
+        $this->assertSame($profilerId, $transaction->getData('profiler_id'));
+
+        self::busyWait(0.05);
+
+        $transaction->finish();
+
+        $this->assertFalse($profiler->isRunning());
+        $this->assertCount(2, StubTransport::$events);
+
+        [$chunkEvent, $transactionEvent] = StubTransport::$events;
+
+        $this->assertNotNull($chunkEvent->getProfileChunk());
+        $this->assertSame($profilerId, $chunkEvent->getProfileChunk()->getProfilerId());
+        $this->assertSame(['profiler_id' => $profilerId], $transactionEvent->getContexts()['profile']);
+    }
+
+    /**
+     * @requires extension excimer
+     */
+    public function testContinuousProfilerRunsUntilTheLastSampledTransactionIsFinished(): void
+    {
+        StubTransport::$events = [];
+
+        self::initWithProfileLifecycleTrace();
+
+        $profiler = Profiles::getInstance()->continuousProfiler();
+
+        $firstTransaction = startTransaction(TransactionContext::make());
+        $secondTransaction = startTransaction(TransactionContext::make());
+
+        $profilerId = $profiler->getProfilerId();
+
+        self::busyWait(0.05);
+        $firstFinishTimestamp = microtime(true);
+
+        $firstTransaction->finish();
+
+        $this->assertTrue($profiler->isRunning());
+        $this->assertSame($profilerId, $profiler->getProfilerId());
+
+        self::busyWait(0.05);
+
+        $secondTransaction->finish();
+
+        $this->assertFalse($profiler->isRunning());
+
+        $chunkEvents = array_values(array_filter(StubTransport::$events, static function (Event $event): bool {
+            return $event->getProfileChunk() !== null;
+        }));
+
+        $this->assertCount(1, $chunkEvents);
+
+        $payload = $chunkEvents[0]->getProfileChunk()->getFormattedData($chunkEvents[0]);
+
+        $this->assertNotNull($payload);
+        $this->assertLessThan($firstFinishTimestamp, $payload['profile']['samples'][0]['timestamp']);
+    }
+
+    /**
+     * @dataProvider profileStartupCallbackProvider
+     *
+     * @requires extension excimer
+     */
+    public function testCanceledTransactionStartupReleasesItsContinuousProfilingRoot(string $callbackOption): void
+    {
+        self::initWithProfileLifecycleTrace();
+
+        $profiler = Profiles::getInstance()->continuousProfiler();
+        $firstTransaction = startTransaction(TransactionContext::make());
+
+        $cancellation = new \RuntimeException('Request canceled');
+        SentrySdk::setCancellationDetector(static function (\Throwable $exception) use ($cancellation): bool {
+            return $exception === $cancellation;
+        });
+
+        withIsolationScope(function (IsolationScope $scope) use ($callbackOption, $cancellation): void {
+            $scope->setClient(new Client(new Options([
+                'traces_sample_rate' => 1.0,
+                'profile_lifecycle' => 'trace',
+                'profiles_sample_rate' => 1.0,
+                $callbackOption => static function () use ($cancellation): void {
+                    throw $cancellation;
+                },
+            ]), StubTransport::getInstance()));
+
+            try {
+                startTransaction(TransactionContext::make());
+                $this->fail('Expected the cancellation to propagate.');
+            } catch (\RuntimeException $exception) {
+                $this->assertSame($cancellation, $exception);
+            }
+        });
+
+        $this->assertTrue($profiler->isRunning());
+        $firstTransaction->finish();
+        $this->assertFalse($profiler->isRunning());
+    }
+
+    public static function profileStartupCallbackProvider(): \Generator
+    {
+        yield 'sampler' => ['profiles_sampler'];
+        yield 'factory' => ['profiler_factory'];
+    }
+
+    private static function initWithProfileLifecycleTrace(): void
+    {
+        SentrySdk::init(new Client(new Options([
+            'traces_sample_rate' => 1.0,
+            'profile_lifecycle' => 'trace',
+            'profile_session_sample_rate' => 1.0,
+        ]), StubTransport::getInstance()));
+    }
+
     private static function busyWait(float $seconds): void
     {
         $end = microtime(true) + $seconds;
@@ -985,5 +1722,16 @@ final class FunctionsTest extends TestCase
         while (microtime(true) < $end) {
             // Burn CPU so that Excimer collects samples
         }
+    }
+
+    /**
+     * @param Breadcrumb[] $expectedBreadcrumbs
+     */
+    private function assertScopeBreadcrumbs(IsolationScope $scope, array $expectedBreadcrumbs): void
+    {
+        $event = (new GlobalScope())->merge($scope)->applyToEvent(Event::createEvent());
+
+        $this->assertNotNull($event);
+        $this->assertSame($expectedBreadcrumbs, $event->getBreadcrumbs());
     }
 }

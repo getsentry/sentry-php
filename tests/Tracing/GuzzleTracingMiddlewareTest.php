@@ -18,15 +18,18 @@ use Psr\Http\Message\StreamInterface;
 use Sentry\ClientInterface;
 use Sentry\Event;
 use Sentry\EventType;
+use Sentry\NoOpClient;
 use Sentry\Options;
 use Sentry\SentrySdk;
-use Sentry\State\Hub;
+use Sentry\State\GlobalScope;
+use Sentry\State\IsolationScope;
 use Sentry\State\Scope;
 use Sentry\Tracing\GuzzleTracingMiddleware;
 use Sentry\Tracing\Span;
 use Sentry\Tracing\SpanStatus;
 use Sentry\Tracing\Transaction;
 use Sentry\Tracing\TransactionContext;
+use Sentry\Tracing\TransactionSampler;
 
 final class GuzzleTracingMiddlewareTest extends TestCase
 {
@@ -38,16 +41,15 @@ final class GuzzleTracingMiddlewareTest extends TestCase
                 'traces_sample_rate' => 0,
             ]));
 
-        $hub = new Hub($client);
-        SentrySdk::setCurrentHub($hub);
+        SentrySdk::init($client);
 
-        $transaction = $hub->startTransaction(TransactionContext::make());
+        $transaction = \Sentry\startTransaction(TransactionContext::make());
 
         $this->assertFalse($transaction->getSampled());
 
         $expectedPromiseResult = new Response();
 
-        $middleware = GuzzleTracingMiddleware::trace($hub);
+        $middleware = GuzzleTracingMiddleware::trace();
         $function = $middleware(static function () use ($expectedPromiseResult): PromiseInterface {
             return new FulfilledPromise($expectedPromiseResult);
         });
@@ -65,13 +67,11 @@ final class GuzzleTracingMiddlewareTest extends TestCase
 
         $this->assertNull($transaction->getSpanRecorder());
 
-        $hub->configureScope(function (Scope $scope): void {
-            $event = Event::createEvent();
+        $event = Event::createEvent();
 
-            $scope->applyToEvent($event);
+        (new GlobalScope())->merge(SentrySdk::getIsolationScope())->applyToEvent($event);
 
-            $this->assertCount(1, $event->getBreadcrumbs());
-        });
+        $this->assertCount(1, $event->getBreadcrumbs());
     }
 
     public function testTraceCreatesBreadcrumbIfSpanIsRecorded(): void
@@ -82,16 +82,15 @@ final class GuzzleTracingMiddlewareTest extends TestCase
                 'traces_sample_rate' => 1,
             ]));
 
-        $hub = new Hub($client);
-        SentrySdk::setCurrentHub($hub);
+        SentrySdk::init($client);
 
-        $transaction = $hub->startTransaction(TransactionContext::make());
+        $transaction = \Sentry\startTransaction(TransactionContext::make());
 
         $this->assertTrue($transaction->getSampled());
 
         $expectedPromiseResult = new Response();
 
-        $middleware = GuzzleTracingMiddleware::trace($hub);
+        $middleware = GuzzleTracingMiddleware::trace();
         $function = $middleware(static function () use ($expectedPromiseResult): PromiseInterface {
             return new FulfilledPromise($expectedPromiseResult);
         });
@@ -110,13 +109,61 @@ final class GuzzleTracingMiddlewareTest extends TestCase
         $this->assertNotNull($transaction->getSpanRecorder());
         $this->assertCount(1, $transaction->getSpanRecorder()->getSpans());
 
-        $hub->configureScope(function (Scope $scope): void {
-            $event = Event::createEvent();
+        $event = Event::createEvent();
 
-            $scope->applyToEvent($event);
+        (new GlobalScope())->merge(SentrySdk::getIsolationScope())->applyToEvent($event);
 
-            $this->assertCount(1, $event->getBreadcrumbs());
+        $this->assertCount(1, $event->getBreadcrumbs());
+    }
+
+    public function testTraceUsesProvidedIsolationScope(): void
+    {
+        $client = $this->createMock(ClientInterface::class);
+        $client->expects($this->atLeastOnce())
+            ->method('getOptions')
+            ->willReturn(new Options([
+                'trace_propagation_targets' => [
+                    'www.example.com',
+                ],
+            ]));
+
+        SentrySdk::init($client);
+
+        $currentScope = SentrySdk::getIsolationScope();
+
+        $providedScope = new IsolationScope();
+        $providedScope->setClient($client);
+
+        $request = new Request('GET', 'https://www.example.com');
+        $expectedPromiseResult = new Response();
+
+        $middleware = GuzzleTracingMiddleware::trace($providedScope);
+        $function = $middleware(function (Request $request) use ($expectedPromiseResult): PromiseInterface {
+            $this->assertNotEmpty($request->getHeader('sentry-trace'));
+            $this->assertNotEmpty($request->getHeader('baggage'));
+
+            return new FulfilledPromise($expectedPromiseResult);
         });
+
+        /** @var PromiseInterface $promise */
+        $promise = $function($request, []);
+
+        try {
+            $promiseResult = $promise->wait();
+        } catch (\Throwable $exception) {
+            $promiseResult = $exception;
+        }
+
+        $this->assertSame($expectedPromiseResult, $promiseResult);
+
+        $currentEvent = Event::createEvent();
+        (new GlobalScope())->merge($currentScope)->applyToEvent($currentEvent);
+
+        $providedEvent = Event::createEvent();
+        (new GlobalScope())->merge($providedScope)->applyToEvent($providedEvent);
+
+        $this->assertCount(0, $currentEvent->getBreadcrumbs());
+        $this->assertCount(1, $providedEvent->getBreadcrumbs());
     }
 
     /**
@@ -128,12 +175,11 @@ final class GuzzleTracingMiddlewareTest extends TestCase
         $client->method('getOptions')
             ->willReturn($options);
 
-        $hub = new Hub($client);
-        SentrySdk::setCurrentHub($hub);
+        SentrySdk::init($client);
 
         $expectedPromiseResult = new Response();
 
-        $middleware = GuzzleTracingMiddleware::trace($hub);
+        $middleware = GuzzleTracingMiddleware::trace();
         $function = $middleware(function (Request $request) use ($expectedPromiseResult, $headersShouldBePresent): PromiseInterface {
             if ($headersShouldBePresent) {
                 $this->assertNotEmpty($request->getHeader('sentry-trace'));
@@ -159,16 +205,15 @@ final class GuzzleTracingMiddlewareTest extends TestCase
         $client->method('getOptions')
             ->willReturn($options);
 
-        $hub = new Hub($client);
-        SentrySdk::setCurrentHub($hub);
+        SentrySdk::init($client);
 
-        $transaction = $hub->startTransaction(new TransactionContext());
+        $transaction = \Sentry\startTransaction(new TransactionContext());
 
-        $hub->setSpan($transaction);
+        SentrySdk::getIsolationScope()->setSpan($transaction);
 
         $expectedPromiseResult = new Response();
 
-        $middleware = GuzzleTracingMiddleware::trace($hub);
+        $middleware = GuzzleTracingMiddleware::trace();
         $function = $middleware(function (Request $request) use ($expectedPromiseResult, $headersShouldBePresent): PromiseInterface {
             if ($headersShouldBePresent) {
                 $this->assertNotEmpty($request->getHeader('sentry-trace'));
@@ -187,6 +232,21 @@ final class GuzzleTracingMiddlewareTest extends TestCase
         $transaction->finish();
     }
 
+    public function testTraceHeadersAreNotAddedWhenSdkIsNotInitialized(): void
+    {
+        SentrySdk::init(new NoOpClient());
+
+        $middleware = GuzzleTracingMiddleware::trace();
+        $function = $middleware(function (Request $request): PromiseInterface {
+            $this->assertEmpty($request->getHeader('sentry-trace'));
+            $this->assertEmpty($request->getHeader('baggage'));
+
+            return new FulfilledPromise(new Response());
+        });
+
+        $function(new Request('GET', 'https://www.example.com'), []);
+    }
+
     public function testTraceHeadersAreNotAddedWhenExternalPropagationContextIsActive(): void
     {
         Scope::registerExternalPropagationContext(static function (): array {
@@ -202,11 +262,10 @@ final class GuzzleTracingMiddlewareTest extends TestCase
                 'trace_propagation_targets' => null,
             ]));
 
-        $hub = new Hub($client);
-        SentrySdk::setCurrentHub($hub);
+        SentrySdk::init($client);
         $expectedPromiseResult = new Response();
 
-        $middleware = GuzzleTracingMiddleware::trace($hub);
+        $middleware = GuzzleTracingMiddleware::trace();
         $function = $middleware(function (Request $request) use ($expectedPromiseResult): PromiseInterface {
             $this->assertEmpty($request->getHeader('sentry-trace'));
             $this->assertEmpty($request->getHeader('baggage'));
@@ -329,17 +388,15 @@ final class GuzzleTracingMiddlewareTest extends TestCase
                 ],
             ]));
 
-        $hub = new Hub($client);
-        SentrySdk::setCurrentHub($hub);
+        SentrySdk::init($client);
+        $scope = SentrySdk::getIsolationScope();
 
         $client->expects($this->once())
             ->method('captureEvent')
-            ->with($this->callback(function (Event $eventArg) use ($hub, $request, $expectedPromiseResult, $expectedBreadcrumbData, $expectedSpanData): bool {
+            ->with($this->callback(function (Event $eventArg) use ($scope, $request, $expectedPromiseResult, $expectedBreadcrumbData, $expectedSpanData): bool {
                 $this->assertSame(EventType::transaction(), $eventArg->getType());
 
-                $hub->configureScope(static function (Scope $scope) use ($eventArg): void {
-                    $scope->applyToEvent($eventArg);
-                });
+                (new GlobalScope())->merge($scope)->applyToEvent($eventArg);
 
                 $spans = $eventArg->getSpans();
                 $breadcrumbs = $eventArg->getBreadcrumbs();
@@ -372,11 +429,11 @@ final class GuzzleTracingMiddlewareTest extends TestCase
                 return true;
             }));
 
-        $transaction = $hub->startTransaction(new TransactionContext());
+        $transaction = \Sentry\startTransaction(new TransactionContext());
 
-        $hub->setSpan($transaction);
+        $scope->setSpan($transaction);
 
-        $middleware = GuzzleTracingMiddleware::trace($hub);
+        $middleware = GuzzleTracingMiddleware::trace();
         $function = $middleware(function (Request $request) use ($expectedPromiseResult): PromiseInterface {
             $this->assertNotEmpty($request->getHeader('sentry-trace'));
             $this->assertNotEmpty($request->getHeader('baggage'));
@@ -405,7 +462,7 @@ final class GuzzleTracingMiddlewareTest extends TestCase
     public function testTraceCollectsConfiguredMetadata(): void
     {
         [$spanData, $breadcrumbData] = $this->traceExchange(
-            ['data_collection' => []],
+            [],
             new Request('GET', 'https://user:password@www.example.com/path?search=hello%20world&password=secret#fragment', [
                 'Authorization' => 'Bearer secret',
                 'Cookie' => 'session_id=secret; theme=dark',
@@ -528,7 +585,7 @@ final class GuzzleTracingMiddlewareTest extends TestCase
     public function testTraceSupportsNumericHeaderNames(): void
     {
         [$spanData] = $this->traceExchange(
-            ['data_collection' => []],
+            [],
             new Request('GET', 'https://www.example.com/', ['123' => 'request']),
             new Response(200, ['456' => 'response'])
         );
@@ -541,15 +598,15 @@ final class GuzzleTracingMiddlewareTest extends TestCase
     {
         $client = $this->createMock(ClientInterface::class);
         $client->method('getOptions')->willReturn(new Options(['traces_sample_rate' => 1]));
-        $hub = new Hub($client);
-        SentrySdk::setCurrentHub($hub);
-        $transaction = $hub->startTransaction(new TransactionContext());
-        $hub->setSpan($transaction);
+        SentrySdk::init($client);
+        $scope = SentrySdk::getIsolationScope();
+        $transaction = \Sentry\startTransaction(new TransactionContext());
+        $scope->setSpan($transaction);
 
         $sentRequests = [];
         $pendingPromises = [];
-        $function = (GuzzleTracingMiddleware::trace($hub))(static function (Request $request) use ($hub, &$sentRequests, &$pendingPromises): PromiseInterface {
-            $sentRequests[] = [$request, $hub->getSpan()];
+        $function = (GuzzleTracingMiddleware::trace($scope))(static function (Request $request) use ($scope, &$sentRequests, &$pendingPromises): PromiseInterface {
+            $sentRequests[] = [$request, $scope->getSpan()];
 
             return $pendingPromises[] = new Promise();
         });
@@ -578,26 +635,26 @@ final class GuzzleTracingMiddlewareTest extends TestCase
             $this->assertNotNull($span->getEndTimestamp());
         }
 
-        $this->assertSame($transaction, $hub->getSpan());
+        $this->assertSame($transaction, $scope->getSpan());
     }
 
-    public function testTraceHeadersUseTheSpanOfTheGivenHub(): void
+    public function testTraceHeadersUseTheSpanOfTheGivenIsolationScope(): void
     {
-        $currentHubClient = $this->createMock(ClientInterface::class);
-        $currentHubClient->method('getOptions')->willReturn(new Options(['traces_sample_rate' => 1]));
-        $currentHub = new Hub($currentHubClient);
-        SentrySdk::setCurrentHub($currentHub);
-        $currentHub->setSpan($currentHub->startTransaction(new TransactionContext()));
+        $currentClient = $this->createMock(ClientInterface::class);
+        $currentClient->method('getOptions')->willReturn(new Options(['traces_sample_rate' => 1]));
+        SentrySdk::init($currentClient);
+        SentrySdk::getIsolationScope()->setSpan(\Sentry\startTransaction(new TransactionContext()));
 
         $client = $this->createMock(ClientInterface::class);
         $client->method('getOptions')->willReturn(new Options(['traces_sample_rate' => 1]));
-        $hub = new Hub($client);
-        $transaction = $hub->startTransaction(new TransactionContext());
-        $hub->setSpan($transaction);
+        $scope = new IsolationScope();
+        $scope->setClient($client);
+        $transaction = TransactionSampler::startTransaction($client->getOptions(), new TransactionContext());
+        $scope->setSpan($transaction);
 
         $sentRequests = [];
-        $function = (GuzzleTracingMiddleware::trace($hub))(static function (Request $request) use ($hub, &$sentRequests): PromiseInterface {
-            $sentRequests[] = [$request, $hub->getSpan()];
+        $function = (GuzzleTracingMiddleware::trace($scope))(static function (Request $request) use ($scope, &$sentRequests): PromiseInterface {
+            $sentRequests[] = [$request, $scope->getSpan()];
 
             return new FulfilledPromise(new Response());
         });
@@ -620,12 +677,13 @@ final class GuzzleTracingMiddlewareTest extends TestCase
     {
         $client = $this->createMock(ClientInterface::class);
         $client->method('getOptions')->willReturn(new Options(['traces_sample_rate' => 1]));
-        $hub = new Hub($client);
-        $hub->setSpan($hub->startTransaction(new TransactionContext()));
+        $scope = new IsolationScope();
+        $scope->setClient($client);
+        $scope->setSpan(TransactionSampler::startTransaction($client->getOptions(), new TransactionContext()));
 
         $sentRequests = [];
-        $function = (GuzzleTracingMiddleware::trace($hub))(static function (Request $request) use ($hub, &$sentRequests): PromiseInterface {
-            $sentRequests[] = [$request, $hub->getSpan()];
+        $function = (GuzzleTracingMiddleware::trace($scope))(static function (Request $request) use ($scope, &$sentRequests): PromiseInterface {
+            $sentRequests[] = [$request, $scope->getSpan()];
 
             return new FulfilledPromise(new Response());
         });
@@ -664,11 +722,12 @@ final class GuzzleTracingMiddlewareTest extends TestCase
     {
         $client = $this->createMock(ClientInterface::class);
         $client->method('getOptions')->willReturn(new Options(['traces_sample_rate' => 1]));
-        $hub = new Hub($client);
-        $transaction = $hub->startTransaction(new TransactionContext());
-        $hub->setSpan($transaction);
+        SentrySdk::init($client);
+        $scope = SentrySdk::getIsolationScope();
+        $transaction = \Sentry\startTransaction(new TransactionContext());
+        $scope->setSpan($transaction);
         $exception = new \RuntimeException('Handler error');
-        $function = (GuzzleTracingMiddleware::trace($hub))(static function () use ($exception): PromiseInterface {
+        $function = (GuzzleTracingMiddleware::trace($scope))(static function () use ($exception): PromiseInterface {
             throw $exception;
         });
 
@@ -679,17 +738,18 @@ final class GuzzleTracingMiddlewareTest extends TestCase
             $this->assertSame($exception, $e);
         }
 
-        $this->assertSame($transaction, $hub->getSpan());
+        $this->assertSame($transaction, $scope->getSpan());
     }
 
     public function testTraceKeepsARejectionWhoseReasonIsNotAThrowable(): void
     {
         $client = $this->createMock(ClientInterface::class);
         $client->method('getOptions')->willReturn(new Options(['traces_sample_rate' => 1]));
-        $hub = new Hub($client);
-        $transaction = $hub->startTransaction(new TransactionContext());
-        $hub->setSpan($transaction);
-        $function = (GuzzleTracingMiddleware::trace($hub))(static function (): PromiseInterface {
+        $scope = new IsolationScope();
+        $scope->setClient($client);
+        $transaction = TransactionSampler::startTransaction($client->getOptions(), new TransactionContext());
+        $scope->setSpan($transaction);
+        $function = (GuzzleTracingMiddleware::trace($scope))(static function (): PromiseInterface {
             return new RejectedPromise('Connection refused');
         });
 
@@ -710,38 +770,16 @@ final class GuzzleTracingMiddlewareTest extends TestCase
         $this->assertSame(SpanStatus::internalError(), $spans[1]->getStatus());
     }
 
-    public function testTracePreservesExplicitSpanDataInLegacyMode(): void
-    {
-        $client = $this->createMock(ClientInterface::class);
-        $client->method('getOptions')->willReturn(new Options(['traces_sample_rate' => 1]));
-        $hub = new Hub($client);
-        $transaction = $hub->startTransaction(new TransactionContext());
-        $hub->setSpan($transaction);
-        $function = (GuzzleTracingMiddleware::trace($hub))(function () use ($hub): PromiseInterface {
-            $span = $hub->getSpan();
-            $this->assertNotNull($span);
-            $span->setData(['http.query' => 'explicit']);
-
-            return new FulfilledPromise(new Response(200));
-        });
-
-        $function(new Request('GET', 'https://www.example.com/?token=secret'), [])->wait();
-
-        $data = $this->getHttpSpan($transaction)->getData();
-        $this->assertSame('explicit', $data['http.query']);
-        $this->assertSame(200, $data['http.response.status_code']);
-        $this->assertArrayNotHasKey('url.full', $data);
-    }
-
     public function testTracePreservesExplicitSpanData(): void
     {
         $client = $this->createMock(ClientInterface::class);
-        $client->method('getOptions')->willReturn(new Options(['traces_sample_rate' => 1, 'data_collection' => []]));
-        $hub = new Hub($client);
-        $transaction = $hub->startTransaction(new TransactionContext());
-        $hub->setSpan($transaction);
-        $function = (GuzzleTracingMiddleware::trace($hub))(function () use ($hub): PromiseInterface {
-            $span = $hub->getSpan();
+        $client->method('getOptions')->willReturn(new Options(['traces_sample_rate' => 1]));
+        SentrySdk::init($client);
+        $scope = SentrySdk::getIsolationScope();
+        $transaction = \Sentry\startTransaction(new TransactionContext());
+        $scope->setSpan($transaction);
+        $function = (GuzzleTracingMiddleware::trace($scope))(function () use ($scope): PromiseInterface {
+            $span = $scope->getSpan();
             $this->assertNotNull($span);
             $span->setData([
                 'http.query' => 'explicit',
@@ -786,7 +824,7 @@ final class GuzzleTracingMiddlewareTest extends TestCase
 
     public static function enabledBodyCollectionProvider(): \Generator
     {
-        yield 'configured defaults' => [['data_collection' => []]];
+        yield 'defaults' => [[]];
         yield 'bodies independent of headers and cookies' => [['data_collection' => ['http_headers' => ['mode' => 'off'], 'cookies' => ['mode' => 'off']]]];
     }
 
@@ -811,7 +849,6 @@ final class GuzzleTracingMiddlewareTest extends TestCase
 
     public static function disabledBodyCollectionProvider(): \Generator
     {
-        yield 'legacy with PII and unlimited request size' => [['send_default_pii' => true, 'max_request_body_size' => 'always']];
         yield 'bodies disabled' => [['data_collection' => ['http_bodies' => []]]];
     }
 
@@ -851,7 +888,7 @@ final class GuzzleTracingMiddlewareTest extends TestCase
     public static function responseOnlyBodyCollectionProvider(): \Generator
     {
         yield 'incoming response only' => [['data_collection' => ['http_bodies' => ['incomingResponse']]]];
-        yield 'request size never does not disable response bodies' => [['data_collection' => [], 'max_request_body_size' => 'never']];
+        yield 'request size never does not disable response bodies' => [['max_request_body_size' => 'never']];
     }
 
     public function testTraceCollectsBodiesFromRejectedRequests(): void
@@ -860,7 +897,7 @@ final class GuzzleTracingMiddlewareTest extends TestCase
         $response = new Response(503, ['Content-Type' => 'application/json'], '{"error":"unavailable","token":"secret"}');
 
         [$spanData, $breadcrumbData] = $this->traceExchange(
-            ['data_collection' => []],
+            [],
             $request,
             RequestException::create($request, $response)
         );
@@ -887,14 +924,14 @@ final class GuzzleTracingMiddlewareTest extends TestCase
         $stream->expects($this->never())->method('rewind');
         $client = $this->createMock(ClientInterface::class);
         $client->method('getOptions')->willReturn(new Options($options + ['traces_sample_rate' => 1]));
-        $hub = new Hub($client);
-        SentrySdk::setCurrentHub($hub);
-        $transaction = $hub->startTransaction(new TransactionContext());
+        SentrySdk::init($client);
+        $scope = SentrySdk::getIsolationScope();
+        $transaction = \Sentry\startTransaction(new TransactionContext());
         if ($attachSpan) {
-            $hub->setSpan($transaction);
+            $scope->setSpan($transaction);
         }
         $response = new Response(200, ['Content-Type' => 'application/json'], $stream);
-        $function = (GuzzleTracingMiddleware::trace($hub))(static function () use ($response): PromiseInterface {
+        $function = (GuzzleTracingMiddleware::trace($scope))(static function () use ($response): PromiseInterface {
             return new FulfilledPromise($response);
         });
 
@@ -903,8 +940,8 @@ final class GuzzleTracingMiddlewareTest extends TestCase
 
     public static function unreadBodyProvider(): \Generator
     {
-        yield 'no parent span' => [['data_collection' => []], false];
-        yield 'unsampled parent' => [['data_collection' => [], 'traces_sample_rate' => 0], true];
+        yield 'no parent span' => [[], false];
+        yield 'unsampled parent' => [['traces_sample_rate' => 0], true];
     }
 
     /**
@@ -917,12 +954,12 @@ final class GuzzleTracingMiddlewareTest extends TestCase
     {
         $client = $this->createMock(ClientInterface::class);
         $client->method('getOptions')->willReturn(new Options($options + ['traces_sample_rate' => 1]));
-        $hub = new Hub($client);
-        SentrySdk::setCurrentHub($hub);
-        $transaction = $hub->startTransaction(new TransactionContext());
-        $hub->setSpan($transaction);
+        SentrySdk::init($client);
+        $scope = SentrySdk::getIsolationScope();
+        $transaction = \Sentry\startTransaction(new TransactionContext());
+        $scope->setSpan($transaction);
         $requestPosition = $request->getBody()->tell();
-        $function = (GuzzleTracingMiddleware::trace($hub))(function (Request $forwardedRequest) use ($request, $responseOrException, $requestPosition): PromiseInterface {
+        $function = (GuzzleTracingMiddleware::trace($scope))(function (Request $forwardedRequest) use ($request, $responseOrException, $requestPosition): PromiseInterface {
             $this->assertSame($requestPosition, $forwardedRequest->getBody()->tell());
             $this->assertSame((string) $request->getUri(), (string) $forwardedRequest->getUri());
             $this->assertSame($request->getHeader('Cookie'), $forwardedRequest->getHeader('Cookie'));
@@ -942,9 +979,7 @@ final class GuzzleTracingMiddlewareTest extends TestCase
         }
 
         $event = Event::createEvent();
-        $hub->configureScope(static function (Scope $scope) use ($event): void {
-            $scope->applyToEvent($event);
-        });
+        SentrySdk::getGlobalScope()->merge($scope)->applyToEvent($event);
         $this->assertCount(1, $event->getBreadcrumbs());
 
         return [$this->getHttpSpan($transaction)->getData(), $event->getBreadcrumbs()[0]->getMetadata()];
@@ -969,12 +1004,15 @@ final class GuzzleTracingMiddlewareTest extends TestCase
                 'url' => 'https://www.example.com',
                 'http.request.method' => 'GET',
                 'http.request.body.size' => 0,
+                'url.full' => 'https://www.example.com',
                 'http.response.body.size' => 0,
                 'http.response.status_code' => 200,
             ],
             [
                 'http.request.method' => 'GET',
                 'http.request.body.size' => 0,
+                'url.full' => 'https://www.example.com',
+                'http.request.header.host' => 'www.example.com',
                 'http.response.body.size' => 0,
                 'http.response.status_code' => 200,
             ],
@@ -987,11 +1025,12 @@ final class GuzzleTracingMiddlewareTest extends TestCase
             ]),
             new Response(200, ['Content-Type' => 'application/json', 'Set-Cookie' => 'theme=light']),
             [
-                'url' => 'https://www.example.com',
+                'url' => 'https://[Filtered]:[Filtered]@www.example.com?query=string#fragment=1',
                 'http.request.method' => 'GET',
                 'http.request.body.size' => 0,
                 'http.query' => 'query=string',
                 'http.fragment' => 'fragment=1',
+                'url.full' => 'https://[Filtered]:[Filtered]@www.example.com?query=string#fragment=1',
                 'http.response.body.size' => 0,
                 'http.response.status_code' => 200,
             ],
@@ -1000,8 +1039,14 @@ final class GuzzleTracingMiddlewareTest extends TestCase
                 'http.request.body.size' => 0,
                 'http.query' => 'query=string',
                 'http.fragment' => 'fragment=1',
+                'url.full' => 'https://[Filtered]:[Filtered]@www.example.com?query=string#fragment=1',
+                'http.request.header.host' => 'www.example.com',
+                'http.request.header.authorization' => '[Filtered]',
+                'http.request.header.cookie' => ['theme=dark'],
                 'http.response.body.size' => 0,
                 'http.response.status_code' => 200,
+                'http.response.header.content-type' => 'application/json',
+                'http.response.header.set-cookie' => ['theme=light'],
             ],
         ];
 
@@ -1012,14 +1057,19 @@ final class GuzzleTracingMiddlewareTest extends TestCase
                 'url' => 'https://www.example.com',
                 'http.request.method' => 'POST',
                 'http.request.body.size' => 10,
+                'url.full' => 'https://www.example.com',
                 'http.response.body.size' => 6,
                 'http.response.status_code' => 403,
             ],
             [
                 'http.request.method' => 'POST',
                 'http.request.body.size' => 10,
+                'url.full' => 'https://www.example.com',
+                'http.request.header.host' => 'www.example.com',
+                'http.request.body.data' => '[Filtered]',
                 'http.response.body.size' => 6,
                 'http.response.status_code' => 403,
+                'http.response.body.data' => '[Filtered]',
             ],
         ];
 
@@ -1030,10 +1080,13 @@ final class GuzzleTracingMiddlewareTest extends TestCase
                 'url' => 'https://www.example.com',
                 'http.request.method' => 'GET',
                 'http.request.body.size' => 0,
+                'url.full' => 'https://www.example.com',
             ],
             [
                 'http.request.method' => 'GET',
                 'http.request.body.size' => 0,
+                'url.full' => 'https://www.example.com',
+                'http.request.header.host' => 'www.example.com',
             ],
         ];
     }

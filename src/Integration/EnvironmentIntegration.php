@@ -8,7 +8,6 @@ use Sentry\Context\OsContext;
 use Sentry\Context\RuntimeContext;
 use Sentry\Event;
 use Sentry\SentrySdk;
-use Sentry\State\Scope;
 use Sentry\Util\PHPVersion;
 
 /**
@@ -23,8 +22,8 @@ final class EnvironmentIntegration implements IntegrationInterface
      */
     public function setupOnce(): void
     {
-        Scope::addGlobalEventProcessor(static function (Event $event): Event {
-            $integration = SentrySdk::getCurrentHub()->getIntegration(self::class);
+        SentrySdk::getGlobalScope()->addEventProcessor(static function (Event $event): Event {
+            $integration = SentrySdk::getClient()->getIntegration(self::class);
 
             if ($integration !== null) {
                 $event->setRuntimeContext($integration->updateRuntimeContext($event->getRuntimeContext()));

@@ -8,9 +8,11 @@ use Sentry\ClientInterface;
 use Sentry\ClientReport\ClientReportAggregator;
 use Sentry\ClientReport\Reason;
 use Sentry\Event;
+use Sentry\NoOpClient;
 use Sentry\Options;
 use Sentry\SentrySdk;
 use Sentry\Transport\DataCategory;
+use Sentry\Util\Random;
 use Sentry\Util\SentryUid;
 use Sentry\Util\TelemetryStorage;
 
@@ -158,8 +160,8 @@ final class ContinuousProfiler
             return;
         }
 
-        $client = SentrySdk::getCurrentHub()->getClient();
-        $options = $client !== null ? $client->getOptions() : null;
+        $client = SentrySdk::getClient();
+        $options = $client instanceof NoOpClient ? null : $client->getOptions();
 
         if ($options !== null && !$this->isSessionEnabled($options)) {
             return;
@@ -192,11 +194,7 @@ final class ContinuousProfiler
                 /** @var \ExcimerLog $excimerLog */
                 $this->completeChunks($excimerLog);
             } catch (\Throwable $exception) {
-                $client = SentrySdk::getCurrentHub()->getClient();
-
-                if ($client !== null) {
-                    $client->getOptions()->getLoggerOrNullLogger()->error('Failed to complete the profile chunks.', ['exception' => $exception]);
-                }
+                SentrySdk::getClient()->getOptions()->getLoggerOrNullLogger()->error('Failed to complete the profile chunks.', ['exception' => $exception]);
             }
         }, $this->maxSamplesPerChunk);
 
@@ -292,8 +290,8 @@ final class ContinuousProfiler
         $chunks = $this->clearProfiler();
         $this->activeRootSpans = [];
 
-        $client = SentrySdk::getCurrentHub()->getClient();
-        if ($client !== null) {
+        $client = SentrySdk::getClient();
+        if (!$client instanceof NoOpClient) {
             $this->sendChunks($client, $chunks);
         }
     }
@@ -362,10 +360,10 @@ final class ContinuousProfiler
             $this->profiler->flush();
         }
 
-        $client = SentrySdk::getCurrentHub()->getClient();
+        $client = SentrySdk::getClient();
 
         // Without a client the chunks stay pending until they can be sent
-        if ($client === null || $this->pendingChunks->isEmpty()) {
+        if ($client instanceof NoOpClient || $this->pendingChunks->isEmpty()) {
             return;
         }
 
@@ -481,8 +479,8 @@ final class ContinuousProfiler
             return;
         }
 
-        $client = SentrySdk::getCurrentHub()->getClient();
-        if ($client === null) {
+        $client = SentrySdk::getClient();
+        if ($client instanceof NoOpClient) {
             return;
         }
 
@@ -614,6 +612,6 @@ final class ContinuousProfiler
             return true;
         }
 
-        return mt_rand(0, mt_getrandmax() - 1) / mt_getrandmax() < $sampleRate;
+        return Random::float() < $sampleRate;
     }
 }

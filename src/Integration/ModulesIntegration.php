@@ -5,10 +5,8 @@ declare(strict_types=1);
 namespace Sentry\Integration;
 
 use Composer\InstalledVersions;
-use Jean85\PrettyVersions;
 use Sentry\Event;
 use Sentry\SentrySdk;
-use Sentry\State\Scope;
 
 /**
  * This integration logs with the event details all the versions of the packages
@@ -26,11 +24,9 @@ final class ModulesIntegration implements IntegrationInterface
      */
     public function setupOnce(): void
     {
-        Scope::addGlobalEventProcessor(static function (Event $event): Event {
-            $integration = SentrySdk::getCurrentHub()->getIntegration(self::class);
+        SentrySdk::getGlobalScope()->addEventProcessor(static function (Event $event): Event {
+            $integration = SentrySdk::getClient()->getIntegration(self::class);
 
-            // The integration could be bound to a client that is not the one
-            // attached to the current hub. If this is the case, bail out
             if ($integration !== null) {
                 $event->setModules(self::getComposerPackages());
             }
@@ -45,43 +41,18 @@ final class ModulesIntegration implements IntegrationInterface
     private static function getComposerPackages(): array
     {
         if (empty(self::$packages)) {
-            foreach (self::getInstalledPackages() as $package) {
+            foreach (InstalledVersions::getInstalledPackages() as $package) {
                 try {
-                    self::$packages[$package] = PrettyVersions::getVersion($package)->getPrettyVersion();
-                } catch (\Throwable $exception) {
-                    continue;
+                    $version = InstalledVersions::getPrettyVersion($package);
+                    if ($version !== null) {
+                        self::$packages[$package] = $version;
+                    }
+                } catch (\Throwable $t) {
+                    // Ignore it in case of any error
                 }
             }
         }
 
         return self::$packages;
-    }
-
-    /**
-     * @return string[]
-     */
-    private static function getInstalledPackages(): array
-    {
-        if (class_exists(InstalledVersions::class)) {
-            return InstalledVersions::getInstalledPackages();
-        }
-
-        $versionsClass = 'PackageVersions\\Versions';
-
-        if (class_exists($versionsClass)) {
-            // BC layer for Composer 1, using a transient dependency
-            /** @var mixed $versions */
-            $versions = \constant($versionsClass . '::VERSIONS');
-
-            if (\is_array($versions)) {
-                /** @var string[] $packages */
-                $packages = array_keys($versions);
-
-                return $packages;
-            }
-        }
-
-        // this should not happen
-        return ['sentry/sentry'];
     }
 }

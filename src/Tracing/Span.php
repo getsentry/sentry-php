@@ -8,8 +8,6 @@ use Sentry\EventId;
 use Sentry\Profiling\ProfileChunk;
 use Sentry\Profiling\Profiles;
 use Sentry\SentrySdk;
-use Sentry\State\Scope;
-use Sentry\Unit;
 
 /**
  * This class stores all the information about a span.
@@ -311,11 +309,9 @@ class Span
      */
     public function setHttpStatus(int $statusCode)
     {
-        SentrySdk::getCurrentHub()->configureScope(static function (Scope $scope) use ($statusCode) {
-            $scope->setContext('response', [
-                'status_code' => $statusCode,
-            ]);
-        });
+        SentrySdk::getIsolationScope()->setContext('response', [
+            'status_code' => $statusCode,
+        ]);
 
         $this->data['http.response.status_code'] = $statusCode;
 
@@ -354,12 +350,19 @@ class Span
     }
 
     /**
-     * Sets a feature flag associated to this span.
+     * Sets a feature flag associated to this span. Non-boolean values are ignored.
+     *
+     * @param bool $result The boolean evaluation result
      *
      * @return $this
      */
-    public function setFlag(string $key, bool $result)
+    public function setFlag(string $key, $result)
     {
+        // @mago-expect analysis:redundant-type-comparison
+        if (!\is_bool($result)) {
+            return $this;
+        }
+
         if (\count($this->flags) < self::MAX_FLAGS) {
             $this->flags[$key] = $result;
         }
@@ -547,31 +550,6 @@ class Span
     }
 
     /**
-     * @return array<string, MetricsSummary>
-     *
-     * @deprecated Metrics are no longer supported. Metrics API is a no-op and will be removed in 5.x.
-     */
-    public function getMetricsSummary(): array
-    {
-        return [];
-    }
-
-    /**
-     * @param string|int|float $value
-     * @param string[]         $tags
-     *
-     * @deprecated Metrics are no longer supported. Metrics API is a no-op and will be removed in 5.x.
-     */
-    public function setMetricsSummary(
-        string $type,
-        string $key,
-        $value,
-        Unit $unit,
-        array $tags
-    ): void {
-    }
-
-    /**
      * Sets the trace origin for this span.
      */
     public function getOrigin(): ?string
@@ -611,16 +589,6 @@ class Span
         }
 
         return \sprintf('%s-%s%s', (string) $this->traceId, (string) $this->spanId, $sampled);
-    }
-
-    /**
-     * Returns a string that can be used for the W3C `traceparent` header & meta tag.
-     *
-     * @deprecated since version 4.12. To be removed in version 5.0.
-     */
-    public function toW3CTraceparent(): string
-    {
-        return '';
     }
 
     /**

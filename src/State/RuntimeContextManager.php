@@ -5,11 +5,13 @@ declare(strict_types=1);
 namespace Sentry\State;
 
 use Psr\Log\LoggerInterface;
-use Psr\Log\NullLogger;
+use Sentry\ClientInterface;
+use Sentry\ClientReport\ClientReportAggregator;
 use Sentry\ErrorHandler;
 use Sentry\Profiling\Profiles;
 use Sentry\SentrySdk;
 use Sentry\Tracing\PropagationContext;
+use Sentry\Util\Random;
 
 /**
  * Manages runtime-local SDK state across different execution models.
@@ -22,11 +24,6 @@ use Sentry\Tracing\PropagationContext;
  */
 final class RuntimeContextManager
 {
-    /**
-     * @var HubInterface
-     */
-    private $baseHub;
-
     /**
      * @var RuntimeContext|null
      */
@@ -42,43 +39,19 @@ final class RuntimeContextManager
      */
     private $runtimeContextStorage;
 
-    public function __construct(HubInterface $baseHub, ?RuntimeContextStorageInterface $runtimeContextStorage = null)
+    public function __construct(?RuntimeContextStorageInterface $runtimeContextStorage = null)
     {
-        $this->baseHub = $baseHub;
         $this->runtimeContextStorage = $runtimeContextStorage;
     }
 
     /**
-     * Sets the current hub with context-aware behavior.
+     * Replaces the storage used for explicit contexts. The global fallback context is kept.
      *
-     * If a runtime context is active for the current logical execution, the hub is
-     * updated only for that active context. Otherwise, the baseline/global hub
-     * template is updated.
-     *
-     * @return bool Whether the hub was set on an active runtime context
+     * Callers must discard the active context before replacing the storage.
      */
-    public function setCurrentHub(HubInterface $hub): bool
+    public function setRuntimeContextStorage(?RuntimeContextStorageInterface $runtimeContextStorage): void
     {
-        $runtimeContext = $this->getActiveContext();
-
-        if ($runtimeContext !== null) {
-            $runtimeContext->setHub($hub);
-
-            return true;
-        }
-
-        $this->baseHub = $hub;
-
-        if ($this->globalContext !== null) {
-            $this->globalContext->setHub($hub);
-        }
-
-        return false;
-    }
-
-    public function getCurrentHub(): HubInterface
-    {
-        return $this->getCurrentContext()->getHub();
+        $this->runtimeContextStorage = $runtimeContextStorage;
     }
 
     public function getCurrentContext(): RuntimeContext
@@ -89,13 +62,13 @@ final class RuntimeContextManager
     /**
      * Starts an isolated context for the current logical execution.
      *
-     * A provided hub is used as-is. It is ignored when a context is already active.
+     * A provided isolation scope is used as-is. It is ignored when a context is already active.
      *
-     * @param HubInterface|null $hub The hub to use for the new context
+     * @param IsolationScope|null $isolationScope The isolation scope to use for the new context
      *
      * @return bool Whether a new context was started
      */
-    public function startContext(?HubInterface $hub = null): bool
+    public function startContext(?IsolationScope $isolationScope = null): bool
     {
         if ($this->getActiveContext() !== null) {
             // Nested start calls for the same logical execution should be a no-op.
@@ -104,7 +77,7 @@ final class RuntimeContextManager
 
         ErrorHandler::resetFatalErrorHandlerState();
 
-        $this->setActiveContext(new RuntimeContext($this->generateRuntimeContextId(), $hub ?? $this->createHubFromBaseHub()));
+        $this->setActiveContext(new RuntimeContext($this->generateRuntimeContextId(), $isolationScope));
 
         return true;
     }
@@ -127,9 +100,10 @@ final class RuntimeContextManager
         Profiles::getInstance()->continuousProfiler()->stopForRuntimeContext($runtimeContext->getId());
         Profiles::getInstance()->continuousProfiler()->capturePendingChunks();
 
-        $logger = $this->getLoggerFromHub($runtimeContext->getHub());
+        $client = SentrySdk::getClient($runtimeContext->getIsolationScope());
+        $logger = $client->getOptions()->getLoggerOrNullLogger();
 
-        $this->flushRuntimeContextResources($runtimeContext, $timeout, $logger);
+        $this->flushRuntimeContextResources($runtimeContext, $client, $timeout, $logger);
     }
 
     /**
@@ -147,14 +121,12 @@ final class RuntimeContextManager
         Profiles::getInstance()->continuousProfiler()->stopForRuntimeContext($runtimeContext->getId());
     }
 
-    private function flushRuntimeContextResources(RuntimeContext $runtimeContext, ?int $timeout, LoggerInterface $logger): void
+    private function flushRuntimeContextResources(RuntimeContext $runtimeContext, ClientInterface $client, ?int $timeout, LoggerInterface $logger): void
     {
-        $hub = $runtimeContext->getHub();
-
         // captureEvent can throw before transport send (for example from scope event processors
         // or before_send callbacks), so we isolate failures and continue flushing other resources.
         try {
-            $runtimeContext->getLogsAggregator()->flush($hub);
+            $runtimeContext->getLogsAggregator()->flush(null, $runtimeContext->getIsolationScope());
         } catch (\Throwable $exception) {
             if (SentrySdk::isCancellation($exception)) {
                 throw $exception;
@@ -168,7 +140,7 @@ final class RuntimeContextManager
 
         // Keep metrics flush independent from logs flush so one bad callback does not block the rest.
         try {
-            $runtimeContext->getMetricsAggregator()->flush($hub);
+            $runtimeContext->getMetricsAggregator()->flush(null, $runtimeContext->getIsolationScope());
         } catch (\Throwable $exception) {
             if (SentrySdk::isCancellation($exception)) {
                 throw $exception;
@@ -180,10 +152,18 @@ final class RuntimeContextManager
             ]);
         }
 
-        $client = $hub->getClient();
+        // The client reports are flushed after logs and metrics, they include what those flushes discarded.
+        try {
+            ClientReportAggregator::getInstance()->flush($client);
+        } catch (\Throwable $exception) {
+            if (SentrySdk::isCancellation($exception)) {
+                throw $exception;
+            }
 
-        if ($client === null) {
-            return;
+            $logger->error('Failed to flush client reports while ending a runtime context.', [
+                'exception' => $exception,
+                'runtime_context_id' => $runtimeContext->getId(),
+            ]);
         }
 
         // Custom transports may throw from close(); endContext must stay best-effort and non-fatal.
@@ -233,45 +213,21 @@ final class RuntimeContextManager
         return $runtimeContext;
     }
 
-    private function createHubFromBaseHub(): HubInterface
-    {
-        if (!$this->baseHub instanceof Hub) {
-            return new Hub($this->baseHub->getClient());
-        }
-
-        $clonedScope = null;
-
-        $this->baseHub->configureScope(static function (Scope $scope) use (&$clonedScope): void {
-            $clonedScope = clone $scope;
-            // Do not inherit active traces into a new runtime context.
-            $clonedScope->setSpan(null);
-            $clonedScope->setPropagationContext(PropagationContext::fromDefaults());
-        });
-
-        return new Hub($this->baseHub->getClient(), $clonedScope ?? new Scope());
-    }
-
-    private function getLoggerFromHub(HubInterface $hub): LoggerInterface
-    {
-        $client = $hub->getClient();
-
-        if ($client === null) {
-            return new NullLogger();
-        }
-
-        return $client->getOptions()->getLoggerOrNullLogger();
-    }
-
     private function generateRuntimeContextId(): string
     {
-        return \sprintf('%s-%d', str_replace('.', '', uniqid('', true)), mt_rand());
+        return \sprintf('%s-%d', str_replace('.', '', uniqid('', true)), Random::int(0, mt_getrandmax()));
     }
 
     private function getGlobalContext(): RuntimeContext
     {
         if ($this->globalContext === null) {
             // Lazy fallback keeps baseline behavior when users do not opt into explicit context lifecycle.
-            $this->globalContext = new RuntimeContext('global', $this->baseHub);
+            $this->globalContext = new RuntimeContext('global');
+
+            $propagationContext = PropagationContext::fromEnvironmentVariables();
+            if ($propagationContext !== null) {
+                $this->globalContext->getIsolationScope()->setPropagationContext($propagationContext);
+            }
         }
 
         return $this->globalContext;

@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Sentry;
 
-final class Unit implements \Stringable
+final class Unit
 {
     /**
      * @var string The value of the enum instance
@@ -139,22 +139,6 @@ final class Unit implements \Stringable
     public static function percent(): self
     {
         return self::getInstance('percent');
-    }
-
-    /**
-     * @deprecated `none` is not supported and will be removed in 5.x
-     */
-    public static function none(): self
-    {
-        return self::getInstance('none');
-    }
-
-    /**
-     * @deprecated custom unit types are currently not supported. Will be removed in 5.x
-     */
-    public static function custom(string $unit): self
-    {
-        return new self($unit);
     }
 
     public function __toString(): string

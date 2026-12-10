@@ -20,7 +20,7 @@ final class SpanRecorderTest extends TestCase
 
     public function testAdd(): void
     {
-        SentrySdk::init()->bindClient(new Client(new Options([
+        SentrySdk::init(new Client(new Options([
             'send_client_reports' => true,
         ]), StubTransport::getInstance()));
 

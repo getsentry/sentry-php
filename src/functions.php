@@ -11,70 +11,71 @@ use Sentry\Integration\IntegrationInterface;
 use Sentry\Integration\OTLPIntegration;
 use Sentry\Logs\Logs;
 use Sentry\Metrics\Metrics;
-use Sentry\Metrics\TraceMetrics;
 use Sentry\Profiling\Profiles;
-use Sentry\State\HubInterface;
-use Sentry\State\Scope;
+use Sentry\State\BreadcrumbRecorder;
+use Sentry\State\EventRecorder;
+use Sentry\State\GlobalScope;
+use Sentry\State\IsolationScope;
 use Sentry\Tracing\PropagationContext;
 use Sentry\Tracing\SpanContext;
+use Sentry\Tracing\SpanStatus;
 use Sentry\Tracing\Transaction;
 use Sentry\Tracing\TransactionContext;
 use Sentry\Transport\TransportInterface;
 
 /**
- * Creates a new Client and Hub which will be set as current.
+ * Creates a new Client and initializes the SDK.
  *
  * @param array{
- *     attach_metric_code_locations?: bool,
  *     attach_stacktrace?: bool,
  *     before_breadcrumb?: callable,
  *     before_send?: callable,
  *     before_send_check_in?: callable,
  *     before_send_log?: callable,
+ *     before_send_metric?: callable,
  *     before_send_transaction?: callable,
  *     capture_silenced_errors?: bool,
- *     context_lines?: int|null,
+ *     class_serializers?: array<string, callable>,
  *     data_collection?: DataCollection\DataCollectionOptions|array{
  *         user_info?: bool,
- *         cookies?: array{mode?: "off"|"denyList"|"allowList", terms?: array<string>},
+ *         cookies?: DataCollection\KeyValueCollectionBehavior|array{mode?: "off"|"denyList"|"allowList", terms?: array<string>},
  *         http_headers?: array{mode?: "off"|"denyList"|"allowList", terms?: array<string>}|array{
- *             request?: array{mode?: "off"|"denyList"|"allowList", terms?: array<string>},
- *             response?: array{mode?: "off"|"denyList"|"allowList", terms?: array<string>},
+ *             request?: DataCollection\KeyValueCollectionBehavior|array{mode?: "off"|"denyList"|"allowList", terms?: array<string>},
+ *             response?: DataCollection\KeyValueCollectionBehavior|array{mode?: "off"|"denyList"|"allowList", terms?: array<string>},
  *         },
  *         http_bodies?: array<"incomingRequest"|"outgoingRequest"|"incomingResponse"|"outgoingResponse">|DataCollection\HttpMessageType[],
- *         url_query_params?: array{mode?: "off"|"denyList"|"allowList", terms?: array<string>},
+ *         url_query_params?: DataCollection\KeyValueCollectionBehavior|array{mode?: "off"|"denyList"|"allowList", terms?: array<string>},
  *         gen_ai?: array{inputs?: bool, outputs?: bool},
  *         database_query_data?: bool,
  *         queues?: bool,
- *         stack_frame_variables?: bool|array{mode?: "off"|"denyList"|"allowList", terms?: array<string>},
+ *         stack_frame_variables?: bool|DataCollection\KeyValueCollectionBehavior|array{mode?: "off"|"denyList"|"allowList", terms?: array<string>},
  *         frame_context_lines?: int,
- *     }|null,
+ *     },
  *     default_integrations?: bool,
  *     dsn?: string|bool|Dsn|null,
- *     enable_logs?: bool,
- *     enable_metrics?: bool,
  *     environment?: string|null,
  *     error_types?: int|null,
  *     http_client?: HttpClientInterface|null,
  *     http_compression?: bool,
  *     http_connect_timeout?: int|float,
+ *     http_enable_curl_share_handle?: bool,
  *     http_proxy?: string|null,
  *     http_proxy_authentication?: string|null,
+ *     http_ssl_native_ca?: bool,
  *     http_ssl_verify_peer?: bool,
  *     http_timeout?: int|float,
- *     http_enable_curl_share_handle?: bool,
- *     ignore_exceptions?: array<class-string>,
+ *     ignore_exceptions?: array<string>,
  *     ignore_transactions?: array<string>,
  *     in_app_exclude?: array<string>,
  *     in_app_include?: array<string>,
  *     integrations?: IntegrationInterface[]|callable(IntegrationInterface[]): IntegrationInterface[],
- *     logger?: LoggerInterface|null,
  *     log_flush_threshold?: int|null,
- *     metric_flush_threshold?: int|null,
+ *     logger?: LoggerInterface|null,
  *     max_breadcrumbs?: int,
  *     max_breadth?: int|null,
- *     max_request_body_size?: "none"|"never"|"small"|"medium"|"always",
- *     max_value_length?: int,
+ *     max_request_body_size?: "never"|"small"|"medium"|"always",
+ *     max_value_length?: int|null,
+ *     metric_flush_threshold?: int|null,
  *     org_id?: int|null,
  *     prefixes?: array<string>,
  *     profile_lifecycle?: "manual"|"trace",
@@ -84,14 +85,11 @@ use Sentry\Transport\TransportInterface;
  *     profiles_sampler?: callable|null,
  *     release?: string|null,
  *     sample_rate?: float|int,
- *     send_attempts?: int,
  *     send_client_reports?: bool,
- *     send_default_pii?: bool,
  *     server_name?: string,
- *     spotlight?: bool,
- *     spotlight_url?: string,
+ *     spotlight?: bool|string|null,
  *     strict_trace_continuation?: bool,
- *     tags?: array<string>,
+ *     tags?: array<string, string>,
  *     trace_ignore_status_codes?: array<int|array{int, int}>,
  *     trace_propagation_targets?: array<string>|null,
  *     traces_sample_rate?: float|int|null,
@@ -103,7 +101,40 @@ function init(array $options = []): void
 {
     $client = ClientBuilder::create($options)->getClient();
 
-    SentrySdk::init()->bindClient($client);
+    SentrySdk::init($client);
+}
+
+/**
+ * Returns the process-global scope.
+ */
+function getGlobalScope(): GlobalScope
+{
+    return SentrySdk::getGlobalScope();
+}
+
+/**
+ * Returns the isolation scope for the current runtime context.
+ */
+function getIsolationScope(): IsolationScope
+{
+    return SentrySdk::getIsolationScope();
+}
+
+/**
+ * Returns the ID of the last error or message event captured in the current runtime context.
+ */
+function getLastEventId(): ?EventId
+{
+    return SentrySdk::getLastEventId();
+}
+
+/**
+ * Returns the client bound to the given (or current) isolation scope, or the
+ * global scope client if none is bound to the isolation scope.
+ */
+function getClient(?IsolationScope $isolationScope = null): ClientInterface
+{
+    return SentrySdk::getClient($isolationScope);
 }
 
 /**
@@ -115,7 +146,7 @@ function init(array $options = []): void
  */
 function captureMessage(string $message, ?Severity $level = null, ?EventHint $hint = null): ?EventId
 {
-    return SentrySdk::getCurrentHub()->captureMessage($message, $level, $hint);
+    return EventRecorder::captureMessage($message, $level, $hint);
 }
 
 /**
@@ -126,7 +157,7 @@ function captureMessage(string $message, ?Severity $level = null, ?EventHint $hi
  */
 function captureException(\Throwable $exception, ?EventHint $hint = null): ?EventId
 {
-    return SentrySdk::getCurrentHub()->captureException($exception, $hint);
+    return EventRecorder::captureException($exception, $hint);
 }
 
 /**
@@ -137,7 +168,7 @@ function captureException(\Throwable $exception, ?EventHint $hint = null): ?Even
  */
 function captureEvent(Event $event, ?EventHint $hint = null): ?EventId
 {
-    return SentrySdk::getCurrentHub()->captureEvent($event, $hint);
+    return EventRecorder::captureEvent($event, $hint);
 }
 
 /**
@@ -147,7 +178,7 @@ function captureEvent(Event $event, ?EventHint $hint = null): ?EventId
  */
 function captureLastError(?EventHint $hint = null): ?EventId
 {
-    return SentrySdk::getCurrentHub()->captureLastError($hint);
+    return EventRecorder::captureLastError($hint);
 }
 
 /**
@@ -161,7 +192,7 @@ function captureLastError(?EventHint $hint = null): ?EventId
  */
 function captureCheckIn(string $slug, CheckInStatus $status, $duration = null, ?MonitorConfig $monitorConfig = null, ?string $checkInId = null): ?string
 {
-    return SentrySdk::getCurrentHub()->captureCheckIn($slug, $status, $duration, $monitorConfig, $checkInId);
+    return EventRecorder::captureCheckIn($slug, $status, $duration, $monitorConfig, $checkInId);
 }
 
 /**
@@ -177,23 +208,19 @@ function captureCheckIn(string $slug, CheckInStatus $status, $duration = null, ?
  */
 function withMonitor(string $slug, callable $callback, ?MonitorConfig $monitorConfig = null)
 {
-    $checkInId = SentrySdk::getCurrentHub()->captureCheckIn($slug, CheckInStatus::inProgress(), null, $monitorConfig);
+    $checkInId = captureCheckIn($slug, CheckInStatus::inProgress(), null, $monitorConfig);
 
     $status = CheckInStatus::ok();
-    $duration = 0;
+    $start = microtime(true);
 
     try {
-        $start = microtime(true);
-        $result = $callback();
-        $duration = microtime(true) - $start;
-
-        return $result;
+        return $callback();
     } catch (\Throwable $e) {
         $status = CheckInStatus::error();
 
         throw $e;
     } finally {
-        SentrySdk::getCurrentHub()->captureCheckIn($slug, $status, $duration, $monitorConfig, $checkInId);
+        captureCheckIn($slug, $status, microtime(true) - $start, $monitorConfig, $checkInId);
     }
 }
 
@@ -211,58 +238,93 @@ function withMonitor(string $slug, callable $callback, ?MonitorConfig $monitorCo
  */
 function addBreadcrumb($category, ?string $message = null, array $metadata = [], string $level = Breadcrumb::LEVEL_INFO, string $type = Breadcrumb::TYPE_DEFAULT, ?float $timestamp = null): void
 {
-    SentrySdk::getCurrentHub()->addBreadcrumb(
-        $category instanceof Breadcrumb
-            ? $category
-            : new Breadcrumb($level, $type, $category, $message, $metadata, $timestamp)
-    );
+    $scope = SentrySdk::getIsolationScope();
+    $breadcrumb = $category instanceof Breadcrumb
+        ? $category
+        : new Breadcrumb($level, $type, $category, $message, $metadata, $timestamp);
+
+    BreadcrumbRecorder::record(SentrySdk::getClient($scope), $scope, $breadcrumb);
 }
 
 /**
- * Calls the given callback passing to it the current scope so that any
- * operation can be run within its context.
+ * Calls the given callback passing to it the current isolation scope so that
+ * any operation can be run within its context.
  *
  * @param callable $callback The callback to be executed
+ *
+ * @phpstan-param callable(IsolationScope): void $callback
  */
-function configureScope(callable $callback): void
+function configureIsolationScope(callable $callback): void
 {
-    SentrySdk::getCurrentHub()->configureScope($callback);
+    $callback(SentrySdk::getIsolationScope());
 }
 
 /**
- * Creates a new scope with and executes the given operation within. The scope
- * is automatically removed once the operation finishes or throws.
+ * Forks the current isolation scope for the duration of the callback.
  *
- * @param callable $callback The callback to be executed
+ * When an isolation scope is given, it is used as-is instead of a fork of the
+ * current one, for example to capture an event with a scope that is no longer
+ * the current one.
+ *
+ * @param callable            $callback       The callback to be executed
+ * @param IsolationScope|null $isolationScope The isolation scope to use for the duration of the callback
  *
  * @phpstan-template T
  *
- * @phpstan-param callable(Scope): T $callback
+ * @phpstan-param callable(IsolationScope): T $callback
  *
  * @return mixed|void The callback's return value, upon successful execution
  *
  * @phpstan-return T
  */
-function withScope(callable $callback)
+function withIsolationScope(callable $callback, ?IsolationScope $isolationScope = null)
 {
-    return SentrySdk::getCurrentHub()->withScope($callback);
+    $context = SentrySdk::getCurrentRuntimeContext();
+    $previousScope = $context->getIsolationScope();
+    $context->setIsolationScope($isolationScope ?? clone $previousScope);
+
+    try {
+        return $callback($context->getIsolationScope());
+    } finally {
+        $context->setIsolationScope($previousScope);
+    }
+}
+
+/**
+ * Forks the current isolation scope until {@see popIsolationScope()} is called.
+ *
+ * @return IsolationScope The forked isolation scope
+ */
+function pushIsolationScope(): IsolationScope
+{
+    return SentrySdk::pushIsolationScope();
+}
+
+/**
+ * Restores the isolation scope that was active before the last {@see pushIsolationScope()} call.
+ *
+ * @return bool Whether there was a pushed isolation scope to pop
+ */
+function popIsolationScope(): bool
+{
+    return SentrySdk::popIsolationScope();
 }
 
 /**
  * Starts an isolated context for the current logical execution.
  *
- * A provided hub is used as-is, allowing runtimes with their own HubInterface
- * implementation to manage hub isolation. When no hub is provided, the SDK
- * creates an isolated hub from the baseline.
+ * A provided isolation scope is used as-is, allowing runtimes to prepare the
+ * isolation scope of the new context. When no isolation scope is provided, the
+ * SDK creates an empty one.
  *
- * If a context is already active, this function is a no-op and the provided hub
- * is ignored. Use SentrySdk::setCurrentHub() to replace the active context's hub.
+ * If a context is already active, this function is a no-op and the provided
+ * isolation scope is ignored.
  *
- * @param HubInterface|null $hub The hub to use for the new context
+ * @param IsolationScope|null $isolationScope The isolation scope to use for the new context
  */
-function startContext(?HubInterface $hub = null): void
+function startContext(?IsolationScope $isolationScope = null): void
 {
-    SentrySdk::startContext($hub);
+    SentrySdk::startContext($isolationScope);
 }
 
 /**
@@ -318,23 +380,24 @@ function withContext(callable $callback, ?int $timeout = null)
  */
 function startTransaction(TransactionContext $context, array $customSamplingContext = []): Transaction
 {
-    return SentrySdk::getCurrentHub()->startTransaction($context, $customSamplingContext);
+    return Tracing\TransactionSampler::startTransaction(SentrySdk::getClient()->getOptions(), $context, $customSamplingContext);
 }
 
 /**
  * Execute the given callable while wrapping it in a span added as a child to the current transaction and active span.
  * If there is no transaction active this is a no-op and the scope passed to the trace callable will be unused.
+ * If the callable throws, the span gets the status "internal_error", unless it already has a status.
  *
  * @template T
  *
- * @param callable(Scope): T $trace   The callable that is going to be traced
- * @param SpanContext        $context The context of the span to be created
+ * @param callable(IsolationScope): T $trace   The callable that is going to be traced
+ * @param SpanContext                 $context The context of the span to be created
  *
  * @return T
  */
 function trace(callable $trace, SpanContext $context)
 {
-    return SentrySdk::getCurrentHub()->withScope(static function (Scope $scope) use ($context, $trace) {
+    return withIsolationScope(static function (IsolationScope $scope) use ($context, $trace) {
         $parentSpan = $scope->getSpan();
         $span = null;
 
@@ -349,6 +412,12 @@ function trace(callable $trace, SpanContext $context)
 
         try {
             return $trace($scope);
+        } catch (\Throwable $exception) {
+            if ($span !== null && $span->getStatus() === null) {
+                $span->setStatus(SpanStatus::internalError());
+            }
+
+            throw $exception;
         } finally {
             if ($span !== null) {
                 $span->finish();
@@ -364,14 +433,9 @@ function trace(callable $trace, SpanContext $context)
  */
 function getOtlpTracesEndpointUrl(): ?string
 {
-    $hub = SentrySdk::getCurrentHub();
-    $client = $hub->getClient();
+    $client = SentrySdk::getClient();
 
-    if ($client === null) {
-        return null;
-    }
-
-    $integration = $hub->getIntegration(OTLPIntegration::class);
+    $integration = $client->getIntegration(OTLPIntegration::class);
     if ($integration instanceof OTLPIntegration && $integration->getCollectorUrl() !== null) {
         return $integration->getCollectorUrl();
     }
@@ -390,45 +454,24 @@ function getOtlpTracesEndpointUrl(): ?string
  * This function is context aware, as in it either returns the traceparent based
  * on the current span, or the scope's propagation context.
  */
-function getTraceparent(?HubInterface $hub = null): string
+function getTraceparent(?IsolationScope $scope = null): string
 {
-    $hub = $hub ?? SentrySdk::getCurrentHub();
-    $client = $hub->getClient();
+    $scope = $scope ?? SentrySdk::getIsolationScope();
+    $client = SentrySdk::getClient($scope);
+    $options = $client->getOptions();
 
-    if ($client !== null) {
-        $options = $client->getOptions();
-
-        if ($options->isTracingEnabled()) {
-            $span = $hub->getSpan();
-            if ($span !== null) {
-                return $span->toTraceparent();
-            }
+    if ($options->isTracingEnabled()) {
+        $span = $scope->getSpan();
+        if ($span !== null) {
+            return $span->toTraceparent();
         }
     }
 
-    $traceParent = '';
-    $hub->configureScope(static function (Scope $scope) use (&$traceParent) {
-        if ($scope->hasExternalPropagationContext()) {
-            return;
-        }
+    if ($scope->hasExternalPropagationContext()) {
+        return '';
+    }
 
-        $traceParent = $scope->getPropagationContext()->toTraceparent();
-    });
-
-    return $traceParent;
-}
-
-/**
- * Creates the current W3C traceparent string, to be used as a HTTP header value
- * or HTML meta tag value.
- * This function is context aware, as in it either returns the traceparent based
- * on the current span, or the scope's propagation context.
- *
- * @deprecated since version 4.12. To be removed in version 5.0.
- */
-function getW3CTraceparent(): string
-{
-    return '';
+    return $scope->getPropagationContext()->toTraceparent();
 }
 
 /**
@@ -437,32 +480,24 @@ function getW3CTraceparent(): string
  * This function is context aware, as in it either returns the baggage based
  * on the current span or the scope's propagation context.
  */
-function getBaggage(?HubInterface $hub = null): string
+function getBaggage(?IsolationScope $scope = null): string
 {
-    $hub = $hub ?? SentrySdk::getCurrentHub();
-    $client = $hub->getClient();
+    $scope = $scope ?? SentrySdk::getIsolationScope();
+    $client = SentrySdk::getClient($scope);
+    $options = $client->getOptions();
 
-    if ($client !== null) {
-        $options = $client->getOptions();
-
-        if ($options->isTracingEnabled()) {
-            $span = $hub->getSpan();
-            if ($span !== null) {
-                return $span->toBaggage();
-            }
+    if ($options->isTracingEnabled()) {
+        $span = $scope->getSpan();
+        if ($span !== null) {
+            return $span->toBaggage();
         }
     }
 
-    $baggage = '';
-    $hub->configureScope(static function (Scope $scope) use (&$baggage, $hub) {
-        if ($scope->hasExternalPropagationContext()) {
-            return;
-        }
+    if ($scope->hasExternalPropagationContext()) {
+        return '';
+    }
 
-        $baggage = $scope->getPropagationContext()->toBaggage($hub);
-    });
-
-    return $baggage;
+    return $scope->getPropagationContext()->toBaggage($scope);
 }
 
 /**
@@ -481,11 +516,14 @@ function continueTrace(string $sentryTrace, string $baggage): TransactionContext
     $propagationContext = PropagationContext::fromDefaults();
     $metadata = $transactionContext->getMetadata();
 
+    $hasIncomingTrace = $transactionContext->getTraceId() !== null;
     $traceId = $transactionContext->getTraceId() ?? $propagationContext->getTraceId();
     $transactionContext->setTraceId($traceId);
     $propagationContext->setTraceId($traceId);
 
     $propagationContext->setParentSpanId($transactionContext->getParentSpanId());
+    $propagationContext->setParentSampled($transactionContext->getParentSampled());
+    $propagationContext->setParentSamplingRate($metadata->getParentSamplingRate());
     $propagationContext->setSampleRand($metadata->getSampleRand());
 
     $dynamicSamplingContext = $metadata->getDynamicSamplingContext();
@@ -493,10 +531,11 @@ function continueTrace(string $sentryTrace, string $baggage): TransactionContext
         $propagationContext->setDynamicSamplingContext($dynamicSamplingContext);
     }
 
-    $hub = SentrySdk::getCurrentHub();
-    $hub->configureScope(static function (Scope $scope) use ($propagationContext): void {
-        $scope->setPropagationContext($propagationContext);
-    });
+    if ($hasIncomingTrace) {
+        $propagationContext->markAsIncomingTrace();
+    }
+
+    SentrySdk::getIsolationScope()->setPropagationContext($propagationContext);
 
     return $transactionContext;
 }
@@ -510,16 +549,11 @@ function logger(): Logs
 }
 
 /**
- * @deprecated use `traceMetrics` instead
+ * Get the Sentry Metrics client.
  */
 function metrics(): Metrics
 {
     return Metrics::getInstance();
-}
-
-function traceMetrics(): TraceMetrics
-{
-    return TraceMetrics::getInstance();
 }
 
 /**
@@ -531,46 +565,40 @@ function profiler(): Profiles
 }
 
 /**
- * @deprecated use `traceMetrics` instead
- */
-function trace_metrics(): TraceMetrics
-{
-    return TraceMetrics::getInstance();
-}
-
-/**
- * Adds a feature flag evaluation to the current scope.
+ * Adds a feature flag evaluation to the current isolation scope.
  * When invoked repeatedly for the same name, the most recent value is used.
+ * Non-boolean values are ignored.
+ *
+ * @param bool $result The boolean evaluation result
  */
-function addFeatureFlag(string $name, bool $result): void
+function addFeatureFlag(string $name, $result): void
 {
-    SentrySdk::getCurrentHub()->configureScope(static function (Scope $scope) use ($name, $result) {
-        $scope->addFeatureFlag($name, $result);
-    });
+    SentrySdk::getIsolationScope()->addFeatureFlag($name, $result);
 }
 
 /**
- * Adds an attachment to the current scope. For large attachments, it might be helpful
+ * Adds an attachment to the current isolation scope. For large attachments, it might be helpful
  * to use the SDK Sidecar Transport: https://docs.sentry.io/platforms/php/agent/.
  */
 function addAttachment(Attachment $attachment): void
 {
-    SentrySdk::getCurrentHub()->configureScope(static function (Scope $scope) use ($attachment) {
-        $scope->addAttachment($attachment);
-    });
+    SentrySdk::getIsolationScope()->addAttachment($attachment);
 }
 
 /**
  * Flushes all buffered telemetry data.
  *
  * This is a convenience facade that forwards the flush operation to all
- * internally managed components.
+ * internally managed components. Each component is flushed independently so
+ * a failure in one does not prevent the others from flushing.
  *
  * Calling this method is equivalent to invoking `flush()` on each component
  * individually. It does not change flushing behavior, improve performance,
  * or reduce the number of network requests.
+ *
+ * @param int|null $timeout The maximum number of seconds to wait while flushing the client transport
  */
-function flush(): void
+function flush(?int $timeout = null): void
 {
-    SentrySdk::flush();
+    SentrySdk::flush($timeout);
 }

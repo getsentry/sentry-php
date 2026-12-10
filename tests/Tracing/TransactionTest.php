@@ -15,8 +15,7 @@ use Sentry\Profiling\Profile;
 use Sentry\Profiling\ProfilerInterface;
 use Sentry\Profiling\Profiles;
 use Sentry\SentrySdk;
-use Sentry\State\Hub;
-use Sentry\State\HubInterface;
+use Sentry\State\IsolationScope;
 use Sentry\Tests\ClientReport\ClientReportAssertions;
 use Sentry\Tests\StubLogger;
 use Sentry\Tests\StubTransport;
@@ -24,6 +23,8 @@ use Sentry\Tests\TestUtil\ClockMock;
 use Sentry\Tracing\SpanContext;
 use Sentry\Tracing\Transaction;
 use Sentry\Tracing\TransactionContext;
+
+use function Sentry\startTransaction;
 
 /**
  * @group time-sensitive
@@ -47,20 +48,19 @@ final class TransactionTest extends TestCase
             ->method('getOptions')
             ->willReturn(new Options());
 
-        $hub = $this->createMock(HubInterface::class);
-        $hub->expects($this->once())
-            ->method('getClient')
-            ->willReturn($client);
+        SentrySdk::init($client);
 
-        $transaction = new Transaction($transactionContext, $hub);
+        $scope = SentrySdk::getIsolationScope();
+        $transaction = new Transaction($transactionContext, $scope);
         $transaction->setTags(['404' => 'missing']);
+        SentrySdk::getCurrentRuntimeContext()->setIsolationScope(new IsolationScope());
         $transaction->initSpanRecorder();
 
         $span1 = $transaction->startChild(new SpanContext());
         $span2 = $transaction->startChild(new SpanContext());
         $span3 = $transaction->startChild(new SpanContext()); // This span isn't finished, so it should not be included in the event
 
-        $hub->expects($this->once())
+        $client->expects($this->once())
             ->method('captureEvent')
             ->with($this->callback(function (Event $eventArg) use ($transactionContext, $span1, $span2): bool {
                 $this->assertSame(EventType::transaction(), $eventArg->getType());
@@ -71,12 +71,15 @@ final class TransactionTest extends TestCase
                 $this->assertSame([$span1, $span2], $eventArg->getSpans());
 
                 return true;
-            }))
+            }), null, $scope)
             ->willReturnCallback(static function (Event $eventArg) use (&$expectedEventId): EventId {
                 $expectedEventId = $eventArg->getId();
 
                 return $expectedEventId;
             });
+
+        $previousEventId = EventId::generate();
+        SentrySdk::getCurrentRuntimeContext()->setLastEventId($previousEventId);
 
         $span1->finish();
         $span2->finish();
@@ -84,6 +87,7 @@ final class TransactionTest extends TestCase
         $eventId = $transaction->finish();
 
         $this->assertSame($expectedEventId, $eventId);
+        $this->assertSame($previousEventId, SentrySdk::getLastEventId());
     }
 
     /**
@@ -93,8 +97,7 @@ final class TransactionTest extends TestCase
     {
         StubTransport::$events = [];
 
-        $hub = SentrySdk::init();
-        $hub->bindClient(new Client(new Options([
+        SentrySdk::init(new Client(new Options([
             'profile_session_sample_rate' => 1.0,
         ]), StubTransport::getInstance()));
 
@@ -103,7 +106,7 @@ final class TransactionTest extends TestCase
 
         $profilerId = $profiler->getProfilerId();
 
-        $transaction = new Transaction(TransactionContext::make()->setSampled(true), $hub);
+        $transaction = new Transaction(TransactionContext::make()->setSampled(true));
         $transaction->initSpanRecorder();
 
         $profiledSpan = $transaction->startChild(new SpanContext());
@@ -137,23 +140,26 @@ final class TransactionTest extends TestCase
 
     public function testFinishDoesNothingIfSampledFlagIsNotTrue(): void
     {
-        $hub = $this->createMock(HubInterface::class);
-        $hub->expects($this->never())
+        $client = $this->createMock(ClientInterface::class);
+        $client->method('getOptions')
+            ->willReturn(new Options());
+        $client->expects($this->never())
             ->method('captureEvent');
 
-        $transaction = new Transaction(new TransactionContext(), $hub);
+        SentrySdk::init($client);
+
+        $transaction = new Transaction(new TransactionContext());
         $transaction->finish();
     }
 
     public function testFinishRecordsClientReportIfNotSampled(): void
     {
-        $hub = SentrySdk::init();
-        $hub->bindClient(new Client(new Options([
+        SentrySdk::init(new Client(new Options([
             'traces_sample_rate' => 0,
             'send_client_reports' => true,
         ]), StubTransport::getInstance()));
 
-        $hub->startTransaction(new TransactionContext())->finish();
+        startTransaction(new TransactionContext())->finish();
 
         $this->assertClientReports([
             'transaction' => ['sample_rate' => 1],
@@ -163,12 +169,11 @@ final class TransactionTest extends TestCase
 
     public function testFinishDoesNotRecordClientReportIfTracingIsDisabled(): void
     {
-        $hub = SentrySdk::init();
-        $hub->bindClient(new Client(new Options([
+        SentrySdk::init(new Client(new Options([
             'send_client_reports' => true,
         ]), StubTransport::getInstance()));
 
-        $hub->startTransaction(new TransactionContext())->finish();
+        startTransaction(new TransactionContext())->finish();
 
         $this->assertClientReports([]);
     }
@@ -186,15 +191,15 @@ final class TransactionTest extends TestCase
         ]);
         $client = $this->createMock(ClientInterface::class);
         $client->method('getOptions')->willReturn($options);
-        $hub = $this->createMock(HubInterface::class);
-        $hub->method('getClient')->willReturn($client);
-        $hub->expects($this->once())
+        $client->expects($this->once())
             ->method('captureEvent')
             ->with($this->callback(static function (Event $event) use ($profile): bool {
                 return $event->getSdkMetadata('profile') === $profile;
             }));
 
-        $transaction = new Transaction(TransactionContext::make()->setSampled(true), $hub);
+        SentrySdk::init($client);
+
+        $transaction = new Transaction(TransactionContext::make()->setSampled(true));
         $transaction->initProfiler();
         $transaction->finish();
         $transaction->finish();
@@ -214,15 +219,15 @@ final class TransactionTest extends TestCase
                 return $profiler;
             },
         ]));
-        $hub = $this->createMock(HubInterface::class);
-        $hub->method('getClient')->willReturn($client);
-        $hub->expects($this->once())
+        $client->expects($this->once())
             ->method('captureEvent')
             ->with($this->callback(static function (Event $event): bool {
                 return $event->getSdkMetadata('profile') === null;
             }));
 
-        $transaction = new Transaction(TransactionContext::make()->setSampled(true), $hub);
+        SentrySdk::init($client);
+
+        $transaction = new Transaction(TransactionContext::make()->setSampled(true));
         $transaction->initProfiler();
         $transaction->finish();
 
@@ -247,10 +252,9 @@ final class TransactionTest extends TestCase
                 return $profiler;
             },
         ]));
-        $hub = $this->createMock(HubInterface::class);
-        $hub->method('getClient')->willReturn($client);
-        $hub->expects($this->never())->method('captureEvent');
-        $transaction = new Transaction(TransactionContext::make()->setSampled(true), $hub);
+        $client->expects($this->never())->method('captureEvent');
+        SentrySdk::init($client);
+        $transaction = new Transaction(TransactionContext::make()->setSampled(true));
         $transaction->initProfiler();
 
         try {
@@ -291,7 +295,9 @@ final class TransactionTest extends TestCase
                 ])
             );
 
-        $transaction = (new Hub($client))->startTransaction($context);
+        SentrySdk::init($client);
+
+        $transaction = startTransaction($context);
 
         $this->assertSame($expectedSampled, $transaction->getSampled());
     }
@@ -334,7 +340,9 @@ final class TransactionTest extends TestCase
                 ])
             );
 
-        $transaction = (new Hub($client))->startTransaction($context);
+        SentrySdk::init($client);
+
+        $transaction = startTransaction($context);
 
         $this->assertSame($expectedSampled, $transaction->getSampled());
     }

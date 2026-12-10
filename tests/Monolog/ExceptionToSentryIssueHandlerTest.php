@@ -12,8 +12,8 @@ use PHPUnit\Framework\TestCase;
 use Sentry\ClientInterface;
 use Sentry\Event;
 use Sentry\Monolog\ExceptionToSentryIssueHandler;
-use Sentry\State\Hub;
-use Sentry\State\Scope;
+use Sentry\SentrySdk;
+use Sentry\State\IsolationScope;
 
 final class ExceptionToSentryIssueHandlerTest extends TestCase
 {
@@ -31,8 +31,9 @@ final class ExceptionToSentryIssueHandlerTest extends TestCase
             ->method('captureException')
             ->with(
                 $this->identicalTo($exception),
-                $this->callback(function (Scope $scopeArg) use ($expectedExtra): bool {
-                    $event = $scopeArg->applyToEvent(Event::createEvent());
+                $this->callback(function (IsolationScope $scopeArg) use ($expectedExtra): bool {
+                    $globalScope = SentrySdk::getGlobalScope();
+                    $event = $globalScope->merge($scopeArg)->applyToEvent(Event::createEvent());
 
                     $this->assertNotNull($event);
                     $this->assertSame($expectedExtra, $event->getExtra());
@@ -42,7 +43,9 @@ final class ExceptionToSentryIssueHandlerTest extends TestCase
                 null
             );
 
-        $handler = new ExceptionToSentryIssueHandler(new Hub($client, new Scope()));
+        SentrySdk::init($client);
+
+        $handler = new ExceptionToSentryIssueHandler();
 
         $this->assertTrue($handler->isHandling($record));
         $handler->handle($record);
@@ -56,9 +59,11 @@ final class ExceptionToSentryIssueHandlerTest extends TestCase
         $client = $this->createMock(ClientInterface::class);
         $client->expects($this->once())
             ->method('captureException')
-            ->with($this->identicalTo($exception), $this->isInstanceOf(Scope::class), null);
+            ->with($this->identicalTo($exception), $this->isInstanceOf(IsolationScope::class), null);
 
-        $handler = new ExceptionToSentryIssueHandler(new Hub($client, new Scope()), Logger::WARNING);
+        SentrySdk::init($client);
+
+        $handler = new ExceptionToSentryIssueHandler(Logger::WARNING);
         $record = RecordFactory::create(
             'foo bar',
             Logger::WARNING,
@@ -81,9 +86,11 @@ final class ExceptionToSentryIssueHandlerTest extends TestCase
         $client = $this->createMock(ClientInterface::class);
         $client->expects($this->once())
             ->method('captureException')
-            ->with($this->identicalTo($exception), $this->isInstanceOf(Scope::class), null);
+            ->with($this->identicalTo($exception), $this->isInstanceOf(IsolationScope::class), null);
 
-        $handler = new ExceptionToSentryIssueHandler(new Hub($client, new Scope()), Logger::WARNING, false);
+        SentrySdk::init($client);
+
+        $handler = new ExceptionToSentryIssueHandler(Logger::WARNING, false);
         $record = RecordFactory::create(
             'foo bar',
             Logger::WARNING,
@@ -108,8 +115,8 @@ final class ExceptionToSentryIssueHandlerTest extends TestCase
             ->method('captureException')
             ->with(
                 $this->identicalTo($exception),
-                $this->callback(function (Scope $scopeArg): bool {
-                    $event = $scopeArg->applyToEvent(Event::createEvent());
+                $this->callback(function (IsolationScope $scopeArg): bool {
+                    $event = SentrySdk::getGlobalScope()->merge($scopeArg)->applyToEvent(Event::createEvent());
 
                     $this->assertNotNull($event);
                     $this->assertSame('Failed to sync user john', $event->getExtra()['monolog.message']);
@@ -119,7 +126,9 @@ final class ExceptionToSentryIssueHandlerTest extends TestCase
                 null
             );
 
-        $handler = new ExceptionToSentryIssueHandler(new Hub($client, new Scope()));
+        SentrySdk::init($client);
+
+        $handler = new ExceptionToSentryIssueHandler();
         $handler->pushProcessor(new PsrLogMessageProcessor());
 
         $handler->handle(RecordFactory::create(
@@ -146,7 +155,9 @@ final class ExceptionToSentryIssueHandlerTest extends TestCase
         $client->expects($this->never())
             ->method('captureException');
 
-        $handler = new ExceptionToSentryIssueHandler(new Hub($client, new Scope()), Logger::DEBUG, false);
+        SentrySdk::init($client);
+
+        $handler = new ExceptionToSentryIssueHandler(Logger::DEBUG, false);
 
         $this->assertTrue($handler->isHandling($record));
         $this->assertFalse($handler->handle($record));
@@ -159,7 +170,9 @@ final class ExceptionToSentryIssueHandlerTest extends TestCase
         $client->expects($this->never())
             ->method('captureException');
 
-        $handler = new ExceptionToSentryIssueHandler(new Hub($client, new Scope()), Logger::DEBUG, false);
+        SentrySdk::init($client);
+
+        $handler = new ExceptionToSentryIssueHandler(Logger::DEBUG, false);
         $record = RecordFactory::create(
             'foo bar',
             Logger::ERROR,
@@ -184,7 +197,9 @@ final class ExceptionToSentryIssueHandlerTest extends TestCase
         $client->expects($this->never())
             ->method('captureException');
 
-        $handler = new ExceptionToSentryIssueHandler(new Hub($client, new Scope()), Logger::ERROR, false);
+        SentrySdk::init($client);
+
+        $handler = new ExceptionToSentryIssueHandler(Logger::ERROR, false);
         $record = RecordFactory::create(
             'foo bar',
             Logger::WARNING,
@@ -205,7 +220,7 @@ final class ExceptionToSentryIssueHandlerTest extends TestCase
             $this->markTestSkipped('Test only works for Monolog < 3');
         }
 
-        $handler = new ExceptionToSentryIssueHandler(new Hub($this->createMock(ClientInterface::class), new Scope()), Logger::WARNING);
+        $handler = new ExceptionToSentryIssueHandler(Logger::WARNING);
 
         $this->assertTrue($handler->isHandling(['level' => Logger::WARNING]));
         $this->assertFalse($handler->isHandling(['level' => Logger::INFO]));

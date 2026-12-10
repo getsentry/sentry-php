@@ -4,11 +4,12 @@ declare(strict_types=1);
 
 namespace Sentry;
 
+use Sentry\ClientReport\ClientReportAggregator;
 use Sentry\Logs\Logs;
-use Sentry\Metrics\TraceMetrics;
+use Sentry\Metrics\Metrics;
 use Sentry\Profiling\Profiles;
-use Sentry\State\Hub;
-use Sentry\State\HubInterface;
+use Sentry\State\GlobalScope;
+use Sentry\State\IsolationScope;
 use Sentry\State\RuntimeContext;
 use Sentry\State\RuntimeContextManager;
 use Sentry\State\RuntimeContextStorageInterface;
@@ -21,9 +22,9 @@ use Sentry\State\RuntimeContextStorageInterface;
 final class SentrySdk
 {
     /**
-     * @var HubInterface|null The baseline hub
+     * @var GlobalScope|null The process-global scope
      */
-    private static $currentHub;
+    private static $globalScope;
 
     /**
      * @var RuntimeContextManager|null
@@ -48,37 +49,36 @@ final class SentrySdk
     }
 
     /**
-     * Initializes the SDK by creating a new hub instance each time this method
-     * gets called.
+     * Initializes the SDK by binding the client to the global scope and resetting
+     * the current local runtime state. Passing null binds a {@see NoOpClient}.
      */
-    public static function init(): HubInterface
+    public static function init(?ClientInterface $client = null): void
     {
         if (self::$runtimeContextManager !== null) {
             self::$runtimeContextManager->discardActiveContext();
         }
 
-        self::$currentHub = new Hub();
-        self::$runtimeContextManager = null;
+        self::getGlobalScope()->setClient($client);
 
-        return self::getCurrentHub();
+        self::$runtimeContextManager = null;
     }
 
     /**
      * Registers storage for isolating runtime contexts across overlapping logical executions.
      *
      * The registration persists across SDK initialization. Changing it discards the active
-     * context for the current logical execution without flushing it. Concurrent runtimes
-     * should register storage before logical executions begin and must not replace it while
-     * other logical executions are active.
+     * context for the current logical execution without flushing it, while the global fallback
+     * context is kept. Concurrent runtimes should register storage before logical executions
+     * begin and must not replace it while other logical executions are active.
      */
     public static function setRuntimeContextStorage(?RuntimeContextStorageInterface $runtimeContextStorage): void
     {
         if (self::$runtimeContextManager !== null) {
             self::$runtimeContextManager->discardActiveContext();
+            self::$runtimeContextManager->setRuntimeContextStorage($runtimeContextStorage);
         }
 
         self::$runtimeContextStorage = $runtimeContextStorage;
-        self::$runtimeContextManager = null;
     }
 
     /**
@@ -103,50 +103,58 @@ final class SentrySdk
         return self::$cancellationDetector !== null && (self::$cancellationDetector)($exception);
     }
 
-    /**
-     * Gets the current hub. If it's not initialized then creates a new instance
-     * and sets it as current hub.
-     */
-    public static function getCurrentHub(): HubInterface
+    public static function getGlobalScope(): GlobalScope
     {
-        return self::getRuntimeContextManager()->getCurrentHub();
+        if (self::$globalScope === null) {
+            self::$globalScope = new GlobalScope();
+        }
+
+        return self::$globalScope;
+    }
+
+    public static function getIsolationScope(): IsolationScope
+    {
+        return self::getCurrentRuntimeContext()->getIsolationScope();
     }
 
     /**
-     * Sets the current hub.
-     *
-     * If called while an explicit runtime context is active, the hub update is
-     * scoped to that active context only. Otherwise, it updates the baseline
-     * hub used by the global fallback context and future contexts.
-     *
-     * @param HubInterface $hub The hub to set
+     * Returns the ID of the last error or message event captured in the current runtime context.
      */
-    public static function setCurrentHub(HubInterface $hub): HubInterface
+    public static function getLastEventId(): ?EventId
     {
-        $wasSetOnActiveRuntimeContext = self::getRuntimeContextManager()->setCurrentHub($hub);
+        return self::getCurrentRuntimeContext()->getLastEventId();
+    }
 
-        if (!$wasSetOnActiveRuntimeContext) {
-            self::$currentHub = $hub;
+    public static function getClient(?IsolationScope $isolationScope = null): ClientInterface
+    {
+        if ($isolationScope === null && self::$runtimeContextManager === null) {
+            return self::getGlobalScope()->getClient();
         }
 
-        return $hub;
+        $client = ($isolationScope ?? self::getIsolationScope())->getClient();
+
+        if (!$client instanceof NoOpClient) {
+            return $client;
+        }
+
+        return self::getGlobalScope()->getClient();
     }
 
     /**
      * Starts an isolated context for the current logical execution.
      *
-     * A provided hub is used as-is, allowing runtimes with their own HubInterface
-     * implementation to manage hub isolation. When no hub is provided, the SDK
-     * creates an isolated hub from the baseline.
+     * A provided isolation scope is used as-is, allowing runtimes to prepare the
+     * isolation scope of the new context. When no isolation scope is provided, the
+     * SDK creates an empty one.
      *
-     * If a context is already active, this method is a no-op and the provided hub
-     * is ignored. Use setCurrentHub() to replace the active context's hub.
+     * If a context is already active, this method is a no-op and the provided
+     * isolation scope is ignored.
      *
-     * @param HubInterface|null $hub The hub to use for the new context
+     * @param IsolationScope|null $isolationScope The isolation scope to use for the new context
      */
-    public static function startContext(?HubInterface $hub = null): void
+    public static function startContext(?IsolationScope $isolationScope = null): void
     {
-        self::getRuntimeContextManager()->startContext($hub);
+        self::getRuntimeContextManager()->startContext($isolationScope);
     }
 
     /**
@@ -192,6 +200,26 @@ final class SentrySdk
     }
 
     /**
+     * Forks the current isolation scope until {@see popIsolationScope()} is called.
+     *
+     * @return IsolationScope The forked isolation scope
+     */
+    public static function pushIsolationScope(): IsolationScope
+    {
+        return self::getCurrentRuntimeContext()->pushIsolationScope();
+    }
+
+    /**
+     * Restores the isolation scope that was active before the last {@see pushIsolationScope()} call.
+     *
+     * @return bool Whether there was a pushed isolation scope to pop
+     */
+    public static function popIsolationScope(): bool
+    {
+        return self::getCurrentRuntimeContext()->popIsolationScope();
+    }
+
+    /**
      * Gets the current runtime-local context.
      *
      * @internal
@@ -205,33 +233,65 @@ final class SentrySdk
      * Flushes all buffered telemetry data.
      *
      * This is a convenience facade that forwards the flush operation to all
-     * internally managed components.
+     * internally managed components. Each component is flushed independently so
+     * a failure in one does not prevent the others from flushing.
      *
      * Calling this method is equivalent to invoking `flush()` on each component
      * individually. It does not change flushing behavior, improve performance,
      * or reduce the number of network requests.
+     *
+     * @param int|null $timeout The maximum number of seconds to wait while flushing the client transport
      */
-    public static function flush(): void
+    public static function flush(?int $timeout = null): void
     {
-        Logs::getInstance()->flush();
-        TraceMetrics::getInstance()->flush();
-        Profiles::getInstance()->flush();
+        $client = self::getClient();
 
-        $client = self::getCurrentHub()->getClient();
+        try {
+            Logs::getInstance()->flush();
+        } catch (\Throwable $exception) {
+            $client->getOptions()->getLoggerOrNullLogger()->error('Failed to flush logs.', [
+                'exception' => $exception,
+            ]);
+        }
 
-        if ($client !== null) {
-            $client->flush();
+        try {
+            Metrics::getInstance()->flush();
+        } catch (\Throwable $exception) {
+            $client->getOptions()->getLoggerOrNullLogger()->error('Failed to flush metrics.', [
+                'exception' => $exception,
+            ]);
+        }
+
+        try {
+            Profiles::getInstance()->flush();
+        } catch (\Throwable $exception) {
+            $client->getOptions()->getLoggerOrNullLogger()->error('Failed to flush profiles.', [
+                'exception' => $exception,
+            ]);
+        }
+
+        // The client reports are flushed last, they include what the flushes above discarded
+        try {
+            ClientReportAggregator::getInstance()->flush($client);
+        } catch (\Throwable $exception) {
+            $client->getOptions()->getLoggerOrNullLogger()->error('Failed to flush client reports.', [
+                'exception' => $exception,
+            ]);
+        }
+
+        try {
+            $client->flush($timeout);
+        } catch (\Throwable $exception) {
+            $client->getOptions()->getLoggerOrNullLogger()->error('Failed to flush the client transport.', [
+                'exception' => $exception,
+            ]);
         }
     }
 
     private static function getRuntimeContextManager(): RuntimeContextManager
     {
-        if (self::$currentHub === null) {
-            self::$currentHub = new Hub();
-        }
-
         if (self::$runtimeContextManager === null) {
-            self::$runtimeContextManager = new RuntimeContextManager(self::$currentHub, self::$runtimeContextStorage);
+            self::$runtimeContextManager = new RuntimeContextManager(self::$runtimeContextStorage);
         }
 
         return self::$runtimeContextManager;

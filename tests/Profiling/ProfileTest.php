@@ -25,7 +25,7 @@ final class ProfileTest extends TestCase
      */
     public function testGetFormattedDataRecordsDiscardedProfile(Event $event, ?array $excimerLog, float $startTimeStamp, string $expectedReason): void
     {
-        SentrySdk::init()->bindClient(new Client(new Options([
+        SentrySdk::init(new Client(new Options([
             'send_client_reports' => true,
         ]), StubTransport::getInstance()));
 

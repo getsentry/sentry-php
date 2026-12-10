@@ -5,16 +5,12 @@ declare(strict_types=1);
 namespace Sentry\Metrics;
 
 use Sentry\EventId;
-use Sentry\Tracing\SpanContext;
+use Sentry\Metrics\Types\CounterMetric;
+use Sentry\Metrics\Types\DistributionMetric;
+use Sentry\Metrics\Types\GaugeMetric;
+use Sentry\SentrySdk;
 use Sentry\Unit;
 
-use function Sentry\trace;
-
-class_alias(Unit::class, '\Sentry\Metrics\MetricsUnit');
-
-/**
- * @deprecated use TraceMetrics instead
- */
 class Metrics
 {
     /**
@@ -22,108 +18,83 @@ class Metrics
      */
     private static $instance;
 
+    public function __construct()
+    {
+    }
+
     public static function getInstance(): self
     {
         if (self::$instance === null) {
-            self::$instance = new self();
+            self::$instance = new Metrics();
         }
 
         return self::$instance;
     }
 
     /**
-     * @param array<string, string> $tags
-     *
-     * @deprecated Use TraceMetrics::count() instead. To be removed in 5.x.
+     * @param int|float                                 $value
+     * @param array<string, int|float|string|bool|null> $attributes
      */
-    public function increment(
-        string $key,
-        float $value,
-        ?Unit $unit = null,
-        array $tags = [],
-        ?int $timestamp = null,
-        int $stackLevel = 0
-    ): void {
-    }
-
-    /**
-     * @param array<string, string> $tags
-     *
-     * @deprecated Use TraceMetrics::distribution() instead. Metrics API is a no-op and will be removed in 5.x.
-     */
-    public function distribution(
-        string $key,
-        float $value,
-        ?Unit $unit = null,
-        array $tags = [],
-        ?int $timestamp = null,
-        int $stackLevel = 0
-    ): void {
-    }
-
-    /**
-     * @param array<string, string> $tags
-     *
-     * @deprecated Use TraceMetrics::gauge() instead. To be removed in 5.x.
-     */
-    public function gauge(
-        string $key,
-        float $value,
-        ?Unit $unit = null,
-        array $tags = [],
-        ?int $timestamp = null,
-        int $stackLevel = 0
-    ): void {
-    }
-
-    /**
-     * @param int|string            $value
-     * @param array<string, string> $tags
-     *
-     * @deprecated Metrics are no longer supported. Metrics API is a no-op and will be removed in 5.x.
-     */
-    public function set(
-        string $key,
+    public function count(
+        string $name,
         $value,
-        ?Unit $unit = null,
-        array $tags = [],
-        ?int $timestamp = null,
-        int $stackLevel = 0
+        array $attributes = [],
+        ?Unit $unit = null
     ): void {
-    }
-
-    /**
-     * @template T
-     *
-     * @param callable(): T         $callback
-     * @param array<string, string> $tags
-     *
-     * @return T
-     *
-     * @deprecated Metrics are no longer supported. Metrics API is a no-op and will be removed in 5.x.
-     */
-    public function timing(
-        string $key,
-        callable $callback,
-        array $tags = [],
-        int $stackLevel = 0
-    ) {
-        return trace(
-            static function () use ($callback) {
-                return $callback();
-            },
-            SpanContext::make()
-                ->setOp('metric.timing')
-                ->setOrigin('auto.measure.metrics.timing')
-                ->setDescription($key)
+        $this->aggregator()->add(
+            CounterMetric::TYPE,
+            $name,
+            $value,
+            $attributes,
+            $unit
         );
     }
 
     /**
-     * @deprecated Metrics are no longer supported. Metrics API is a no-op and will be removed in 5.x.
+     * @param int|float                                 $value
+     * @param array<string, int|float|string|bool|null> $attributes
      */
+    public function distribution(
+        string $name,
+        $value,
+        array $attributes = [],
+        ?Unit $unit = null
+    ): void {
+        $this->aggregator()->add(
+            DistributionMetric::TYPE,
+            $name,
+            $value,
+            $attributes,
+            $unit
+        );
+    }
+
+    /**
+     * @param int|float                                 $value
+     * @param array<string, int|float|string|bool|null> $attributes
+     */
+    public function gauge(
+        string $name,
+        $value,
+        array $attributes = [],
+        ?Unit $unit = null
+    ): void {
+        $this->aggregator()->add(
+            GaugeMetric::TYPE,
+            $name,
+            $value,
+            $attributes,
+            $unit
+        );
+    }
+
     public function flush(): ?EventId
     {
-        return null;
+        return $this->aggregator()->flush();
+    }
+
+    private function aggregator(): MetricsAggregator
+    {
+        return SentrySdk::getCurrentRuntimeContext()->getMetricsAggregator();
     }
 }

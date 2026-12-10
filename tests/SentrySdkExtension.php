@@ -15,7 +15,7 @@ final class SentrySdkExtension implements BeforeTestHookInterface
 {
     public function executeBeforeTest(string $test): void
     {
-        $reflectionProperty = new \ReflectionProperty(SentrySdk::class, 'currentHub');
+        $reflectionProperty = new \ReflectionProperty(SentrySdk::class, 'globalScope');
         if (\PHP_VERSION_ID < 80100) {
             $reflectionProperty->setAccessible(true);
         }
@@ -44,15 +44,6 @@ final class SentrySdkExtension implements BeforeTestHookInterface
 
         SentrySdk::setCancellationDetector(null);
         StubTransport::$events = [];
-
-        $reflectionProperty = new \ReflectionProperty(Scope::class, 'globalEventProcessors');
-        if (\PHP_VERSION_ID < 80100) {
-            $reflectionProperty->setAccessible(true);
-        }
-        $reflectionProperty->setValue(null, []);
-        if (\PHP_VERSION_ID < 80100) {
-            $reflectionProperty->setAccessible(false);
-        }
 
         $reflectionProperty = new \ReflectionProperty(Scope::class, 'externalPropagationContextCallback');
         if (\PHP_VERSION_ID < 80100) {

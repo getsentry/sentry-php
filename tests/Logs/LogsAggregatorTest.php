@@ -7,11 +7,14 @@ namespace Sentry\Tests\Logs;
 use PHPUnit\Framework\TestCase;
 use Sentry\Client;
 use Sentry\ClientBuilder;
+use Sentry\ClientInterface;
+use Sentry\Event;
 use Sentry\Logs\Log;
 use Sentry\Logs\LogLevel;
 use Sentry\Logs\LogsAggregator;
+use Sentry\Options;
 use Sentry\SentrySdk;
-use Sentry\State\Hub;
+use Sentry\State\IsolationScope;
 use Sentry\State\Scope;
 use Sentry\Tests\ClientReport\ClientReportAssertions;
 use Sentry\Tests\StubLogger;
@@ -21,7 +24,14 @@ use Sentry\Tracing\Span;
 use Sentry\Tracing\SpanContext;
 use Sentry\Tracing\SpanId;
 use Sentry\Tracing\TraceId;
+use Sentry\Transport\Result;
+use Sentry\Transport\ResultStatus;
+use Sentry\Transport\TransportInterface;
 use Sentry\UserDataBag;
+
+use function Sentry\logger;
+use function Sentry\withContext;
+use function Sentry\withIsolationScope;
 
 final class LogsAggregatorTest extends TestCase
 {
@@ -38,8 +48,7 @@ final class LogsAggregatorTest extends TestCase
     {
         $client = ClientBuilder::create()->getClient();
 
-        $hub = new Hub($client);
-        SentrySdk::setCurrentHub($hub);
+        SentrySdk::init($client);
 
         $aggregator = new LogsAggregator();
 
@@ -57,7 +66,7 @@ final class LogsAggregatorTest extends TestCase
                 $log->attributes()->toSimpleArray(),
                 static function (string $key) {
                     // We are not testing internal Sentry attributes here, only the ones the user supplied
-                    return !str_starts_with($key, 'sentry.') && $key !== 'server.address';
+                    return strpos($key, 'sentry.') !== 0 && $key !== 'server.address';
                 },
                 \ARRAY_FILTER_USE_KEY
             )
@@ -94,8 +103,7 @@ final class LogsAggregatorTest extends TestCase
     {
         $client = ClientBuilder::create()->getClient();
 
-        $hub = new Hub($client);
-        SentrySdk::setCurrentHub($hub);
+        SentrySdk::init($client);
 
         $aggregator = new LogsAggregator();
 
@@ -164,28 +172,24 @@ final class LogsAggregatorTest extends TestCase
     public function testAttributesAreAddedToLogMessage(): void
     {
         $client = ClientBuilder::create([
-            'send_default_pii' => true,
             'release' => '1.0.0',
             'environment' => 'production',
             'server_name' => 'web-server-01',
         ])->getClient();
 
-        $hub = new Hub($client);
-        SentrySdk::setCurrentHub($hub);
+        SentrySdk::init($client);
 
-        $hub->configureScope(static function (Scope $scope) {
-            $userDataBag = new UserDataBag();
-            $userDataBag->setId('unique_id');
-            $userDataBag->setEmail('foo@example.com');
-            $userDataBag->setUsername('my_user');
-            $scope->setUser($userDataBag);
-        });
+        $userDataBag = new UserDataBag();
+        $userDataBag->setId('unique_id');
+        $userDataBag->setEmail('foo@example.com');
+        $userDataBag->setUsername('my_user');
+        SentrySdk::getIsolationScope()->setUser($userDataBag);
 
         $spanContext = new SpanContext();
         $spanContext->setTraceId(new TraceId('566e3688a61d4bc888951642d6f14a19'));
         $spanContext->setSpanId(new SpanId('566e3688a61d4bc8'));
         $span = new Span($spanContext);
-        $hub->setSpan($span);
+        SentrySdk::getIsolationScope()->setSpan($span);
 
         $aggregator = new LogsAggregator();
 
@@ -203,7 +207,8 @@ final class LogsAggregatorTest extends TestCase
         $this->assertSame('production', $attributes->get('sentry.environment')->getValue());
         $this->assertSame('web-server-01', $attributes->get('server.address')->getValue());
         $this->assertSame('User %s performed action %s', $attributes->get('sentry.message.template')->getValue());
-        $this->assertSame('566e3688a61d4bc8', $attributes->get('sentry.trace.parent_span_id')->getValue());
+        $this->assertSame('566e3688a61d4bc8', $log->getSpanId());
+        $this->assertNull($attributes->get('sentry.trace.parent_span_id'));
         $this->assertSame('sentry.php', $attributes->get('sentry.sdk.name')->getValue());
         $this->assertSame(Client::SDK_VERSION, $attributes->get('sentry.sdk.version')->getValue());
         $this->assertSame('unique_id', $attributes->get('user.id')->getValue());
@@ -211,9 +216,32 @@ final class LogsAggregatorTest extends TestCase
         $this->assertSame('my_user', $attributes->get('user.name')->getValue());
     }
 
+    public function testGlobalScopeAttributesAreAddedToLogMessage(): void
+    {
+        $client = ClientBuilder::create()->getClient();
+
+        SentrySdk::init($client);
+        SentrySdk::getGlobalScope()->setUser(UserDataBag::createFromUserIdentifier('global-user'));
+
+        $spanContext = new SpanContext();
+        $spanContext->setTraceId(new TraceId('566e3688a61d4bc888951642d6f14a19'));
+        $spanContext->setSpanId(new SpanId('566e3688a61d4bc8'));
+        SentrySdk::getIsolationScope()->setSpan(new Span($spanContext));
+
+        $aggregator = new LogsAggregator();
+        $aggregator->add(LogLevel::info(), 'Test message');
+
+        $logs = $aggregator->all();
+        $this->assertCount(1, $logs);
+
+        $attributes = $logs[0]->attributes();
+        $this->assertSame('global-user', $attributes->get('user.id')->getValue());
+        $this->assertSame('566e3688a61d4bc8', $logs[0]->getSpanId());
+    }
+
     public function testReleaseAttributeIsOmittedWithoutARelease(): void
     {
-        SentrySdk::setCurrentHub(new Hub(ClientBuilder::create(['release' => null])->getClient()));
+        SentrySdk::init(ClientBuilder::create(['release' => null])->getClient());
 
         $aggregator = new LogsAggregator();
         $aggregator->add(LogLevel::info(), 'Test message');
@@ -224,22 +252,19 @@ final class LogsAggregatorTest extends TestCase
         $this->assertNull($logs[0]->attributes()->get('sentry.release'));
     }
 
-    public function testUserAttributesCanBeSetManuallyWithDefaultPiiOff(): void
+    public function testUserAttributesCanBeSetManuallyWithUserInfoCollectionOff(): void
     {
         $client = ClientBuilder::create([
-            'send_default_pii' => false,
+            'data_collection' => ['user_info' => false],
         ])->getClient();
 
-        $hub = new Hub($client);
-        SentrySdk::setCurrentHub($hub);
+        SentrySdk::init($client);
 
-        $hub->configureScope(static function (Scope $scope) {
-            $userDataBag = new UserDataBag();
-            $userDataBag->setId('unique_id');
-            $userDataBag->setEmail('foo@example.com');
-            $userDataBag->setUsername('my_user');
-            $scope->setUser($userDataBag);
-        });
+        $userDataBag = new UserDataBag();
+        $userDataBag->setId('unique_id');
+        $userDataBag->setEmail('foo@example.com');
+        $userDataBag->setUsername('my_user');
+        SentrySdk::getIsolationScope()->setUser($userDataBag);
 
         $aggregator = new LogsAggregator();
         $aggregator->add(LogLevel::info(), 'User performed action');
@@ -264,7 +289,7 @@ final class LogsAggregatorTest extends TestCase
             'logger' => StubLogger::getInstance(),
             'send_client_reports' => true,
         ])->getClient();
-        SentrySdk::setCurrentHub(new Hub($client));
+        SentrySdk::init($client);
         $aggregator = new LogsAggregator();
 
         $aggregator->add(LogLevel::info(), 'Test message');
@@ -286,7 +311,7 @@ final class LogsAggregatorTest extends TestCase
             },
             'send_client_reports' => true,
         ])->getClient();
-        SentrySdk::setCurrentHub(new Hub($client));
+        SentrySdk::init($client);
         $aggregator = new LogsAggregator();
 
         $aggregator->add(LogLevel::info(), 'Test message');
@@ -304,8 +329,7 @@ final class LogsAggregatorTest extends TestCase
             'log_flush_threshold' => 2,
         ])->setTransport($transport)->getClient();
 
-        $hub = new Hub($client);
-        SentrySdk::setCurrentHub($hub);
+        SentrySdk::init($client);
 
         $aggregator = new LogsAggregator();
 
@@ -323,6 +347,105 @@ final class LogsAggregatorTest extends TestCase
         $this->assertSame('Second message', StubTransport::$events[0]->getLogs()[1]->getBody());
     }
 
+    public function testFlushCapturesLogsWithProvidedClient(): void
+    {
+        $client = $this->createMock(ClientInterface::class);
+        $client->method('getOptions')
+            ->willReturn(new Options());
+
+        $fallbackClient = $this->createMock(ClientInterface::class);
+        $fallbackClient->method('getOptions')
+            ->willReturn(new Options());
+        $fallbackClient->expects($this->never())
+            ->method('captureEvent');
+
+        SentrySdk::init($client);
+
+        $aggregator = new LogsAggregator();
+        $aggregator->add(LogLevel::info(), 'Test message');
+
+        SentrySdk::init($fallbackClient);
+
+        $client->expects($this->once())
+            ->method('captureEvent')
+            ->with(
+                $this->callback(function (Event $event): bool {
+                    $this->assertCount(1, $event->getLogs());
+
+                    return true;
+                })
+            );
+
+        $aggregator->flush($client);
+    }
+
+    public function testBufferedLogsAreFlushedToClientActiveWhenRecorded(): void
+    {
+        $innerTransport = $this->createRecordingTransport();
+        $outerTransport = $this->createRecordingTransport();
+
+        $outerClient = new Client(new Options(['release' => 'outer']), $outerTransport);
+        $innerClient = new Client(new Options(['release' => 'inner']), $innerTransport);
+
+        SentrySdk::init($outerClient);
+
+        withContext(static function () use ($innerClient): void {
+            logger()->info('outer-before');
+
+            withIsolationScope(static function (IsolationScope $scope) use ($innerClient): void {
+                $scope->setClient($innerClient);
+                logger()->info('inner-log');
+                logger()->flush();
+            });
+
+            withIsolationScope(static function (IsolationScope $scope) use ($innerClient): void {
+                $scope->setClient($innerClient);
+                logger()->info('inner-teardown');
+            });
+
+            logger()->info('outer-after');
+        });
+
+        $innerBodies = [];
+        foreach ($innerTransport->events as $event) {
+            foreach ($event->getLogs() as $log) {
+                $innerBodies[] = $log->getBody();
+            }
+        }
+
+        $outerBodies = [];
+        foreach ($outerTransport->events as $event) {
+            foreach ($event->getLogs() as $log) {
+                $outerBodies[] = $log->getBody();
+            }
+        }
+
+        $this->assertSame(['inner-log', 'inner-teardown'], $innerBodies);
+        $this->assertSame(['outer-before', 'outer-after'], $outerBodies);
+    }
+
+    private function createRecordingTransport(): TransportInterface
+    {
+        return new class implements TransportInterface {
+            /**
+             * @var Event[]
+             */
+            public $events = [];
+
+            public function send(Event $event): Result
+            {
+                $this->events[] = $event;
+
+                return new Result(ResultStatus::success(), $event);
+            }
+
+            public function close(?int $timeout = null): Result
+            {
+                return new Result(ResultStatus::success());
+            }
+        };
+    }
+
     public function testDoesNotFlushImmediatelyWhenThresholdIsNull(): void
     {
         StubTransport::$events = [];
@@ -332,8 +455,7 @@ final class LogsAggregatorTest extends TestCase
             'log_flush_threshold' => null,
         ])->setTransport($transport)->getClient();
 
-        $hub = new Hub($client);
-        SentrySdk::setCurrentHub($hub);
+        SentrySdk::init($client);
 
         $aggregator = new LogsAggregator();
 
@@ -350,7 +472,7 @@ final class LogsAggregatorTest extends TestCase
             'log_flush_threshold' => null,
             'send_client_reports' => true,
         ])->getClient();
-        SentrySdk::setCurrentHub(new Hub($client));
+        SentrySdk::init($client);
         $aggregator = new LogsAggregator();
 
         for ($i = 0; $i < 1000; ++$i) {
@@ -365,7 +487,7 @@ final class LogsAggregatorTest extends TestCase
         $this->assertClientReports(['log_item' => ['buffer_overflow' => 1]]);
     }
 
-    public function testDoesNotUsePropagationContextSpanIdAsParentSpanIdWhenNoLocalSpanExists(): void
+    public function testDoesNotUsePropagationContextSpanIdWhenNoLocalSpanExists(): void
     {
         $client = ClientBuilder::create()->getClient();
 
@@ -373,8 +495,8 @@ final class LogsAggregatorTest extends TestCase
         $propagationContext->setTraceId(new TraceId('771a43a4192642f0b136d5159a501700'));
         $propagationContext->setSpanId(new SpanId('1234567890abcdef'));
 
-        $hub = new Hub($client, new Scope($propagationContext));
-        SentrySdk::setCurrentHub($hub);
+        SentrySdk::init($client);
+        SentrySdk::getCurrentRuntimeContext()->setIsolationScope(new IsolationScope($propagationContext));
 
         $aggregator = new LogsAggregator();
         $aggregator->add(LogLevel::info(), 'Test message');
@@ -383,18 +505,15 @@ final class LogsAggregatorTest extends TestCase
         $this->assertCount(1, $logs);
         $this->assertSame('771a43a4192642f0b136d5159a501700', $logs[0]->getTraceId());
 
-        $parentSpanId = $logs[0]->attributes()->get('sentry.trace.parent_span_id');
-        $this->assertNotNull($parentSpanId);
-        // Log attributes normalize null values to the string "null".
-        $this->assertSame('null', $parentSpanId->getValue());
+        $this->assertNull($logs[0]->getSpanId());
+        $this->assertNull($logs[0]->attributes()->get('sentry.trace.parent_span_id'));
     }
 
     public function testUsesExternalPropagationContextWhenNoLocalSpanExists(): void
     {
         $client = ClientBuilder::create()->getClient();
 
-        $hub = new Hub($client);
-        SentrySdk::setCurrentHub($hub);
+        SentrySdk::init($client);
 
         Scope::registerExternalPropagationContext(static function (): array {
             return [
@@ -409,8 +528,70 @@ final class LogsAggregatorTest extends TestCase
         $logs = $aggregator->all();
         $this->assertCount(1, $logs);
         $this->assertSame('771a43a4192642f0b136d5159a501700', $logs[0]->getTraceId());
-        $this->assertSame('1234567890abcdef', $logs[0]->attributes()->get('sentry.trace.parent_span_id')->getValue());
+        $this->assertSame('1234567890abcdef', $logs[0]->getSpanId());
 
         Scope::clearExternalPropagationContext();
+    }
+
+    /**
+     * @dataProvider sdkLoggerLogLevelDataProvider
+     */
+    public function testLogsItemToSdkLoggerAtInfoLevel(LogLevel $level, string $expectedLevel): void
+    {
+        $client = ClientBuilder::create([
+            'logger' => StubLogger::getInstance(),
+        ])->getClient();
+
+        SentrySdk::init($client);
+
+        StubLogger::$logs = [];
+
+        $aggregator = new LogsAggregator();
+        $aggregator->add($level, 'Test log message', [], ['foo' => 'bar']);
+
+        $logs = $aggregator->all();
+        $this->assertCount(1, $logs);
+
+        $this->assertCount(1, StubLogger::$logs);
+        $this->assertSame(\Psr\Log\LogLevel::INFO, StubLogger::$logs[0]['level']);
+        $this->assertSame(\sprintf('Logs item (%s): Test log message', $expectedLevel), StubLogger::$logs[0]['message']);
+        $this->assertSame($logs[0]->attributes()->toSimpleArray(), StubLogger::$logs[0]['context']);
+    }
+
+    public static function sdkLoggerLogLevelDataProvider(): \Generator
+    {
+        yield 'trace' => [LogLevel::trace(), 'trace'];
+        yield 'debug' => [LogLevel::debug(), 'debug'];
+        yield 'info' => [LogLevel::info(), 'info'];
+        yield 'warn' => [LogLevel::warn(), 'warn'];
+        yield 'error' => [LogLevel::error(), 'error'];
+        yield 'fatal' => [LogLevel::fatal(), 'fatal'];
+    }
+
+    public function testLogsModifiedItemToSdkLoggerAtInfoLevel(): void
+    {
+        $client = ClientBuilder::create([
+            'logger' => StubLogger::getInstance(),
+            'before_send_log' => static function (Log $log): Log {
+                return $log
+                    ->setLevel(LogLevel::fatal())
+                    ->setBody('Modified log message');
+            },
+        ])->getClient();
+
+        SentrySdk::init($client);
+
+        StubLogger::$logs = [];
+
+        $aggregator = new LogsAggregator();
+        $aggregator->add(LogLevel::warn(), 'Original log message');
+
+        $logs = $aggregator->all();
+        $this->assertCount(1, $logs);
+
+        $this->assertCount(1, StubLogger::$logs);
+        $this->assertSame(\Psr\Log\LogLevel::INFO, StubLogger::$logs[0]['level']);
+        $this->assertSame('Logs item (fatal): Modified log message', StubLogger::$logs[0]['message']);
+        $this->assertSame($logs[0]->attributes()->toSimpleArray(), StubLogger::$logs[0]['context']);
     }
 }

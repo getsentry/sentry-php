@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace Sentry\State;
 
+use Sentry\EventId;
 use Sentry\Logs\LogsAggregator;
 use Sentry\Metrics\MetricsAggregator;
+use Sentry\Util\ExceptionStorage;
 
 /**
  * Holds runtime-local state for a single unit of work.
@@ -24,9 +26,9 @@ final class RuntimeContext
     private $id;
 
     /**
-     * @var HubInterface
+     * @var IsolationScope
      */
-    private $hub;
+    private $isolationScope;
 
     /**
      * @var LogsAggregator
@@ -39,12 +41,27 @@ final class RuntimeContext
     private $metricsAggregator;
 
     /**
+     * @var EventId|null The ID of the last event captured within this context
+     */
+    private $lastEventId;
+
+    /**
+     * @var IsolationScope[] The isolation scopes to restore when the pushed ones are popped
+     */
+    private $previousIsolationScopes = [];
+
+    /**
+     * @var ExceptionStorage|null Exceptions already seen within this context
+     */
+    private $seenExceptions;
+
+    /**
      * @internal
      */
-    public function __construct(string $id, HubInterface $hub)
+    public function __construct(string $id, ?IsolationScope $isolationScope = null)
     {
         $this->id = $id;
-        $this->hub = $hub;
+        $this->isolationScope = $isolationScope ?? new IsolationScope();
         $this->logsAggregator = new LogsAggregator();
         $this->metricsAggregator = new MetricsAggregator();
     }
@@ -60,17 +77,50 @@ final class RuntimeContext
     /**
      * @internal
      */
-    public function getHub(): HubInterface
+    public function getIsolationScope(): IsolationScope
     {
-        return $this->hub;
+        return $this->isolationScope;
     }
 
     /**
      * @internal
      */
-    public function setHub(HubInterface $hub): void
+    public function setIsolationScope(IsolationScope $isolationScope): void
     {
-        $this->hub = $hub;
+        $this->isolationScope = $isolationScope;
+    }
+
+    /**
+     * Replaces the isolation scope with a clone of itself and returns the clone.
+     *
+     * @internal
+     */
+    public function pushIsolationScope(): IsolationScope
+    {
+        $this->previousIsolationScopes[] = $this->isolationScope;
+        $this->isolationScope = clone $this->isolationScope;
+
+        return $this->isolationScope;
+    }
+
+    /**
+     * Restores the isolation scope that was active before the last push.
+     *
+     * @internal
+     *
+     * @return bool Whether there was a pushed isolation scope to pop
+     */
+    public function popIsolationScope(): bool
+    {
+        $previousIsolationScope = array_pop($this->previousIsolationScopes);
+
+        if ($previousIsolationScope === null) {
+            return false;
+        }
+
+        $this->isolationScope = $previousIsolationScope;
+
+        return true;
     }
 
     /**
@@ -87,5 +137,33 @@ final class RuntimeContext
     public function getMetricsAggregator(): MetricsAggregator
     {
         return $this->metricsAggregator;
+    }
+
+    /**
+     * @internal
+     */
+    public function getLastEventId(): ?EventId
+    {
+        return $this->lastEventId;
+    }
+
+    /**
+     * @internal
+     */
+    public function setLastEventId(?EventId $lastEventId): void
+    {
+        $this->lastEventId = $lastEventId;
+    }
+
+    /**
+     * @internal
+     */
+    public function getSeenExceptions(): ExceptionStorage
+    {
+        if ($this->seenExceptions === null) {
+            $this->seenExceptions = new ExceptionStorage();
+        }
+
+        return $this->seenExceptions;
     }
 }

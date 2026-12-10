@@ -100,20 +100,6 @@ final class OptionsTest extends TestCase
         ];
 
         yield [
-            'enable_logs',
-            true,
-            'getEnableLogs',
-            'setEnableLogs',
-        ];
-
-        yield [
-            'enable_metrics',
-            false,
-            'getEnableMetrics',
-            'setEnableMetrics',
-        ];
-
-        yield [
             'log_flush_threshold',
             10,
             'getLogFlushThreshold',
@@ -163,13 +149,6 @@ final class OptionsTest extends TestCase
         ];
 
         yield [
-            'enable_tracing',
-            true,
-            'getEnableTracing',
-            'setEnableTracing',
-        ];
-
-        yield [
             'profiles_sample_rate',
             0.5,
             'getProfilesSampleRate',
@@ -212,20 +191,6 @@ final class OptionsTest extends TestCase
         ];
 
         yield [
-            'attach_metric_code_locations',
-            false,
-            'shouldAttachMetricCodeLocations',
-            'setAttachMetricCodeLocations',
-        ];
-
-        yield [
-            'context_lines',
-            3,
-            'getContextLines',
-            'setContextLines',
-        ];
-
-        yield [
             'environment',
             'foo',
             'getEnvironment',
@@ -258,13 +223,6 @@ final class OptionsTest extends TestCase
             true,
             'isSpotlightEnabled',
             'enableSpotlight',
-        ];
-
-        yield [
-            'spotlight_url',
-            'http://google.com',
-            'getSpotlightUrl',
-            'setSpotlightUrl',
         ];
 
         yield [
@@ -359,13 +317,6 @@ final class OptionsTest extends TestCase
         ];
 
         yield [
-            'before_send_metrics',
-            static function (): void {},
-            'getBeforeSendMetricsCallback',
-            'setBeforeSendMetricsCallback',
-        ];
-
-        yield [
             'before_send_metric',
             static function (): void {},
             'getBeforeSendMetricCallback',
@@ -387,24 +338,10 @@ final class OptionsTest extends TestCase
         ];
 
         yield [
-            'strict_trace_propagation',
-            true,
-            'isStrictTracePropagationEnabled',
-            'enableStrictTracePropagation',
-        ];
-
-        yield [
             'before_breadcrumb',
             static function (): void {},
             'getBeforeBreadcrumbCallback',
             'setBeforeBreadcrumbCallback',
-        ];
-
-        yield [
-            'send_default_pii',
-            true,
-            'shouldSendDefaultPii',
-            'setSendDefaultPii',
         ];
 
         yield [
@@ -440,6 +377,13 @@ final class OptionsTest extends TestCase
         yield [
             'max_value_length',
             50,
+            'getMaxValueLength',
+            'setMaxValueLength',
+        ];
+
+        yield [
+            'max_value_length',
+            null,
             'getMaxValueLength',
             'setMaxValueLength',
         ];
@@ -624,7 +568,6 @@ final class OptionsTest extends TestCase
             'before_send_transaction',
             'before_send_check_in',
             'before_send_log',
-            'before_send_metrics',
             'before_send_metric',
             'before_breadcrumb',
         ];
@@ -634,15 +577,15 @@ final class OptionsTest extends TestCase
             $actual[$callbackOption] = \Closure::class;
         }
 
+        $this->assertInstanceOf(DataCollectionOptions::class, $actual['data_collection']);
+        $actual['data_collection'] = DataCollectionOptions::class;
+
         $expected = [
             'integrations' => [],
             'default_integrations' => true,
             'prefixes' => $prefixes,
             'sample_rate' => 1,
-            'enable_tracing' => null,
-            'enable_logs' => false,
             'log_flush_threshold' => null,
-            'enable_metrics' => true,
             'metric_flush_threshold' => null,
             'traces_sample_rate' => null,
             'traces_sampler' => null,
@@ -652,38 +595,32 @@ final class OptionsTest extends TestCase
             'profile_lifecycle' => 'manual',
             'profiler_factory' => null,
             'attach_stacktrace' => false,
-            'attach_metric_code_locations' => false,
-            'context_lines' => 5,
             'environment' => null,
             'logger' => null,
             'spotlight' => false,
-            'spotlight_url' => 'http://localhost:8969',
             'release' => null,
             'dsn' => null,
             'org_id' => null,
             'server_name' => gethostname(),
             'ignore_exceptions' => [],
             'ignore_transactions' => [],
-            'trace_ignore_status_codes' => [],
+            'trace_ignore_status_codes' => [301, [305, 399], [401, 404]],
             'before_send' => \Closure::class,
             'before_send_transaction' => \Closure::class,
             'before_send_check_in' => \Closure::class,
             'before_send_log' => \Closure::class,
-            'before_send_metrics' => \Closure::class,
             'before_send_metric' => \Closure::class,
             'trace_propagation_targets' => null,
             'strict_trace_continuation' => false,
-            'strict_trace_propagation' => false,
             'tags' => [],
             'error_types' => null,
             'max_breadcrumbs' => Options::DEFAULT_MAX_BREADCRUMBS,
             'before_breadcrumb' => \Closure::class,
             'in_app_exclude' => [],
             'in_app_include' => [],
-            'send_default_pii' => false,
             'send_client_reports' => false,
-            'data_collection' => null,
-            'max_value_length' => 1024,
+            'data_collection' => DataCollectionOptions::class,
+            'max_value_length' => null,
             'max_breadth' => null,
             'transport' => null,
             'http_client' => null,
@@ -728,6 +665,69 @@ final class OptionsTest extends TestCase
         $this->assertSame([], StubLogger::$logs);
     }
 
+    public function testInitDocblockDocumentsAllConfiguredOptions(): void
+    {
+        $resolver = new RecordingOptionsResolver();
+        self::configureOptions(new Options(), $resolver);
+
+        $expectedOptions = array_keys($resolver->getConfiguredDefaults());
+        sort($expectedOptions);
+
+        $dataCollectionResolver = new RecordingOptionsResolver();
+        self::configureDataCollectionOptions(new DataCollectionOptions(), $dataCollectionResolver);
+
+        $expectedDataCollectionOptions = array_keys($dataCollectionResolver->getConfiguredDefaults());
+        sort($expectedDataCollectionOptions);
+
+        $docComment = (new \ReflectionFunction('Sentry\\init'))->getDocComment();
+        $this->assertIsString($docComment);
+
+        $documentedOptions = [];
+        $documentedDataCollectionOptions = [];
+        $inOptionsShape = false;
+        $inDataCollectionShape = false;
+        $depth = 0;
+
+        foreach (preg_split('/\R/', $docComment) ?: [] as $line) {
+            if (!$inOptionsShape) {
+                if (preg_match('/@param\s+array\{/', $line) === 1) {
+                    $inOptionsShape = true;
+                    $depth = substr_count($line, '{') - substr_count($line, '}');
+                }
+
+                continue;
+            }
+
+            if ($depth === 1 && preg_match('/^\s*\*\s+([a-z0-9_]+)\?:/', $line, $matches) === 1) {
+                $documentedOptions[] = $matches[1];
+                $inDataCollectionShape = $matches[1] === 'data_collection';
+            } elseif ($inDataCollectionShape && $depth === 2 && preg_match('/^\s*\*\s+([a-z0-9_]+)\?:/', $line, $matches) === 1) {
+                $documentedDataCollectionOptions[] = $matches[1];
+            }
+
+            $depth += substr_count($line, '{') - substr_count($line, '}');
+
+            if ($depth < 2) {
+                $inDataCollectionShape = false;
+            }
+
+            if ($depth <= 0) {
+                break;
+            }
+        }
+
+        $this->assertTrue($inOptionsShape);
+        $this->assertSame(0, $depth);
+        $this->assertSame(array_values(array_unique($documentedOptions)), $documentedOptions);
+        $this->assertSame(array_values(array_unique($documentedDataCollectionOptions)), $documentedDataCollectionOptions);
+
+        sort($documentedOptions);
+        sort($documentedDataCollectionOptions);
+
+        $this->assertSame($expectedOptions, $documentedOptions);
+        $this->assertSame($expectedDataCollectionOptions, $documentedDataCollectionOptions);
+    }
+
     public function testDataCollectionOptionNormalizesNestedArray(): void
     {
         $dataCollection = (new Options([
@@ -764,7 +764,6 @@ final class OptionsTest extends TestCase
 
         $this->assertSame($dataCollection, $options->getDataCollection());
         $resolvedDataCollection = $options->getDataCollection();
-        $this->assertNotNull($resolvedDataCollection);
         $resolvedDataCollection->setFrameContextLines(0);
         $this->assertSame(0, $dataCollection->getFrameContextLines());
     }
@@ -933,6 +932,8 @@ final class OptionsTest extends TestCase
 
     public static function traceIgnoreStatusCodesOptionValidatesInputValueDataProvider(): \Generator
     {
+        $default = [301, [305, 399], [401, 404]];
+
         yield 'Status codes and ranges' => [
             [404, [500, 599]],
             [404, [500, 599]],
@@ -945,33 +946,55 @@ final class OptionsTest extends TestCase
 
         yield 'String status code' => [
             ['404'],
-            [],
+            $default,
         ];
 
         yield 'Range with more than two elements' => [
             [[400, 450, 499]],
-            [],
+            $default,
         ];
 
         yield 'Range with a single element' => [
             [[400]],
-            [],
+            $default,
         ];
 
         yield 'Range with non-integer bounds' => [
             [['400', '499']],
-            [],
+            $default,
         ];
 
         yield 'Range with lower bound greater than upper bound' => [
             [[599, 500]],
-            [],
+            $default,
         ];
 
         yield 'Range with string keys' => [
             [['min' => 500, 'max' => 599]],
-            [],
+            $default,
         ];
+    }
+
+    /**
+     * @dataProvider maxValueLengthOptionValidatesInputValueDataProvider
+     */
+    public function testMaxValueLengthOptionValidatesInputValue($value, ?int $expectedValue): void
+    {
+        $options = new Options(['max_value_length' => $value]);
+
+        $this->assertSame($expectedValue, $options->getMaxValueLength());
+    }
+
+    public static function maxValueLengthOptionValidatesInputValueDataProvider(): \Generator
+    {
+        yield [null, null];
+        yield [1, 1];
+        yield [10, 10];
+        yield [1024, 1024];
+        yield [0, null];
+        yield [-1, null];
+        yield ['string', null];
+        yield ['10', null];
     }
 
     /**
@@ -991,39 +1014,6 @@ final class OptionsTest extends TestCase
         yield [10, 10];
         yield [0, null];
         yield [-1, null];
-    }
-
-    /**
-     * @dataProvider contextLinesOptionValidatesInputValueDataProvider
-     */
-    public function testContextLinesOptionValidatesInputValue(?int $value, ?int $expectedValue): void
-    {
-        $options = new Options(['context_lines' => $value]);
-
-        $this->assertSame($expectedValue, $options->getContextLines());
-    }
-
-    public static function contextLinesOptionValidatesInputValueDataProvider(): \Generator
-    {
-        yield [
-            -1,
-            5,
-        ];
-
-        yield [
-            0,
-            0,
-        ];
-
-        yield [
-            1,
-            1,
-        ];
-
-        yield [
-            null,
-            null,
-        ];
     }
 
     /**
@@ -1259,7 +1249,7 @@ final class OptionsTest extends TestCase
 
     public static function spotlightEnvironmentValueDataProvider(): array
     {
-        $defaultSpotlightUrl = 'http://localhost:8969';
+        $defaultSpotlightUrl = 'http://localhost:8969/stream';
 
         return [
             ['', false, $defaultSpotlightUrl],
@@ -1268,7 +1258,8 @@ final class OptionsTest extends TestCase
             ['false', false, $defaultSpotlightUrl],
             ['0', false, $defaultSpotlightUrl],
             ['null', false, $defaultSpotlightUrl],
-            ['http://localhost:1234', true, 'http://localhost:1234'],
+            ['http://localhost:1234', true, 'http://localhost:1234/stream'],
+            ['http://localhost:1234/ingest/abc', true, 'http://localhost:1234/ingest/abc'],
             ['some invalid looking value', false, $defaultSpotlightUrl],
         ];
     }
@@ -1375,35 +1366,6 @@ final class OptionsTest extends TestCase
     }
 
     /**
-     * @dataProvider enableTracingDataProvider
-     *
-     * @deprecated since version 4.7. To be removed in version 5.0
-     */
-    public function testEnableTracing(?bool $enabledTracing, ?float $tracesSampleRate, $expectedResult): void
-    {
-        $options = new Options([
-            'enable_tracing' => $enabledTracing,
-            'traces_sample_rate' => $tracesSampleRate,
-        ]);
-
-        $this->assertSame($expectedResult, $options->isTracingEnabled());
-    }
-
-    public static function enableTracingDataProvider(): array
-    {
-        return [
-            [null, null, false],
-            [null, 1.0, true],
-            [false, 1.0, false],
-            [true, 1.0, true],
-            [null, 0.0, true], // We use this as - it's configured but turned off
-            [false, 0.0, false],
-            [true, 0.0, true], // We use this as - it's configured but turned off
-            [true, null, true],
-        ];
-    }
-
-    /**
      * @dataProvider spotlightUrlNormalizationDataProvider
      */
     public function testSpotlightUrlNormalization(array $data, string $expected): void
@@ -1414,26 +1376,15 @@ final class OptionsTest extends TestCase
 
     public static function spotlightUrlNormalizationDataProvider(): \Generator
     {
-        yield [['spotlight_url' => 'http://localhost:8969'], 'http://localhost:8969'];
-        yield [['spotlight_url' => 'http://localhost:8969/stream'], 'http://localhost:8969'];
-        yield [['spotlight_url' => 'http://localhost:8969/foo'], 'http://localhost:8969/foo'];
-        yield [['spotlight_url' => 'http://localhost:8969/foo/stream'], 'http://localhost:8969/foo'];
-        yield [['spotlight_url' => 'http://localhost:8969/stream/foo'], 'http://localhost:8969/stream/foo'];
-        yield [['spotlight' => 'http://localhost:8969'], 'http://localhost:8969'];
-        yield [['spotlight' => 'http://localhost:8969/stream'], 'http://localhost:8969'];
+        yield [['spotlight' => 'http://localhost:8969'], 'http://localhost:8969/stream'];
+        yield [['spotlight' => 'http://localhost:8969/'], 'http://localhost:8969/stream'];
+        yield [['spotlight' => 'http://localhost:8969/stream'], 'http://localhost:8969/stream'];
         yield [['spotlight' => 'http://localhost:8969/foo'], 'http://localhost:8969/foo'];
-        yield [['spotlight' => 'http://localhost:8969/foo/stream'], 'http://localhost:8969/foo'];
+        yield [['spotlight' => 'http://localhost:8969/foo/stream'], 'http://localhost:8969/foo/stream'];
         yield [['spotlight' => 'http://localhost:8969/stream/foo'], 'http://localhost:8969/stream/foo'];
-    }
-
-    /**
-     * @dataProvider setSpotlightUrlNormalizationDataProvider
-     */
-    public function testSetSpotlightUrlNormalization(string $url, string $expected): void
-    {
-        $options = new Options();
-        $options->setSpotlightUrl($url);
-        $this->assertSame($expected, $options->getSpotlightUrl());
+        yield [['spotlight' => 'http://localhost:8969/ingest/abc?key=value'], 'http://localhost:8969/ingest/abc?key=value'];
+        yield [['spotlight' => 'http://localhost:8969?key=value'], 'http://localhost:8969?key=value'];
+        yield [['spotlight' => 'http://user:secret@localhost'], 'http://user:secret@localhost/stream'];
     }
 
     /**
@@ -1448,10 +1399,11 @@ final class OptionsTest extends TestCase
 
     public static function setSpotlightUrlNormalizationDataProvider(): \Generator
     {
-        yield ['http://localhost:8969', 'http://localhost:8969'];
-        yield ['http://localhost:8969/stream', 'http://localhost:8969'];
+        yield ['http://localhost:8969', 'http://localhost:8969/stream'];
+        yield ['http://localhost:8969/', 'http://localhost:8969/stream'];
+        yield ['http://localhost:8969/stream', 'http://localhost:8969/stream'];
         yield ['http://localhost:8969/foo', 'http://localhost:8969/foo'];
-        yield ['http://localhost:8969/foo/stream', 'http://localhost:8969/foo'];
+        yield ['http://localhost:8969/foo/stream', 'http://localhost:8969/foo/stream'];
         yield ['http://localhost:8969/stream/foo', 'http://localhost:8969/stream/foo'];
     }
 
@@ -1474,6 +1426,16 @@ final class OptionsTest extends TestCase
         $configureOptions = \Closure::bind(static function (Options $options, OptionsResolver $resolver): void {
             $options->configureOptions($resolver);
         }, null, Options::class);
+
+        $configureOptions($options, $resolver);
+    }
+
+    private static function configureDataCollectionOptions(DataCollectionOptions $options, OptionsResolver $resolver): void
+    {
+        /** @var \Closure(DataCollectionOptions, OptionsResolver): void $configureOptions */
+        $configureOptions = \Closure::bind(static function (DataCollectionOptions $options, OptionsResolver $resolver): void {
+            $options->configureOptions($resolver);
+        }, null, DataCollectionOptions::class);
 
         $configureOptions($options, $resolver);
     }

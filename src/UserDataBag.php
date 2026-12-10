@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Sentry;
 
+use Sentry\Util\DebugType;
+
 /**
  * This class stores the information about the authenticated user for a request.
  *
@@ -32,11 +34,6 @@ final class UserDataBag
     private $username;
 
     /**
-     * @var string|null the user segment, for apps that divide users in user segments
-     */
-    private $segment;
-
-    /**
      * @var array<string, mixed> Additional data
      */
     private $metadata = [];
@@ -50,14 +47,12 @@ final class UserDataBag
         $id = null,
         ?string $email = null,
         ?string $ipAddress = null,
-        ?string $username = null,
-        ?string $segment = null
+        ?string $username = null
     ) {
         $this->setId($id);
         $this->setEmail($email);
         $this->setIpAddress($ipAddress);
         $this->setUsername($username);
-        $this->setSegment($segment);
     }
 
     /**
@@ -103,9 +98,6 @@ final class UserDataBag
                 case 'username':
                     $instance->setUsername($value);
                     break;
-                case 'segment':
-                    $instance->setSegment($value);
-                    break;
                 default:
                     $instance->setMetadata($field, $value);
                     break;
@@ -133,7 +125,7 @@ final class UserDataBag
     public function setId($id): self
     {
         if ($id !== null && !\is_string($id) && !\is_int($id)) {
-            throw new \UnexpectedValueException(\sprintf('Expected an integer or string value for the $id argument. Got: "%s".', get_debug_type($id)));
+            throw new \UnexpectedValueException(\sprintf('Expected an integer or string value for the $id argument. Got: "%s".', DebugType::getDebugType($id)));
         }
 
         $this->id = $id;
@@ -182,30 +174,6 @@ final class UserDataBag
     }
 
     /**
-     * Gets the segement of the user.
-     *
-     * @deprecated since version 4.4. To be removed in version 5.0
-     */
-    public function getSegment(): ?string
-    {
-        return $this->segment;
-    }
-
-    /**
-     * Sets the segment of the user.
-     *
-     * @param string|null $segment The segment
-     *
-     * @deprecated since version 4.4. To be removed in version 5.0. You may use a custom tag or context instead.
-     */
-    public function setSegment(?string $segment): self
-    {
-        $this->segment = $segment;
-
-        return $this;
-    }
-
-    /**
      * Gets the ip address of the user.
      */
     public function getIpAddress(): ?string
@@ -227,13 +195,9 @@ final class UserDataBag
             }
 
             if (filter_var($ipAddress, \FILTER_VALIDATE_IP) === false) {
-                $client = SentrySdk::getCurrentHub()->getClient();
-
-                if ($client !== null) {
-                    $client->getOptions()->getLoggerOrNullLogger()->debug(
-                        \sprintf('The "%s" value is not a valid IP address.', $ipAddress)
-                    );
-                }
+                SentrySdk::getClient()->getOptions()->getLoggerOrNullLogger()->debug(
+                    \sprintf('The "%s" value is not a valid IP address.', $ipAddress)
+                );
 
                 return $this;
             }
@@ -292,7 +256,6 @@ final class UserDataBag
         $this->email = $other->email;
         $this->ipAddress = $other->ipAddress;
         $this->username = $other->username;
-        $this->segment = $other->segment;
         $this->metadata = array_merge($this->metadata, $other->metadata);
 
         return $this;

@@ -85,42 +85,6 @@ parameters:
 			path: src/Monolog/ExceptionToSentryIssueHandler.php
 
 		-
-			message: '#^Cannot access offset ''exception'' on mixed\.$#'
-			identifier: offsetAccess.nonOffsetAccessible
-			count: 1
-			path: src/Monolog/Handler.php
-
-		-
-			message: '#^Parameter \#1 \$context of method Sentry\\Monolog\\Handler\:\:getMonologContextData\(\) expects array\<mixed\>, mixed given\.$#'
-			identifier: argument.type
-			count: 1
-			path: src/Monolog/Handler.php
-
-		-
-			message: '#^Parameter \#1 \$context of method Sentry\\Monolog\\Handler\:\:getMonologExtraData\(\) expects array\<mixed\>, mixed given\.$#'
-			identifier: argument.type
-			count: 1
-			path: src/Monolog/Handler.php
-
-		-
-			message: '#^Parameter \#1 \$level of static method Sentry\\Monolog\\Handler\:\:getSeverityFromLevel\(\) expects int, mixed given\.$#'
-			identifier: argument.type
-			count: 1
-			path: src/Monolog/Handler.php
-
-		-
-			message: '#^Parameter \#1 \$message of method Sentry\\Event\:\:setMessage\(\) expects string, mixed given\.$#'
-			identifier: argument.type
-			count: 1
-			path: src/Monolog/Handler.php
-
-		-
-			message: '#^Parameter \#2 \.\.\.\$values of function sprintf expects bool\|float\|int\|string\|null, mixed given\.$#'
-			identifier: argument.type
-			count: 1
-			path: src/Monolog/Handler.php
-
-		-
 			message: '#^Method Sentry\\Monolog\\LogToSentryIssueHandler\:\:getArrayFieldFromRecord\(\) should return array\<string, mixed\> but returns array\<mixed, mixed\>\.$#'
 			identifier: return.type
 			count: 1
@@ -153,7 +117,7 @@ parameters:
 		-
 			message: '#^Parameter \#1 \$level of static method Sentry\\Monolog\\LogsHandler\:\:getSentryLogLevelFromMonologLevel\(\) expects int, mixed given\.$#'
 			identifier: argument.type
-			count: 2
+			count: 1
 			path: src/Monolog/LogsHandler.php
 
 		-
@@ -199,12 +163,6 @@ parameters:
 			path: src/Options.php
 
 		-
-			message: '#^Method Sentry\\Options\:\:getBeforeSendMetricsCallback\(\) should return callable\(Sentry\\Event, Sentry\\EventHint\|null\)\: \(Sentry\\Event\|null\) but returns mixed\.$#'
-			identifier: return.type
-			count: 1
-			path: src/Options.php
-
-		-
 			message: '#^Method Sentry\\Options\:\:getBeforeSendTransactionCallback\(\) should return callable\(Sentry\\Event, Sentry\\EventHint\|null\)\: \(Sentry\\Event\|null\) but returns mixed\.$#'
 			identifier: return.type
 			count: 1
@@ -217,25 +175,7 @@ parameters:
 			path: src/Options.php
 
 		-
-			message: '#^Method Sentry\\Options\:\:getContextLines\(\) should return int\|null but returns mixed\.$#'
-			identifier: return.type
-			count: 1
-			path: src/Options.php
-
-		-
 			message: '#^Method Sentry\\Options\:\:getDsn\(\) should return Sentry\\Dsn\|null but returns mixed\.$#'
-			identifier: return.type
-			count: 1
-			path: src/Options.php
-
-		-
-			message: '#^Method Sentry\\Options\:\:getEnableLogs\(\) should return bool but returns mixed\.$#'
-			identifier: return.type
-			count: 1
-			path: src/Options.php
-
-		-
-			message: '#^Method Sentry\\Options\:\:getEnableTracing\(\) should return bool\|null but returns mixed\.$#'
 			identifier: return.type
 			count: 1
 			path: src/Options.php
@@ -349,12 +289,6 @@ parameters:
 			path: src/Options.php
 
 		-
-			message: '#^Method Sentry\\Options\:\:getMaxValueLength\(\) should return int but returns mixed\.$#'
-			identifier: return.type
-			count: 1
-			path: src/Options.php
-
-		-
 			message: '#^Method Sentry\\Options\:\:getOrgId\(\) should return int\|null but returns mixed\.$#'
 			identifier: return.type
 			count: 1
@@ -380,12 +314,6 @@ parameters:
 
 		-
 			message: '#^Method Sentry\\Options\:\:getServerName\(\) should return string but returns mixed\.$#'
-			identifier: return.type
-			count: 1
-			path: src/Options.php
-
-		-
-			message: '#^Method Sentry\\Options\:\:getSpotlightUrl\(\) should return string but returns mixed\.$#'
 			identifier: return.type
 			count: 1
 			path: src/Options.php
@@ -433,12 +361,6 @@ parameters:
 			path: src/Options.php
 
 		-
-			message: '#^Method Sentry\\Options\:\:shouldAttachMetricCodeLocations\(\) should return bool but returns mixed\.$#'
-			identifier: return.type
-			count: 1
-			path: src/Options.php
-
-		-
 			message: '#^Method Sentry\\Options\:\:shouldAttachStacktrace\(\) should return bool but returns mixed\.$#'
 			identifier: return.type
 			count: 1
@@ -457,22 +379,16 @@ parameters:
 			path: src/Options.php
 
 		-
-			message: '#^Method Sentry\\Options\:\:shouldSendDefaultPii\(\) should return bool but returns mixed\.$#'
-			identifier: return.type
-			count: 1
-			path: src/Options.php
-
-		-
 			message: '#^Argument of an invalid type object supplied for foreach, only iterables are supported\.$#'
 			identifier: foreach.nonIterable
 			count: 1
 			path: src/Serializer/AbstractSerializer.php
 
 		-
-			message: '#^Property Sentry\\Tracing\\PropagationContext\:\:\$parentSampled is never read, only written\.$#'
-			identifier: property.onlyWritten
+			message: '#^Parameter \#2 \$url of static method Sentry\\Spotlight\\SpotlightClient\:\:sendRequest\(\) expects non\-empty\-string, string given\.$#'
+			identifier: argument.type
 			count: 1
-			path: src/Tracing/PropagationContext.php
+			path: src/Transport/HttpTransport.php
 
 		-
 			message: '#^Parameter \#1 \$email of method Sentry\\UserDataBag\:\:setEmail\(\) expects string\|null, mixed given\.$#'
@@ -493,13 +409,25 @@ parameters:
 			path: src/UserDataBag.php
 
 		-
-			message: '#^Parameter \#1 \$segment of method Sentry\\UserDataBag\:\:setSegment\(\) expects string\|null, mixed given\.$#'
+			message: '#^Parameter \#1 \$username of method Sentry\\UserDataBag\:\:setUsername\(\) expects string\|null, mixed given\.$#'
 			identifier: argument.type
 			count: 1
 			path: src/UserDataBag.php
 
 		-
-			message: '#^Parameter \#1 \$username of method Sentry\\UserDataBag\:\:setUsername\(\) expects string\|null, mixed given\.$#'
+			message: '#^Instanceof between mixed and __PHP_Incomplete_Class will always evaluate to false\.$#'
+			identifier: instanceof.alwaysFalse
+			count: 1
+			path: src/Util/DebugType.php
+
+		-
+			message: '#^Parameter \#1 \$resource of function get_resource_type expects resource, mixed given\.$#'
 			identifier: argument.type
 			count: 1
-			path: src/UserDataBag.php
+			path: src/Util/DebugType.php
+
+		-
+			message: '#^Strict comparison using \=\=\= between null and string will always evaluate to false\.$#'
+			identifier: identical.alwaysFalse
+			count: 1
+			path: src/Util/DebugType.php

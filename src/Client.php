@@ -5,17 +5,17 @@ declare(strict_types=1);
 namespace Sentry;
 
 use Psr\Log\LoggerInterface;
-use Psr\Log\NullLogger;
 use Sentry\ClientReport\ClientReportAggregator;
 use Sentry\ClientReport\Reason;
 use Sentry\Integration\IntegrationInterface;
 use Sentry\Integration\IntegrationRegistry;
 use Sentry\Serializer\RepresentationSerializer;
 use Sentry\Serializer\RepresentationSerializerInterface;
-use Sentry\State\Scope;
+use Sentry\State\IsolationScope;
 use Sentry\Transport\DataCategory;
 use Sentry\Transport\Result;
 use Sentry\Transport\TransportInterface;
+use Sentry\Util\Random;
 
 /**
  * Default implementation of the {@see ClientInterface} interface.
@@ -35,7 +35,7 @@ class Client implements ClientInterface
     /**
      * The version of the SDK.
      */
-    public const SDK_VERSION = '4.40.0';
+    public const SDK_VERSION = '5.0.0-RC1';
 
     /**
      * Regex pattern to detect if a string is a regex pattern (starts and ends with / optionally followed by flags).
@@ -52,11 +52,6 @@ class Client implements ClientInterface
      * @var TransportInterface The transport
      */
     private $transport;
-
-    /**
-     * @var LoggerInterface The PSR-3 logger
-     */
-    private $logger;
 
     /**
      * @var array<string, IntegrationInterface> The stack of integrations
@@ -88,24 +83,21 @@ class Client implements ClientInterface
      * @param string|null                            $sdkIdentifier            The Sentry SDK identifier
      * @param string|null                            $sdkVersion               The Sentry SDK version
      * @param RepresentationSerializerInterface|null $representationSerializer The serializer for function arguments
-     * @param LoggerInterface|null                   $logger                   The PSR-3 logger
      */
     public function __construct(
         Options $options,
         TransportInterface $transport,
         ?string $sdkIdentifier = null,
         ?string $sdkVersion = null,
-        ?RepresentationSerializerInterface $representationSerializer = null,
-        ?LoggerInterface $logger = null
+        ?RepresentationSerializerInterface $representationSerializer = null
     ) {
         $this->options = $options;
         $this->transport = $transport;
         $this->sdkIdentifier = $sdkIdentifier ?? self::SDK_IDENTIFIER;
         $this->sdkVersion = $sdkVersion ?? self::SDK_VERSION;
         $this->stacktraceBuilder = new StacktraceBuilder($options, $representationSerializer ?? new RepresentationSerializer($this->options));
-        $this->logger = $logger ?? new NullLogger();
 
-        $this->integrations = IntegrationRegistry::getInstance()->setupIntegrations($options, $this->logger);
+        $this->integrations = IntegrationRegistry::getInstance()->setupIntegrations($options, $this->getLogger());
     }
 
     /**
@@ -143,7 +135,7 @@ class Client implements ClientInterface
     /**
      * {@inheritdoc}
      */
-    public function captureMessage(string $message, ?Severity $level = null, ?Scope $scope = null, ?EventHint $hint = null): ?EventId
+    public function captureMessage(string $message, ?Severity $level = null, ?IsolationScope $scope = null, ?EventHint $hint = null): ?EventId
     {
         $event = Event::createEvent();
         $event->setMessage($message);
@@ -155,16 +147,16 @@ class Client implements ClientInterface
     /**
      * {@inheritdoc}
      */
-    public function captureException(\Throwable $exception, ?Scope $scope = null, ?EventHint $hint = null): ?EventId
+    public function captureException(\Throwable $exception, ?IsolationScope $scope = null, ?EventHint $hint = null): ?EventId
     {
         $className = \get_class($exception);
         if ($this->shouldIgnoreException($className)) {
-            $this->logger->info(
+            $this->getLogger()->info(
                 'The exception will be discarded because it matches an entry in "ignore_exceptions".',
                 ['className' => $className]
             );
 
-            ClientReportAggregator::getInstance()->add(DataCategory::error(), Reason::eventProcessor(), 1);
+            ClientReportAggregator::getInstance()->add(DataCategory::error(), Reason::eventProcessor(), 1, $this);
 
             return null; // short circuit to avoid unnecessary processing
         }
@@ -181,7 +173,7 @@ class Client implements ClientInterface
     /**
      * {@inheritdoc}
      */
-    public function captureEvent(Event $event, ?EventHint $hint = null, ?Scope $scope = null): ?EventId
+    public function captureEvent(Event $event, ?EventHint $hint = null, ?IsolationScope $scope = null): ?EventId
     {
         // Client reports don't need to be augmented in the prepareEvent pipeline.
         if ($event->getType() !== EventType::clientReport()) {
@@ -204,7 +196,7 @@ class Client implements ClientInterface
                 throw $exception;
             }
 
-            $this->logger->error(
+            $this->getLogger()->error(
                 \sprintf('Failed to send the event to Sentry. Reason: "%s".', $exception->getMessage()),
                 ['exception' => $exception, 'event' => $event]
             );
@@ -216,7 +208,7 @@ class Client implements ClientInterface
     /**
      * {@inheritdoc}
      */
-    public function captureLastError(?Scope $scope = null, ?EventHint $hint = null): ?EventId
+    public function captureLastError(?IsolationScope $scope = null, ?EventHint $hint = null): ?EventId
     {
         $error = error_get_last();
 
@@ -261,7 +253,7 @@ class Client implements ClientInterface
      */
     public function getLogger(): LoggerInterface
     {
-        return $this->logger;
+        return $this->options->getLoggerOrNullLogger();
     }
 
     /**
@@ -285,18 +277,18 @@ class Client implements ClientInterface
     /**
      * Assembles an event and prepares it to be sent of to Sentry.
      *
-     * @param Event          $event The payload that will be converted to an Event
-     * @param EventHint|null $hint  May contain additional information about the event
-     * @param Scope|null     $scope Optional scope which enriches the Event
+     * @param Event               $event The payload that will be converted to an Event
+     * @param EventHint|null      $hint  May contain additional information about the event
+     * @param IsolationScope|null $scope Optional scope which enriches the Event
      *
      * @return Event|null The prepared event object or null if it must be discarded
      */
-    private function prepareEvent(Event $event, ?EventHint $hint = null, ?Scope $scope = null): ?Event
+    private function prepareEvent(Event $event, ?EventHint $hint = null, ?IsolationScope $scope = null): ?Event
     {
         if (EventType::event() === $event->getType() && !$this->isSampled($this->options->getSampleRate())) {
-            $this->logger->info(\sprintf('The %s will be discarded because it has been sampled.', $this->getEventDescription($event)), ['event' => $event]);
+            $this->getLogger()->info(\sprintf('The %s will be discarded because it has been sampled.', $this->getEventDescription($event)), ['event' => $event]);
 
-            ClientReportAggregator::getInstance()->addEvent($event, Reason::sampleRate());
+            ClientReportAggregator::getInstance()->addEvent($event, Reason::sampleRate(), $this);
 
             return null;
         }
@@ -338,31 +330,31 @@ class Client implements ClientInterface
             return null;
         }
 
-        if ($scope !== null) {
-            $beforeEventProcessors = $event;
-            $spanCountBeforeEventProcessors = \count($event->getSpans());
-            $event = $scope->applyToEvent($event, $hint, $this->options);
+        $beforeEventProcessors = $event;
+        $spanCountBeforeEventProcessors = \count($event->getSpans());
+        $globalScope = SentrySdk::getGlobalScope();
+        $scope = $scope ?? SentrySdk::getIsolationScope();
+        $event = $globalScope->merge($scope)->applyToEvent($event, $hint, $this->options);
 
-            if ($event === null) {
-                $this->logger->info(
-                    \sprintf('The %s will be discarded because one of the event processors returned "null".', $eventDescription),
-                    ['event' => $beforeEventProcessors]
-                );
+        if ($event === null) {
+            $this->getLogger()->info(
+                \sprintf('The %s will be discarded because one of the event processors returned "null".', $eventDescription),
+                ['event' => $beforeEventProcessors]
+            );
 
-                ClientReportAggregator::getInstance()->addEvent($beforeEventProcessors, Reason::eventProcessor());
+            ClientReportAggregator::getInstance()->addEvent($beforeEventProcessors, Reason::eventProcessor(), $this);
 
-                return null;
-            }
-
-            $this->recordRemovedSpans($spanCountBeforeEventProcessors, $event, Reason::eventProcessor());
+            return null;
         }
+
+        $this->recordRemovedSpans($spanCountBeforeEventProcessors, $event, Reason::eventProcessor());
 
         $beforeSendCallback = $event;
         $spanCountBeforeSendCallback = \count($event->getSpans());
         $event = $this->applyBeforeSendCallback($event, $hint);
 
         if ($event === null) {
-            $this->logger->info(
+            $this->getLogger()->info(
                 \sprintf(
                     'The %s will be discarded because the "%s" callback returned "null".',
                     $eventDescription,
@@ -371,7 +363,7 @@ class Client implements ClientInterface
                 ['event' => $beforeSendCallback]
             );
 
-            ClientReportAggregator::getInstance()->addEvent($beforeSendCallback, Reason::beforeSend());
+            ClientReportAggregator::getInstance()->addEvent($beforeSendCallback, Reason::beforeSend(), $this);
 
             return null;
         }
@@ -386,7 +378,7 @@ class Client implements ClientInterface
         $removedSpans = $spanCountBefore - \count($event->getSpans());
 
         if ($removedSpans > 0) {
-            ClientReportAggregator::getInstance()->add(DataCategory::span(), $reason, $removedSpans);
+            ClientReportAggregator::getInstance()->add(DataCategory::span(), $reason, $removedSpans, $this);
         }
     }
 
@@ -416,7 +408,7 @@ class Client implements ClientInterface
                     }
                 } catch (\Throwable $e) {
                     // Invalid regex pattern, log and skip
-                    $this->logger->warning(
+                    $this->getLogger()->warning(
                         \sprintf('Invalid regex pattern in ignore_exceptions: "%s". Error: %s', $pattern, $e->getMessage())
                     );
                     continue;
@@ -448,7 +440,7 @@ class Client implements ClientInterface
                     }
                 } catch (\Throwable $e) {
                     // Invalid regex pattern, log and skip
-                    $this->logger->warning(
+                    $this->getLogger()->warning(
                         \sprintf('Invalid regex pattern in ignore_transactions: "%s". Error: %s', $pattern, $e->getMessage())
                     );
                     continue;
@@ -515,12 +507,12 @@ class Client implements ClientInterface
 
             foreach ($exceptions as $exception) {
                 if ($this->shouldIgnoreException($exception->getType())) {
-                    $this->logger->info(
+                    $this->getLogger()->info(
                         \sprintf('The %s will be discarded because it matches an entry in "ignore_exceptions".', $eventDescription),
                         ['event' => $event]
                     );
 
-                    ClientReportAggregator::getInstance()->addEvent($event, Reason::eventProcessor());
+                    ClientReportAggregator::getInstance()->addEvent($event, Reason::eventProcessor(), $this);
 
                     return null;
                 }
@@ -531,12 +523,12 @@ class Client implements ClientInterface
             $transactionName = $event->getTransaction();
 
             if ($transactionName !== null && $this->shouldIgnoreTransaction($transactionName)) {
-                $this->logger->info(
+                $this->getLogger()->info(
                     \sprintf('The %s will be discarded because it matches a entry in "ignore_transactions".', $eventDescription),
                     ['event' => $event]
                 );
 
-                ClientReportAggregator::getInstance()->addEvent($event, Reason::eventProcessor());
+                ClientReportAggregator::getInstance()->addEvent($event, Reason::eventProcessor(), $this);
 
                 return null;
             }
@@ -544,10 +536,12 @@ class Client implements ClientInterface
             $statusCode = $this->getTransactionHttpStatusCode($event);
 
             if ($statusCode !== null && $this->shouldIgnoreStatusCode($statusCode)) {
-                $this->logger->info(
+                $this->getLogger()->info(
                     \sprintf('The %s will be discarded because its HTTP status code %d matches an entry in "trace_ignore_status_codes".', $eventDescription, $statusCode),
                     ['event' => $event]
                 );
+
+                ClientReportAggregator::getInstance()->addEvent($event, Reason::eventProcessor(), $this);
 
                 return null;
             }
@@ -567,7 +561,7 @@ class Client implements ClientInterface
                         throw $exception;
                     }
 
-                    $this->logger->error(\sprintf('The "before_send" callback failed with exception: "%s".', $exception->getMessage()));
+                    $this->getLogger()->error(\sprintf('The "before_send" callback failed with exception: "%s".', $exception->getMessage()));
 
                     return null;
                 }
@@ -579,7 +573,7 @@ class Client implements ClientInterface
                         throw $exception;
                     }
 
-                    $this->logger->error(\sprintf('The "before_send_transaction" callback failed with exception: "%s".', $exception->getMessage()));
+                    $this->getLogger()->error(\sprintf('The "before_send_transaction" callback failed with exception: "%s".', $exception->getMessage()));
 
                     return null;
                 }
@@ -591,7 +585,7 @@ class Client implements ClientInterface
                         throw $exception;
                     }
 
-                    $this->logger->error(\sprintf('The "before_send_check_in" callback failed with exception: "%s".', $exception->getMessage()));
+                    $this->getLogger()->error(\sprintf('The "before_send_check_in" callback failed with exception: "%s".', $exception->getMessage()));
 
                     return null;
                 }
@@ -676,6 +670,6 @@ class Client implements ClientInterface
             return true;
         }
 
-        return mt_rand(0, mt_getrandmax() - 1) / mt_getrandmax() < $sampleRate;
+        return Random::float() < $sampleRate;
     }
 }

@@ -5,9 +5,9 @@ declare(strict_types=1);
 namespace Sentry\Tracing;
 
 use Sentry\SentrySdk;
-use Sentry\State\HubInterface;
-use Sentry\State\Scope;
+use Sentry\State\IsolationScope;
 use Sentry\Tracing\Traits\TraceHeaderParserTrait;
+use Sentry\Util\Random;
 
 final class PropagationContext
 {
@@ -34,6 +34,11 @@ final class PropagationContext
     private $parentSampled;
 
     /**
+     * @var float|null The parent's sampling rate
+     */
+    private $parentSamplingRate;
+
+    /**
      * @var float|null
      */
     private $sampleRand;
@@ -42,6 +47,11 @@ final class PropagationContext
      * @var DynamicSamplingContext|null The dynamic sampling context
      */
     private $dynamicSamplingContext;
+
+    /**
+     * @var bool Whether this propagation context was populated from incoming trace data
+     */
+    private $hasIncomingTrace = false;
 
     private function __construct()
     {
@@ -55,8 +65,10 @@ final class PropagationContext
         $context->spanId = SpanId::generate();
         $context->parentSpanId = null;
         $context->parentSampled = null;
-        $context->sampleRand = round(mt_rand(0, mt_getrandmax() - 1) / mt_getrandmax(), 6);
+        $context->parentSamplingRate = null;
+        $context->sampleRand = round(Random::float(), 6);
         $context->dynamicSamplingContext = null;
+        $context->hasIncomingTrace = false;
 
         return $context;
     }
@@ -72,6 +84,34 @@ final class PropagationContext
     }
 
     /**
+     * Creates a propagation context from the SENTRY_TRACE and SENTRY_BAGGAGE
+     * environment variables when present and not disabled via SENTRY_USE_ENVIRONMENT.
+     *
+     * @internal
+     */
+    public static function fromEnvironmentVariables(): ?self
+    {
+        $useEnvironment = self::readEnvVar('SENTRY_USE_ENVIRONMENT');
+        if (
+            $useEnvironment !== null
+            && trim($useEnvironment) !== ''
+            && filter_var($useEnvironment, \FILTER_VALIDATE_BOOLEAN, \FILTER_NULL_ON_FAILURE) === false
+        ) {
+            return null;
+        }
+
+        $sentryTrace = self::readEnvVar('SENTRY_TRACE');
+        if ($sentryTrace === null || trim($sentryTrace) === '') {
+            return null;
+        }
+
+        $baggage = self::readEnvVar('SENTRY_BAGGAGE') ?? '';
+        $context = self::fromEnvironment($sentryTrace, $baggage);
+
+        return $context->hasIncomingTrace() ? $context : null;
+    }
+
+    /**
      * Returns a string that can be used for the `sentry-trace` header & meta tag.
      */
     public function toTraceparent(): string
@@ -80,31 +120,15 @@ final class PropagationContext
     }
 
     /**
-     * Returns a string that can be used for the W3C `traceparent` header & meta tag.
-     *
-     * @deprecated since version 4.12. To be removed in version 5.0.
-     */
-    public function toW3CTraceparent(): string
-    {
-        return '';
-    }
-
-    /**
      * Returns a string that can be used for the `baggage` header & meta tag.
      */
-    public function toBaggage(?HubInterface $hub = null): string
+    public function toBaggage(?IsolationScope $scope = null): string
     {
         if ($this->dynamicSamplingContext === null) {
-            $hub = $hub ?? SentrySdk::getCurrentHub();
-            $client = $hub->getClient();
-
-            if ($client !== null) {
-                $options = $client->getOptions();
-
-                $hub->configureScope(function (Scope $scope) use ($options) {
-                    $this->dynamicSamplingContext = DynamicSamplingContext::fromOptions($options, $scope);
-                });
-            }
+            $this->dynamicSamplingContext = DynamicSamplingContext::fromOptionsAndPropagationContext(
+                SentrySdk::getClient($scope)->getOptions(),
+                $this
+            );
         }
 
         return (string) $this->dynamicSamplingContext;
@@ -183,6 +207,48 @@ final class PropagationContext
         return $this;
     }
 
+    public function getParentSampled(): ?bool
+    {
+        return $this->parentSampled;
+    }
+
+    public function setParentSampled(?bool $parentSampled): self
+    {
+        $this->parentSampled = $parentSampled;
+
+        return $this;
+    }
+
+    public function getParentSamplingRate(): ?float
+    {
+        return $this->parentSamplingRate;
+    }
+
+    public function setParentSamplingRate(?float $parentSamplingRate): self
+    {
+        $this->parentSamplingRate = $parentSamplingRate;
+
+        return $this;
+    }
+
+    /**
+     * @internal
+     */
+    public function hasIncomingTrace(): bool
+    {
+        return $this->hasIncomingTrace;
+    }
+
+    /**
+     * @internal
+     */
+    public function markAsIncomingTrace(): self
+    {
+        $this->hasIncomingTrace = true;
+
+        return $this;
+    }
+
     private static function parseTraceparentAndBaggage(string $traceparent, string $baggage): self
     {
         $context = self::fromDefaults();
@@ -190,6 +256,7 @@ final class PropagationContext
 
         if ($parsedData['traceId'] !== null) {
             $context->traceId = $parsedData['traceId'];
+            $context->hasIncomingTrace = true;
         }
 
         if ($parsedData['parentSpanId'] !== null) {
@@ -198,6 +265,10 @@ final class PropagationContext
 
         if ($parsedData['parentSampled'] !== null) {
             $context->parentSampled = $parsedData['parentSampled'];
+        }
+
+        if ($parsedData['parentSamplingRate'] !== null) {
+            $context->parentSamplingRate = $parsedData['parentSamplingRate'];
         }
 
         if ($parsedData['dynamicSamplingContext'] !== null) {
@@ -209,5 +280,20 @@ final class PropagationContext
         }
 
         return $context;
+    }
+
+    private static function readEnvVar(string $name): ?string
+    {
+        if (\array_key_exists($name, $_SERVER)) {
+            return \is_string($_SERVER[$name]) ? $_SERVER[$name] : null;
+        }
+
+        if (\array_key_exists($name, $_ENV)) {
+            return \is_string($_ENV[$name]) ? $_ENV[$name] : null;
+        }
+
+        $value = getenv($name);
+
+        return \is_string($value) ? $value : null;
     }
 }

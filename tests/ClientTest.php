@@ -22,8 +22,9 @@ use Sentry\SentrySdk;
 use Sentry\Serializer\RepresentationSerializerInterface;
 use Sentry\Severity;
 use Sentry\Stacktrace;
-use Sentry\State\Scope;
+use Sentry\State\IsolationScope;
 use Sentry\Tests\ClientReport\ClientReportAssertions;
+use Sentry\Tracing\DynamicSamplingContext;
 use Sentry\Tracing\Span;
 use Sentry\Transport\Result;
 use Sentry\Transport\ResultStatus;
@@ -55,7 +56,7 @@ final class ClientTest extends TestCase
 
             public function setupOnce(): void
             {
-                Scope::addGlobalEventProcessor(function (): ?Event {
+                SentrySdk::getGlobalScope()->addEventProcessor(function (): ?Event {
                     $this->integrationCalled = true;
 
                     return null;
@@ -67,15 +68,12 @@ final class ClientTest extends TestCase
             new Options([
                 'default_integrations' => false,
                 'integrations' => [$integration],
+                'logger' => $logger,
             ]),
-            $this->createMock(TransportInterface::class),
-            null,
-            null,
-            null,
-            $logger
+            $this->createMock(TransportInterface::class)
         );
 
-        $client->captureEvent(Event::createEvent(), null, new Scope());
+        $client->captureEvent(Event::createEvent(), null, new IsolationScope());
 
         $this->assertTrue($integrationCalled);
     }
@@ -229,6 +227,14 @@ final class ClientTest extends TestCase
      */
     public function testCaptureEvent(array $options, Event $event, Event $expectedEvent): void
     {
+        $optionsObject = new Options($options);
+        $propagationContext = SentrySdk::getIsolationScope()->getPropagationContext();
+        $expectedEvent->setContext('trace', $propagationContext->getTraceContext());
+        $expectedEvent->setSdkMetadata(
+            'dynamic_sampling_context',
+            DynamicSamplingContext::fromOptionsAndPropagationContext($optionsObject, $propagationContext)
+        );
+
         $transport = $this->createMock(TransportInterface::class);
         $transport->expects($this->once())
                   ->method('send')
@@ -237,11 +243,86 @@ final class ClientTest extends TestCase
                       return new Result(ResultStatus::success(), $event);
                   });
 
-        $client = ClientBuilder::create($options)
+        $client = (new ClientBuilder($optionsObject))
                                ->setTransport($transport)
                                ->getClient();
 
         $this->assertSame($event->getId(), $client->captureEvent($event));
+    }
+
+    public function testCaptureExceptionWithoutScopeAppliesGlobalAndCurrentIsolationScope(): void
+    {
+        $capturedEvent = null;
+
+        /** @var TransportInterface&MockObject $transport */
+        $transport = $this->createMock(TransportInterface::class);
+        $transport->expects($this->once())
+            ->method('send')
+            ->willReturnCallback(static function (Event $event) use (&$capturedEvent): Result {
+                $capturedEvent = $event;
+
+                return new Result(ResultStatus::success(), $event);
+            });
+
+        $client = ClientBuilder::create(['default_integrations' => false])
+            ->setTransport($transport)
+            ->getClient();
+
+        SentrySdk::init($client);
+        SentrySdk::getGlobalScope()->setTag('global_tag', 'yes');
+        SentrySdk::getGlobalScope()->addEventProcessor(static function (Event $event): Event {
+            $event->setExtra(['global_processor' => true]);
+
+            return $event;
+        });
+        SentrySdk::getIsolationScope()->setTag('isolation_tag', 'yes');
+
+        $eventId = $client->captureException(new \RuntimeException('boom'));
+
+        $this->assertNotNull($eventId);
+        $this->assertNotNull($capturedEvent);
+        $this->assertSame(['global_tag' => 'yes', 'isolation_tag' => 'yes'], $capturedEvent->getTags());
+        $this->assertSame(['global_processor' => true], $capturedEvent->getExtra());
+        $this->assertSame(
+            SentrySdk::getIsolationScope()->getPropagationContext()->getTraceContext(),
+            $capturedEvent->getContexts()['trace']
+        );
+    }
+
+    public function testCaptureExceptionWithExplicitScopeOverridesCurrentIsolationScope(): void
+    {
+        $capturedEvent = null;
+
+        /** @var TransportInterface&MockObject $transport */
+        $transport = $this->createMock(TransportInterface::class);
+        $transport->expects($this->once())
+            ->method('send')
+            ->willReturnCallback(static function (Event $event) use (&$capturedEvent): Result {
+                $capturedEvent = $event;
+
+                return new Result(ResultStatus::success(), $event);
+            });
+
+        $client = ClientBuilder::create(['default_integrations' => false])
+            ->setTransport($transport)
+            ->getClient();
+
+        SentrySdk::init($client);
+        SentrySdk::getGlobalScope()->setTag('global_tag', 'yes');
+        SentrySdk::getIsolationScope()->setTag('current_isolation_tag', 'yes');
+
+        $explicitScope = new IsolationScope();
+        $explicitScope->setTag('explicit_isolation_tag', 'yes');
+
+        $eventId = $client->captureException(new \RuntimeException('boom'), $explicitScope);
+
+        $this->assertNotNull($eventId);
+        $this->assertNotNull($capturedEvent);
+        $this->assertSame(['global_tag' => 'yes', 'explicit_isolation_tag' => 'yes'], $capturedEvent->getTags());
+        $this->assertSame(
+            $explicitScope->getPropagationContext()->getTraceContext(),
+            $capturedEvent->getContexts()['trace']
+        );
     }
 
     public static function captureEventDataProvider(): \Generator
@@ -564,11 +645,6 @@ final class ClientTest extends TestCase
             Event::createCheckIn(),
             false,
         ];
-
-        yield [
-            Event::createMetrics(),
-            false,
-        ];
     }
 
     public function testProcessEventRecordsClientReportWhenBeforeSendDiscardsEvent(): void
@@ -580,7 +656,7 @@ final class ClientTest extends TestCase
             'send_client_reports' => true,
         ])->setTransport(StubTransport::getInstance())->getClient();
 
-        SentrySdk::init()->bindClient($client);
+        SentrySdk::init($client);
 
         $client->captureEvent(Event::createEvent());
 
@@ -593,9 +669,9 @@ final class ClientTest extends TestCase
             'send_client_reports' => true,
         ])->setTransport(StubTransport::getInstance())->getClient();
 
-        SentrySdk::init()->bindClient($client);
+        SentrySdk::init($client);
 
-        $scope = new Scope();
+        $scope = new IsolationScope();
         $scope->addEventProcessor(static function (): ?Event {
             return null;
         });
@@ -612,7 +688,7 @@ final class ClientTest extends TestCase
             'send_client_reports' => true,
         ])->setTransport(StubTransport::getInstance())->getClient();
 
-        SentrySdk::init()->bindClient($client);
+        SentrySdk::init($client);
 
         $client->captureEvent(Event::createEvent());
 
@@ -626,7 +702,7 @@ final class ClientTest extends TestCase
             'send_client_reports' => true,
         ])->setTransport(StubTransport::getInstance())->getClient();
 
-        SentrySdk::init()->bindClient($client);
+        SentrySdk::init($client);
 
         $client->captureException(new \RuntimeException());
 
@@ -640,7 +716,7 @@ final class ClientTest extends TestCase
             'send_client_reports' => true,
         ])->setTransport(StubTransport::getInstance())->getClient();
 
-        SentrySdk::init()->bindClient($client);
+        SentrySdk::init($client);
 
         $event = Event::createEvent();
         $event->setExceptions([new ExceptionDataBag(new \RuntimeException())]);
@@ -657,7 +733,7 @@ final class ClientTest extends TestCase
             'send_client_reports' => true,
         ])->setTransport(StubTransport::getInstance())->getClient();
 
-        SentrySdk::init()->bindClient($client);
+        SentrySdk::init($client);
 
         $event = Event::createTransaction();
         $event->setTransaction('GET /health');
@@ -676,9 +752,9 @@ final class ClientTest extends TestCase
             'send_client_reports' => true,
         ])->setTransport(StubTransport::getInstance())->getClient();
 
-        SentrySdk::init()->bindClient($client);
+        SentrySdk::init($client);
 
-        $scope = new Scope();
+        $scope = new IsolationScope();
         $scope->addEventProcessor(static function (Event $event): Event {
             return $event->setSpans(\array_slice($event->getSpans(), 0, 1));
         });
@@ -700,7 +776,7 @@ final class ClientTest extends TestCase
             'send_client_reports' => true,
         ])->setTransport(StubTransport::getInstance())->getClient();
 
-        SentrySdk::init()->bindClient($client);
+        SentrySdk::init($client);
 
         $event = Event::createTransaction();
         $event->setSpans([new Span(), new Span()]);
@@ -746,11 +822,6 @@ final class ClientTest extends TestCase
             Event::createCheckIn(),
             false,
         ];
-
-        yield [
-            Event::createMetrics(),
-            false,
-        ];
     }
 
     /**
@@ -789,49 +860,6 @@ final class ClientTest extends TestCase
             Event::createCheckIn(),
             true,
         ];
-
-        yield [
-            Event::createMetrics(),
-            false,
-        ];
-    }
-
-    /**
-     * @dataProvider processEventChecksBeforeSendMetricsOptionDataProvider
-     */
-    public function testProcessEventChecksBeforeMetricsSendOption(Event $event, bool $expectedBeforeSendCall): void
-    {
-        $beforeSendCalled = false;
-        $options = [
-            'before_send_metrics' => static function () use (&$beforeSendCalled) {
-                $beforeSendCalled = true;
-
-                return null;
-            },
-        ];
-
-        $client = ClientBuilder::create($options)->getClient();
-        $client->captureEvent($event);
-
-        $this->assertSame($expectedBeforeSendCall, $beforeSendCalled);
-    }
-
-    public static function processEventChecksBeforeSendMetricsOptionDataProvider(): \Generator
-    {
-        yield [
-            Event::createEvent(),
-            false,
-        ];
-
-        yield [
-            Event::createTransaction(),
-            false,
-        ];
-
-        yield [
-            Event::createCheckIn(),
-            false,
-        ];
     }
 
     public function testProcessEventDiscardsEventWhenSampleRateOptionIsZero(): void
@@ -851,9 +879,8 @@ final class ClientTest extends TestCase
                    })
                );
 
-        $client = ClientBuilder::create(['sample_rate' => 0])
+        $client = ClientBuilder::create(['sample_rate' => 0, 'logger' => $logger])
                                ->setTransport($transport)
-                               ->setLogger($logger)
                                ->getClient();
 
         $client->captureEvent(Event::createEvent());
@@ -873,9 +900,8 @@ final class ClientTest extends TestCase
                    })
                );
 
-        $client = ClientBuilder::create(['sample_rate' => 0, 'attach_stacktrace' => true])
+        $client = ClientBuilder::create(['sample_rate' => 0, 'attach_stacktrace' => true, 'logger' => $logger])
                                ->setTransport($this->createMock(TransportInterface::class))
-                               ->setLogger($logger)
                                ->getClient();
 
         $client->captureException(new \Exception('foo'));
@@ -988,11 +1014,11 @@ final class ClientTest extends TestCase
 
         $options = [
             'ignore_exceptions' => $ignorePatterns,
+            'logger' => $logger,
         ];
 
         $client = ClientBuilder::create($options)
                                ->setTransport($transport)
-                               ->setLogger($logger)
                                ->getClient();
 
         $client->captureException($exception);
@@ -1127,20 +1153,42 @@ final class ClientTest extends TestCase
 
         $options = [
             'ignore_transactions' => $ignorePatterns,
+            'logger' => $logger,
         ];
 
         $client = ClientBuilder::create($options)
                                ->setTransport($transport)
-                               ->setLogger($logger)
                                ->getClient();
 
         $client->captureEvent($event);
     }
 
+    public function testProcessEventRecordsClientReportWhenTraceIgnoreStatusCodesMatches(): void
+    {
+        $client = ClientBuilder::create([
+            'trace_ignore_status_codes' => [404],
+            'send_client_reports' => true,
+        ])->setTransport(StubTransport::getInstance())->getClient();
+
+        SentrySdk::init($client);
+
+        $event = Event::createTransaction();
+        $event->setTransaction('GET /api/users');
+        $event->setContext('trace', [
+            'data' => ['http.response.status_code' => 404],
+        ]);
+        $event->setSpans([new Span()]);
+
+        $client->captureEvent($event);
+
+        $this->assertSame([], StubTransport::$events);
+        $this->assertClientReports(['transaction' => ['event_processor' => 1], 'span' => ['event_processor' => 2]]);
+    }
+
     /**
      * @dataProvider traceIgnoreStatusCodesDataProvider
      */
-    public function testProcessEventDiscardsEventWhenTraceIgnoreStatusCodesMatches(?int $statusCode, array $ignoredStatusCodes, bool $shouldIgnore): void
+    public function testProcessEventDiscardsEventWhenTraceIgnoreStatusCodesMatches(?int $statusCode, ?array $ignoredStatusCodes, bool $shouldIgnore): void
     {
         $event = Event::createTransaction();
         $event->setTransaction('GET /api/users');
@@ -1183,9 +1231,16 @@ final class ClientTest extends TestCase
                       });
         }
 
-        $client = ClientBuilder::create(['trace_ignore_status_codes' => $ignoredStatusCodes])
+        $options = [
+            'logger' => $logger,
+        ];
+
+        if ($ignoredStatusCodes !== null) {
+            $options['trace_ignore_status_codes'] = $ignoredStatusCodes;
+        }
+
+        $client = ClientBuilder::create($options)
                                ->setTransport($transport)
-                               ->setLogger($logger)
                                ->getClient();
 
         $client->captureEvent($event);
@@ -1193,7 +1248,79 @@ final class ClientTest extends TestCase
 
     public static function traceIgnoreStatusCodesDataProvider(): \Generator
     {
-        yield 'Default does not ignore any status code' => [
+        yield 'Default does not ignore 300' => [
+            300,
+            null,
+            false,
+        ];
+
+        yield 'Default ignores 301' => [
+            301,
+            null,
+            true,
+        ];
+
+        yield 'Default does not ignore 302' => [
+            302,
+            null,
+            false,
+        ];
+
+        yield 'Default does not ignore 303' => [
+            303,
+            null,
+            false,
+        ];
+
+        yield 'Default does not ignore 304' => [
+            304,
+            null,
+            false,
+        ];
+
+        yield 'Default ignores 305' => [
+            305,
+            null,
+            true,
+        ];
+
+        yield 'Default ignores 399' => [
+            399,
+            null,
+            true,
+        ];
+
+        yield 'Default does not ignore 400' => [
+            400,
+            null,
+            false,
+        ];
+
+        yield 'Default ignores 401' => [
+            401,
+            null,
+            true,
+        ];
+
+        yield 'Default ignores 404' => [
+            404,
+            null,
+            true,
+        ];
+
+        yield 'Default does not ignore 405' => [
+            405,
+            null,
+            false,
+        ];
+
+        yield 'Default does not ignore 500' => [
+            500,
+            null,
+            false,
+        ];
+
+        yield 'Empty list does not ignore any status code' => [
             404,
             [],
             false,
@@ -1390,10 +1517,10 @@ final class ClientTest extends TestCase
             'before_send' => static function () {
                 return null;
             },
+            'logger' => $logger,
         ];
 
         $client = ClientBuilder::create($options)
-                               ->setLogger($logger)
                                ->getClient();
 
         $client->captureEvent(Event::createEvent());
@@ -1416,10 +1543,10 @@ final class ClientTest extends TestCase
             'before_send_transaction' => static function () {
                 return null;
             },
+            'logger' => $logger,
         ];
 
         $client = ClientBuilder::create($options)
-                               ->setLogger($logger)
                                ->getClient();
 
         $client->captureEvent(Event::createTransaction());
@@ -1442,10 +1569,10 @@ final class ClientTest extends TestCase
             'before_send_check_in' => static function () {
                 return null;
             },
+            'logger' => $logger,
         ];
 
         $client = ClientBuilder::create($options)
-                               ->setLogger($logger)
                                ->getClient();
 
         $client->captureEvent(Event::createCheckIn());
@@ -1486,11 +1613,10 @@ final class ClientTest extends TestCase
                    })
                );
 
-        $client = ClientBuilder::create([])
-                               ->setLogger($logger)
+        $client = ClientBuilder::create(['logger' => $logger])
                                ->getClient();
 
-        $scope = new Scope();
+        $scope = new IsolationScope();
         $scope->addEventProcessor(static function () {
             return null;
         });

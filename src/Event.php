@@ -13,6 +13,7 @@ use Sentry\Metrics\Types\Metric;
 use Sentry\Profiling\Profile;
 use Sentry\Profiling\ProfileChunk;
 use Sentry\Tracing\Span;
+use Sentry\Util\DebugType;
 
 /**
  * This is the base class for classes containing event data.
@@ -495,26 +496,6 @@ final class Event
     }
 
     /**
-     * @return array<string, MetricsSummary>
-     *
-     * @deprecated Metrics are no longer supported. Metrics API is a no-op and will be removed in 5.x.
-     */
-    public function getMetricsSummary(): array
-    {
-        return [];
-    }
-
-    /**
-     * @param array<string, MetricsSummary> $metricsSummary
-     *
-     * @deprecated Metrics are no longer supported. Metrics API is a no-op and will be removed in 5.x.
-     */
-    public function setMetricsSummary(array $metricsSummary): self
-    {
-        return $this;
-    }
-
-    /**
      * Gets the name of the server.
      */
     public function getServerName(): ?string
@@ -879,7 +860,7 @@ final class Event
     {
         foreach ($exceptions as $exception) {
             if (!$exception instanceof ExceptionDataBag) {
-                throw new \UnexpectedValueException(\sprintf('Expected an instance of the "%s" class. Got: "%s".', ExceptionDataBag::class, get_debug_type($exception)));
+                throw new \UnexpectedValueException(\sprintf('Expected an instance of the "%s" class. Got: "%s".', ExceptionDataBag::class, DebugType::getDebugType($exception)));
             }
         }
 

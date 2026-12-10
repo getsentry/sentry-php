@@ -8,20 +8,12 @@ use PHPUnit\Framework\TestCase;
 use Sentry\ClientInterface;
 use Sentry\Options;
 use Sentry\SentrySdk;
-use Sentry\State\Hub;
 use Sentry\Tracing\PropagationContext;
 use Sentry\Tracing\TransactionContext;
 
 final class StrictTraceContinuationTest extends TestCase
 {
     private const SENTRY_TRACE_HEADER = '566e3688a61d4bc888951642d6f14a19-566e3688a61d4bc8-1';
-
-    protected function setUp(): void
-    {
-        parent::setUp();
-
-        SentrySdk::setCurrentHub(new Hub());
-    }
 
     /**
      * @dataProvider strictTraceContinuationDataProvider
@@ -33,7 +25,7 @@ final class StrictTraceContinuationTest extends TestCase
             ->method('getOptions')
             ->willReturn($options);
 
-        SentrySdk::setCurrentHub(new Hub($client));
+        SentrySdk::init($client);
 
         $contexts = [
             PropagationContext::fromHeaders(self::SENTRY_TRACE_HEADER, $baggage),
@@ -63,7 +55,7 @@ final class StrictTraceContinuationTest extends TestCase
             ->method('getOptions')
             ->willReturn($options);
 
-        SentrySdk::setCurrentHub(new Hub($client));
+        SentrySdk::init($client);
 
         $contexts = [
             TransactionContext::fromHeaders(self::SENTRY_TRACE_HEADER, $baggage),

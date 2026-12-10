@@ -78,10 +78,10 @@ final class HttpTransportTest extends TestCase
         $transport = new HttpTransport(
             new Options([
                 'dsn' => 'http://public@example.com/1',
+                'logger' => $this->logger,
             ]),
             $this->httpClient,
-            $this->payloadSerializer,
-            $this->logger
+            $this->payloadSerializer
         );
 
         // We need to mock the time to ensure that the rate limiter works as expected and we can easily assert the log messages
@@ -165,7 +165,7 @@ final class HttpTransportTest extends TestCase
 
     public function testSendFailsDueToHttpClientException(): void
     {
-        SentrySdk::init()->bindClient(new Client(new Options([
+        SentrySdk::init(new Client(new Options([
             'send_client_reports' => true,
         ]), StubTransport::getInstance()));
 
@@ -193,10 +193,10 @@ final class HttpTransportTest extends TestCase
         $transport = new HttpTransport(
             new Options([
                 'dsn' => 'http://public@example.com/1',
+                'logger' => $logger,
             ]),
             $this->httpClient,
-            $this->payloadSerializer,
-            $logger
+            $this->payloadSerializer
         );
 
         $result = $transport->send($event);
@@ -207,7 +207,7 @@ final class HttpTransportTest extends TestCase
 
     public function testRecordsClientReportWhenSerializationFails(): void
     {
-        SentrySdk::init()->bindClient(new Client(new Options([
+        SentrySdk::init(new Client(new Options([
             'send_client_reports' => true,
         ]), StubTransport::getInstance()));
 
@@ -234,10 +234,10 @@ final class HttpTransportTest extends TestCase
         $transport = new HttpTransport(
             new Options([
                 'dsn' => 'http://public@example.com/1',
+                'logger' => $logger,
             ]),
             $this->httpClient,
-            $this->payloadSerializer,
-            $logger
+            $this->payloadSerializer
         );
 
         $result = $transport->send($event);
@@ -248,7 +248,7 @@ final class HttpTransportTest extends TestCase
 
     public function testSendFailsDueToCurlError(): void
     {
-        SentrySdk::init()->bindClient(new Client(new Options([
+        SentrySdk::init(new Client(new Options([
             'send_client_reports' => true,
         ]), StubTransport::getInstance()));
 
@@ -275,10 +275,10 @@ final class HttpTransportTest extends TestCase
         $transport = new HttpTransport(
             new Options([
                 'dsn' => 'http://public@example.com/1',
+                'logger' => $logger,
             ]),
             $this->httpClient,
-            $this->payloadSerializer,
-            $logger
+            $this->payloadSerializer
         );
 
         $result = $transport->send($event);
@@ -292,7 +292,7 @@ final class HttpTransportTest extends TestCase
      */
     public function testRecordsClientReportForErrorResponse(Response $response): void
     {
-        SentrySdk::init()->bindClient(new Client(new Options([
+        SentrySdk::init(new Client(new Options([
             'send_client_reports' => true,
         ]), StubTransport::getInstance()));
 
@@ -307,10 +307,10 @@ final class HttpTransportTest extends TestCase
         $transport = new HttpTransport(
             new Options([
                 'dsn' => 'http://public@example.com/1',
+                'logger' => $this->logger,
             ]),
             $this->httpClient,
-            $this->payloadSerializer,
-            $this->logger
+            $this->payloadSerializer
         );
 
         $transport->send(Event::createEvent());
@@ -357,10 +357,10 @@ final class HttpTransportTest extends TestCase
         $transport = new HttpTransport(
             new Options([
                 'dsn' => 'http://public@example.com/1',
+                'logger' => $logger,
             ]),
             $this->httpClient,
-            $this->payloadSerializer,
-            $logger
+            $this->payloadSerializer
         );
 
         // Event should be sent, but the server should reply with a HTTP 429
@@ -381,7 +381,7 @@ final class HttpTransportTest extends TestCase
     {
         ClockMock::withClockMock(1644105600);
 
-        SentrySdk::init()->bindClient(new Client(new Options([
+        SentrySdk::init(new Client(new Options([
             'send_client_reports' => true,
         ]), StubTransport::getInstance()));
 
@@ -396,10 +396,10 @@ final class HttpTransportTest extends TestCase
         $transport = new HttpTransport(
             new Options([
                 'dsn' => 'http://public@example.com/1',
+                'logger' => $this->logger,
             ]),
             $this->httpClient,
-            $this->payloadSerializer,
-            $this->logger
+            $this->payloadSerializer
         );
 
         // The first event is sent and the server replies with a HTTP 429
@@ -443,10 +443,10 @@ final class HttpTransportTest extends TestCase
         $transport = new HttpTransport(
             new Options([
                 'dsn' => 'http://public@example.com/1',
+                'logger' => $this->logger,
             ]),
             $this->httpClient,
-            $this->payloadSerializer,
-            $this->logger
+            $this->payloadSerializer
         );
 
         $transport->send($event);
@@ -464,15 +464,17 @@ final class HttpTransportTest extends TestCase
     {
         ClockMock::withClockMock(1644105600);
 
-        SentrySdk::init()->bindClient(new Client(new Options([
+        SentrySdk::init(new Client(new Options([
             'send_client_reports' => true,
         ]), StubTransport::getInstance()));
 
         $transport = new HttpTransport(
-            new Options(['dsn' => 'http://public@example.com/1']),
+            new Options([
+                'dsn' => 'http://public@example.com/1',
+                'logger' => $this->logger,
+            ]),
             $this->httpClient,
-            $this->payloadSerializer,
-            $this->logger
+            $this->payloadSerializer
         );
 
         $event = Event::createTransaction();
@@ -527,10 +529,12 @@ final class HttpTransportTest extends TestCase
         ClockMock::withClockMock(1644105600);
 
         $transport = new HttpTransport(
-            new Options(['dsn' => 'http://public@example.com/1']),
+            new Options([
+                'dsn' => 'http://public@example.com/1',
+                'logger' => $this->logger,
+            ]),
             $this->httpClient,
-            $this->payloadSerializer,
-            $this->logger
+            $this->payloadSerializer
         );
 
         /** @var Event $event */
@@ -601,10 +605,12 @@ final class HttpTransportTest extends TestCase
         ClockMock::withClockMock(1644105600);
 
         $transport = new HttpTransport(
-            new Options(['dsn' => 'http://public@example.com/1']),
+            new Options([
+                'dsn' => 'http://public@example.com/1',
+                'logger' => $this->logger,
+            ]),
             $this->httpClient,
-            $this->payloadSerializer,
-            $this->logger
+            $this->payloadSerializer
         );
 
         $this->payloadSerializer->expects($this->exactly(2))
@@ -635,10 +641,12 @@ final class HttpTransportTest extends TestCase
         ClockMock::withClockMock(1644105600);
 
         $transport = new HttpTransport(
-            new Options(['dsn' => 'http://public@example.com/1']),
+            new Options([
+                'dsn' => 'http://public@example.com/1',
+                'logger' => $this->logger,
+            ]),
             $this->httpClient,
-            $this->payloadSerializer,
-            $this->logger
+            $this->payloadSerializer
         );
 
         $event = Event::createCheckIn();

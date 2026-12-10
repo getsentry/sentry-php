@@ -75,21 +75,19 @@ $options->setTransport($transport);
 
 $client = (new ClientBuilder($options))->getClient();
 
-SentrySdk::init()->bindClient($client);
+SentrySdk::init($client);
 
 // Add 100 breadcrumbs with ~100KB metadata each to simulate the real-world scenario
-$hub = SentrySdk::getCurrentHub();
-$hub->configureScope(function (\Sentry\State\Scope $scope): void {
-    for ($i = 0; $i < 100; ++$i) {
-        $scope->addBreadcrumb(new Breadcrumb(
-            Breadcrumb::LEVEL_INFO,
-            Breadcrumb::TYPE_DEFAULT,
-            'db.query',
-            'SELECT * FROM large_table WHERE id = ?',
-            ['bindings' => str_repeat('x', 100 * 1024)]
-        ));
-    }
-});
+$scope = SentrySdk::getIsolationScope();
+for ($i = 0; $i < 100; ++$i) {
+    $scope->addBreadcrumb(new Breadcrumb(
+        Breadcrumb::LEVEL_INFO,
+        Breadcrumb::TYPE_DEFAULT,
+        'db.query',
+        'SELECT * FROM large_table WHERE id = ?',
+        ['bindings' => str_repeat('x', 100 * 1024)]
+    ));
+}
 
 // Trigger OOM - the remaining memory after breadcrumbs is limited
 $array = [];

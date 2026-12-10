@@ -6,12 +6,13 @@ namespace Sentry\Logs;
 
 use Sentry\Attributes\Attribute;
 use Sentry\Client;
+use Sentry\ClientInterface;
 use Sentry\ClientReport\ClientReportAggregator;
 use Sentry\ClientReport\Reason;
 use Sentry\Event;
 use Sentry\EventId;
 use Sentry\SentrySdk;
-use Sentry\State\HubInterface;
+use Sentry\State\IsolationScope;
 use Sentry\State\Scope;
 use Sentry\Transport\DataCategory;
 use Sentry\Util\Arr;
@@ -26,9 +27,9 @@ final class LogsAggregator
     private const LOGS_BUFFER_SIZE = 1000;
 
     /**
-     * @var TelemetryStorage<Log>|null
+     * @var array<int, array{client: ClientInterface, logs: TelemetryStorage<Log>}>
      */
-    private $logs;
+    private $logs = [];
 
     /**
      * @param string                       $message    see sprintf for a description of format
@@ -43,13 +44,10 @@ final class LogsAggregator
     ): void {
         $timestamp = microtime(true);
 
-        $hub = SentrySdk::getCurrentHub();
-        $client = $hub->getClient();
-
-        // There is no need to continue if there is no client
-        if ($client === null) {
-            return;
-        }
+        $isolationScope = SentrySdk::getIsolationScope();
+        $client = SentrySdk::getClient($isolationScope);
+        $globalScope = SentrySdk::getGlobalScope();
+        $scope = $globalScope->merge($isolationScope);
 
         $options = $client->getOptions();
         $sdkLogger = $options->getLogger();
@@ -68,14 +66,12 @@ final class LogsAggregator
             $formattedMessage = $message;
         }
 
-        $traceData = $this->getTraceData($hub);
-        $traceId = $traceData['trace_id'];
-        $parentSpanId = $traceData['parent_span_id'];
+        $traceData = $this->getTraceData($isolationScope);
 
-        $log = (new Log($timestamp, $traceId, $level, $formattedMessage))
+        $log = (new Log($timestamp, $traceData['trace_id'], $level, $formattedMessage))
+            ->setSpanId($traceData['span_id'])
             ->setAttribute('sentry.environment', $options->getEnvironment() ?? Event::DEFAULT_ENVIRONMENT)
-            ->setAttribute('server.address', $options->getServerName())
-            ->setAttribute('sentry.trace.parent_span_id', $parentSpanId);
+            ->setAttribute('server.address', $options->getServerName());
 
         $release = $options->getRelease();
         if ($release !== null) {
@@ -87,20 +83,18 @@ final class LogsAggregator
             $log->setAttribute('sentry.sdk.version', $client->getSdkVersion());
         }
 
-        $hub->configureScope(static function (Scope $scope) use ($log) {
-            $user = $scope->getUser();
-            if ($user !== null) {
-                if ($user->getId() !== null) {
-                    $log->setAttribute('user.id', $user->getId());
-                }
-                if ($user->getEmail() !== null) {
-                    $log->setAttribute('user.email', $user->getEmail());
-                }
-                if ($user->getUsername() !== null) {
-                    $log->setAttribute('user.name', $user->getUsername());
-                }
+        $user = $scope->getUser();
+        if ($user !== null) {
+            if ($user->getId() !== null) {
+                $log->setAttribute('user.id', $user->getId());
             }
-        });
+            if ($user->getEmail() !== null) {
+                $log->setAttribute('user.email', $user->getEmail());
+            }
+            if ($user->getUsername() !== null) {
+                $log->setAttribute('user.name', $user->getUsername());
+            }
+        }
 
         if (\count($values)) {
             $log->setAttribute('sentry.message.template', $message);
@@ -146,7 +140,7 @@ final class LogsAggregator
             }
 
             $options->getLoggerOrNullLogger()->error(\sprintf('The "before_send_log" callback failed with exception: "%s".', $exception->getMessage()));
-            ClientReportAggregator::getInstance()->add(DataCategory::logItem(), Reason::beforeSend(), 1);
+            ClientReportAggregator::getInstance()->add(DataCategory::logItem(), Reason::beforeSend(), 1, $client);
 
             return;
         }
@@ -159,41 +153,80 @@ final class LogsAggregator
                 );
             }
 
-            ClientReportAggregator::getInstance()->add(DataCategory::logItem(), Reason::beforeSend(), 1);
+            ClientReportAggregator::getInstance()->add(DataCategory::logItem(), Reason::beforeSend(), 1, $client);
 
             return;
         }
 
         if ($sdkLogger !== null) {
-            $sdkLogger->log($log->getPsrLevel(), "Logs item: {$log->getBody()}", $log->attributes()->toSimpleArray());
+            $sdkLogger->info(
+                \sprintf('Logs item (%s): %s', (string) $log->getLevel(), $log->getBody()),
+                $log->attributes()->toSimpleArray()
+            );
         }
 
         $logFlushThreshold = $options->getLogFlushThreshold();
-        $logs = $this->getStorage($logFlushThreshold);
+        $logs = $this->getStorage($client, $logFlushThreshold);
 
         $logCount = \count($logs);
         $logs->push($log);
 
         // A full bounded buffer drops its oldest log on push, so the count stays the same
         if (\count($logs) === $logCount) {
-            ClientReportAggregator::getInstance()->add(DataCategory::logItem(), Reason::bufferOverflow(), 1);
+            ClientReportAggregator::getInstance()->add(DataCategory::logItem(), Reason::bufferOverflow(), 1, $client);
         }
 
         if ($logFlushThreshold !== null && \count($logs) >= $logFlushThreshold) {
-            $this->flush($hub);
+            $this->flush($client);
         }
     }
 
-    public function flush(?HubInterface $hub = null): ?EventId
+    public function flush(?ClientInterface $client = null, ?IsolationScope $isolationScope = null): ?EventId
     {
-        if ($this->logs === null || $this->logs->isEmpty()) {
+        if (empty($this->logs)) {
             return null;
         }
 
-        $hub = $hub ?? SentrySdk::getCurrentHub();
-        $event = Event::createLogs()->setLogs($this->logs->drain());
+        $isolationScope = $isolationScope ?? SentrySdk::getIsolationScope();
 
-        return $hub->captureEvent($event);
+        if ($client !== null) {
+            $clientId = spl_object_id($client);
+
+            if (!isset($this->logs[$clientId])) {
+                return null;
+            }
+
+            $logs = $this->logs[$clientId]['logs'];
+            unset($this->logs[$clientId]);
+
+            if ($logs->isEmpty()) {
+                return null;
+            }
+
+            $event = Event::createLogs()->setLogs($logs->drain());
+
+            return $client->captureEvent($event, null, $isolationScope);
+        }
+
+        $buffers = $this->logs;
+        $this->logs = [];
+
+        $lastEventId = null;
+
+        foreach ($buffers as $buffer) {
+            if ($buffer['logs']->isEmpty()) {
+                continue;
+            }
+
+            $event = Event::createLogs()->setLogs($buffer['logs']->drain());
+            $eventId = $buffer['client']->captureEvent($event, null, $isolationScope);
+
+            if ($eventId !== null) {
+                $lastEventId = $eventId;
+            }
+        }
+
+        return $lastEventId;
     }
 
     /**
@@ -201,61 +234,66 @@ final class LogsAggregator
      */
     public function all(): array
     {
-        return $this->logs !== null ? $this->logs->toArray() : [];
+        if (empty($this->logs)) {
+            return [];
+        }
+
+        $chunks = [];
+
+        foreach ($this->logs as $buffer) {
+            $chunks[] = $buffer['logs']->toArray();
+        }
+
+        return \count($chunks) === 1 ? $chunks[0] : array_merge(...$chunks);
     }
 
     /**
-     * @return array{trace_id: string, parent_span_id: string|null}
+     * @return array{trace_id: string, span_id: string|null}
      */
-    private function getTraceData(HubInterface $hub): array
+    private function getTraceData(IsolationScope $scope): array
     {
-        $span = $hub->getSpan();
+        $span = $scope->getSpan();
 
         if ($span !== null) {
             return [
                 'trace_id' => (string) $span->getTraceId(),
-                'parent_span_id' => (string) $span->getSpanId(),
+                'span_id' => (string) $span->getSpanId(),
             ];
         }
 
-        $traceData = null;
-
-        $hub->configureScope(static function (Scope $scope) use (&$traceData): void {
-            $externalPropagationContext = Scope::getExternalPropagationContext();
-
-            if ($externalPropagationContext !== null) {
-                $traceData = [
-                    'trace_id' => $externalPropagationContext['trace_id'],
-                    'parent_span_id' => $externalPropagationContext['span_id'],
-                ];
-
-                return;
-            }
-
-            $traceData = [
-                'trace_id' => (string) $scope->getPropagationContext()->getTraceId(),
-                'parent_span_id' => null,
+        $externalPropagationContext = Scope::getExternalPropagationContext();
+        if ($externalPropagationContext !== null) {
+            return [
+                'trace_id' => $externalPropagationContext['trace_id'],
+                'span_id' => $externalPropagationContext['span_id'],
             ];
-        });
+        }
 
-        /** @var array{trace_id: string, parent_span_id: string|null} $traceData */
-        return $traceData;
+        return [
+            'trace_id' => (string) $scope->getPropagationContext()->getTraceId(),
+            'span_id' => null,
+        ];
     }
 
     /**
      * @return TelemetryStorage<Log>
      */
-    private function getStorage(?int $logFlushThreshold = null): TelemetryStorage
+    private function getStorage(ClientInterface $client, ?int $logFlushThreshold = null): TelemetryStorage
     {
-        if ($this->logs === null) {
+        $clientId = spl_object_id($client);
+
+        if (!isset($this->logs[$clientId])) {
             /** @var TelemetryStorage<Log> $logs */
             $logs = $logFlushThreshold !== null
                 ? TelemetryStorage::unbounded()
                 : TelemetryStorage::bounded(self::LOGS_BUFFER_SIZE);
 
-            $this->logs = $logs;
+            $this->logs[$clientId] = [
+                'client' => $client,
+                'logs' => $logs,
+            ];
         }
 
-        return $this->logs;
+        return $this->logs[$clientId]['logs'];
     }
 }

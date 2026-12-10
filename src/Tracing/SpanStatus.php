@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Sentry\Tracing;
 
-final class SpanStatus implements \Stringable
+final class SpanStatus
 {
     /**
      * @var string The value of the enum instance
@@ -79,17 +79,6 @@ final class SpanStatus implements \Stringable
     public static function resourceExhausted(): self
     {
         return self::getInstance('resource_exhausted');
-    }
-
-    /**
-     * Gets an instance of this enum representing the fact that the server returned
-     * 429 Too Many Requests.
-     *
-     * @deprecated since version 4.7. To be removed in version 5.0. Use SpanStatus::resourceExhausted() instead.
-     */
-    public static function resourceExchausted(): self
-    {
-        return self::resourceExhausted();
     }
 
     /**

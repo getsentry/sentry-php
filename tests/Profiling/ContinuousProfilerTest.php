@@ -11,15 +11,17 @@ use Sentry\ClientInterface;
 use Sentry\ClientReport\ClientReportAggregator;
 use Sentry\Event;
 use Sentry\EventType;
+use Sentry\NoOpClient;
 use Sentry\Options;
 use Sentry\Profiling\ContinuousProfiler;
 use Sentry\Profiling\Profiles;
 use Sentry\SentrySdk;
-use Sentry\State\Scope;
 use Sentry\Tests\ClientReport\ClientReportAssertions;
 use Sentry\Tests\StubLogger;
 use Sentry\Tests\StubTransport;
 use Sentry\Tracing\TransactionContext;
+
+use function Sentry\startTransaction;
 
 final class ContinuousProfilerTest extends TestCase
 {
@@ -101,7 +103,7 @@ final class ContinuousProfilerTest extends TestCase
                     $profiler->startForRootSpan('second');
                 }
             });
-        SentrySdk::init()->bindClient($client);
+        SentrySdk::init($client);
 
         $profiler->startForRootSpan('first');
         try {
@@ -131,12 +133,10 @@ final class ContinuousProfilerTest extends TestCase
 
         $eventProcessorCalled = false;
 
-        SentrySdk::getCurrentHub()->configureScope(static function (Scope $scope) use (&$eventProcessorCalled): void {
-            $scope->addEventProcessor(static function (Event $event) use (&$eventProcessorCalled): Event {
-                $eventProcessorCalled = true;
+        SentrySdk::getIsolationScope()->addEventProcessor(static function (Event $event) use (&$eventProcessorCalled): Event {
+            $eventProcessorCalled = true;
 
-                return $event;
-            });
+            return $event;
         });
 
         $profiler = new ContinuousProfiler();
@@ -261,7 +261,7 @@ final class ContinuousProfilerTest extends TestCase
             'profile_lifecycle' => 'trace',
             'profile_session_sample_rate' => 1.0,
         ]);
-        $transaction = SentrySdk::getCurrentHub()->startTransaction(TransactionContext::make()->setEndTimestamp(123.0));
+        $transaction = startTransaction(TransactionContext::make()->setEndTimestamp(123.0));
         $profiler = Profiles::getInstance()->continuousProfiler();
         $this->assertTrue($profiler->isRunning());
 
@@ -297,6 +297,7 @@ final class ContinuousProfilerTest extends TestCase
             'profile_session_sample_rate' => 1.0,
             'logger' => StubLogger::getInstance(),
         ]);
+        StubLogger::$logs = [];
 
         $profiler = new ContinuousProfiler();
         $profiler->startForRootSpan('span-1');
@@ -322,6 +323,7 @@ final class ContinuousProfilerTest extends TestCase
             'profile_session_sample_rate' => 1.0,
             'logger' => StubLogger::getInstance(),
         ]);
+        StubLogger::$logs = [];
 
         $profiler = new ContinuousProfiler();
         $profiler->start();
@@ -458,7 +460,7 @@ final class ContinuousProfilerTest extends TestCase
         try {
             self::busyWait(0.1);
 
-            SentrySdk::init();
+            SentrySdk::init(new NoOpClient());
 
             $profiler->capturePendingChunks();
 
@@ -486,7 +488,7 @@ final class ContinuousProfilerTest extends TestCase
         $client->method('captureEvent')
             ->willThrowException(new \RuntimeException('Failed to capture the event.'));
 
-        SentrySdk::init()->bindClient($client);
+        SentrySdk::init($client);
 
         $profiler = new ContinuousProfiler();
         $profiler->start();
@@ -795,7 +797,7 @@ final class ContinuousProfilerTest extends TestCase
 
         $profiler->start();
 
-        SentrySdk::init();
+        SentrySdk::init(new NoOpClient());
 
         $profiler->start();
 
@@ -1080,7 +1082,7 @@ final class ContinuousProfilerTest extends TestCase
     {
         $client = new Client(new Options($options), StubTransport::getInstance());
 
-        SentrySdk::init()->bindClient($client);
+        SentrySdk::init($client);
 
         return $client;
     }
