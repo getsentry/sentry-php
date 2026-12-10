@@ -95,12 +95,13 @@ final class EventRecorderTest extends TestCase
         $this->assertSame($eventId, SentrySdk::getLastEventId());
     }
 
-    public function testCaptureEventClearsLastEventIdWhenClientReturnsNull(): void
+    public function testCaptureEventDoesNotClearLastEventIdWhenClientReturnsNull(): void
     {
         $event = Event::createEvent();
+        $previousEventId = EventId::generate();
         $client = $this->createMock(ClientInterface::class);
         $isolationScope = $this->setClientAndIsolationScope($client);
-        SentrySdk::getCurrentRuntimeContext()->setLastEventId(EventId::generate());
+        SentrySdk::getCurrentRuntimeContext()->setLastEventId($previousEventId);
 
         $client->expects($this->once())
             ->method('captureEvent')
@@ -110,7 +111,7 @@ final class EventRecorderTest extends TestCase
             ->willReturn(null);
 
         $this->assertNull(EventRecorder::captureEvent($event));
-        $this->assertNull(SentrySdk::getLastEventId());
+        $this->assertSame($previousEventId, SentrySdk::getLastEventId());
     }
 
     public function testCaptureCheckInCreatesEventAndDoesNotOverwriteLastEventId(): void

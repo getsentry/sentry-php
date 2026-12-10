@@ -107,7 +107,7 @@ final class EventRecorder
 
         $eventId = $capture($client, $isolationScope);
 
-        if ($storeLastEventId) {
+        if ($storeLastEventId && $eventId !== null) {
             SentrySdk::getCurrentRuntimeContext()->setLastEventId($eventId);
         }
 
