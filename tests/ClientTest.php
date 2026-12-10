@@ -1260,10 +1260,16 @@ final class ClientTest extends TestCase
             true,
         ];
 
-        yield 'Default ignores 303' => [
+        yield 'Default does not ignore 302' => [
+            302,
+            null,
+            false,
+        ];
+
+        yield 'Default does not ignore 303' => [
             303,
             null,
-            true,
+            false,
         ];
 
         yield 'Default does not ignore 304' => [

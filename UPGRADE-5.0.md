@@ -57,7 +57,7 @@ Some changes do not cause an error, so nothing will point you to them. Check eac
 
 When you are done, give me a summary of what you changed and a separate list of what I have to
 decide or check myself. Include the changes that affect what shows up in Sentry: transactions with
-HTTP status codes 301-303, 305-399, or 401-404 are no longer sent, error events can get a different
+HTTP status codes 301, 305-399, or 401-404 are no longer sent, error events can get a different
 transaction name, and logs carry a span_id instead of the sentry.trace.parent_span_id attribute.
 ```
 
@@ -495,7 +495,7 @@ The helpers in the `Sentry\DataCollection` namespace changed as well:
 
 ### Redirect And Client Error Transactions Are No Longer Sent By Default
 
-The `trace_ignore_status_codes` option now defaults to `[[301, 303], [305, 399], [401, 404]]`. Transactions whose `http.response.status_code` data falls within these ranges (`301`–`303`, `305`–`399`, or `401`–`404`) are discarded instead of being sent to Sentry.
+The `trace_ignore_status_codes` option now defaults to `[301, [305, 399], [401, 404]]`. Transactions whose `http.response.status_code` data matches `301`, `305`–`399`, or `401`–`404` are discarded instead of being sent to Sentry.
 
 To keep tracing all requests regardless of their status code, set the option to an empty list:
 

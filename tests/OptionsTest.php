@@ -604,7 +604,7 @@ final class OptionsTest extends TestCase
             'server_name' => gethostname(),
             'ignore_exceptions' => [],
             'ignore_transactions' => [],
-            'trace_ignore_status_codes' => [[301, 303], [305, 399], [401, 404]],
+            'trace_ignore_status_codes' => [301, [305, 399], [401, 404]],
             'before_send' => \Closure::class,
             'before_send_transaction' => \Closure::class,
             'before_send_check_in' => \Closure::class,
@@ -932,7 +932,7 @@ final class OptionsTest extends TestCase
 
     public static function traceIgnoreStatusCodesOptionValidatesInputValueDataProvider(): \Generator
     {
-        $default = [[301, 303], [305, 399], [401, 404]];
+        $default = [301, [305, 399], [401, 404]];
 
         yield 'Status codes and ranges' => [
             [404, [500, 599]],
