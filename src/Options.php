@@ -1301,7 +1301,7 @@ final class Options
             'server_name' => gethostname(),
             'ignore_exceptions' => [],
             'ignore_transactions' => [],
-            'trace_ignore_status_codes' => [404],
+            'trace_ignore_status_codes' => [[301, 303], [305, 399], [401, 404]],
             'before_send' => static function (Event $event): Event {
                 return $event;
             },
