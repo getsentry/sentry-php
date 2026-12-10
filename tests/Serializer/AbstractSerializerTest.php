@@ -576,9 +576,9 @@ abstract class AbstractSerializerTest extends TestCase
     {
         $serializer = $this->createSerializer(new Options(['max_value_length' => 19]));
 
-        $clipped = $this->invokeSerialization($serializer, 'Прекратите надеяться, что ваши пользователи будут сообщать об ошибках');
+        $clipped = $this->invokeSerialization($serializer, 'Äpfel, Öl und Übergröße für größere Bäckereien');
 
-        $this->assertSame('Прекратит {clipped}', $clipped);
+        $this->assertSame('Äpfel, Öl {clipped}', $clipped);
         $this->assertNotFalse(json_encode($clipped));
         $this->assertSame(\JSON_ERROR_NONE, json_last_error());
     }
@@ -599,7 +599,7 @@ abstract class AbstractSerializerTest extends TestCase
         yield 'limit equal to suffix length clips directly' => [10, 'hello world!', 'hello worl'];
         yield 'limit smaller than suffix length clips directly' => [5, 'hello world!', 'hello'];
         yield 'limit of one clips directly' => [1, 'hello world!', 'h'];
-        yield 'small limit with multibyte UTF-8 characters' => [5, 'Прекратите', 'Прекр'];
+        yield 'small limit with multibyte UTF-8 characters' => [5, 'Ölgrößen', 'Ölgrö'];
     }
 
     public function testArrayItemsAreNotLimitedByDefault(): void
