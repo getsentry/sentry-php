@@ -914,6 +914,30 @@ final class Options
     }
 
     /**
+     * Gets the max length for values in the event payload,
+     * or null if there is no limit.
+     */
+    public function getMaxValueLength(): ?int
+    {
+        /**
+         * @var int|null $maxValueLength
+         */
+        $maxValueLength = $this->options['max_value_length'];
+
+        return $maxValueLength;
+    }
+
+    /**
+     * Sets the max length for specific values in the event payload.
+     *
+     * @param int|null $maxValueLength The number of characters after which the values containing text will be truncated, or null for no limit
+     */
+    public function setMaxValueLength(?int $maxValueLength): self
+    {
+        return $this->updateOptions(['max_value_length' => $maxValueLength]);
+    }
+
+    /**
      * Gets the maximum number of items serialized from an array or an object,
      * or null if there is no limit.
      */
@@ -1208,6 +1232,7 @@ final class Options
         $resolver->setAllowedTypes('integrations', ['Sentry\\Integration\\IntegrationInterface[]', 'callable']);
         $resolver->setAllowedTypes('send_client_reports', 'bool');
         $resolver->setAllowedTypes('default_integrations', 'bool');
+        $resolver->setAllowedTypes('max_value_length', ['null', 'int']);
         $resolver->setAllowedTypes('max_breadth', ['null', 'int']);
         $resolver->setAllowedTypes('transport', ['null', TransportInterface::class]);
         $resolver->setAllowedTypes('http_client', ['null', HttpClientInterface::class]);
@@ -1230,6 +1255,7 @@ final class Options
         $resolver->setAllowedValues('max_breadcrumbs', \Closure::fromCallable([$this, 'validateMaxBreadcrumbsOptions']));
         $resolver->setAllowedValues('class_serializers', \Closure::fromCallable([$this, 'validateClassSerializersOption']));
         $resolver->setAllowedValues('trace_ignore_status_codes', \Closure::fromCallable([$this, 'validateTraceIgnoreStatusCodesOption']));
+        $resolver->setAllowedValues('max_value_length', \Closure::fromCallable([$this, 'validateMaxValueLengthOption']));
         $resolver->setAllowedValues('max_breadth', \Closure::fromCallable([$this, 'validateMaxBreadthOption']));
         $resolver->setAllowedValues('log_flush_threshold', \Closure::fromCallable([$this, 'validateLogFlushThresholdOption']));
         $resolver->setAllowedValues('metric_flush_threshold', \Closure::fromCallable([$this, 'validateMetricFlushThresholdOption']));
@@ -1302,6 +1328,7 @@ final class Options
             'in_app_exclude' => [],
             'in_app_include' => [],
             'send_client_reports' => false,
+            'max_value_length' => null,
             'max_breadth' => null,
             'transport' => null,
             'http_client' => null,
@@ -1509,6 +1536,16 @@ final class Options
             && \is_int($range[0])
             && \is_int($range[1])
             && $range[0] <= $range[1];
+    }
+
+    /**
+     * Validates that the value passed to the "max_value_length" option is valid.
+     *
+     * @param int|null $maxValueLength The value to validate
+     */
+    private function validateMaxValueLengthOption(?int $maxValueLength): bool
+    {
+        return $maxValueLength === null || $maxValueLength > 0;
     }
 
     /**

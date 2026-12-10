@@ -31,6 +31,17 @@ final class DatabaseDataCollectorTest extends TestCase
         ]));
     }
 
+    public function testStringBindingsRespectMaxValueLength(): void
+    {
+        $options = new Options([
+            'max_value_length' => 20,
+        ]);
+
+        $this->assertSame([
+            'db.query.parameter.value' => 'xxxxxxxxxx {clipped}',
+        ], DatabaseDataCollector::collectQueryData($options, ['value' => str_repeat('x', 25)]));
+    }
+
     public function testSensitiveBindingNamesAreFiltered(): void
     {
         $this->assertSame([

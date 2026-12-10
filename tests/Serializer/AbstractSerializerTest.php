@@ -527,6 +527,81 @@ abstract class AbstractSerializerTest extends TestCase
         }
     }
 
+    /**
+     * @dataProvider serializeAllObjectsDataProvider
+     */
+    public function testLongStringsAreNotTruncatedByDefault(bool $serializeAllObjects): void
+    {
+        $serializer = $this->createSerializer();
+
+        if ($serializeAllObjects) {
+            $serializer->setSerializeAllObjects(true);
+        }
+
+        foreach ([100, 1024, 1025, 10000] as $length) {
+            $input = str_repeat('x', $length);
+            $result = $this->invokeSerialization($serializer, $input);
+
+            $this->assertSame($input, $result);
+        }
+    }
+
+    /**
+     * @dataProvider serializeAllObjectsDataProvider
+     */
+    public function testMaxValueLengthTruncatesLongStrings(bool $serializeAllObjects): void
+    {
+        $serializer = $this->createSerializer(new Options(['max_value_length' => 500]));
+
+        if ($serializeAllObjects) {
+            $serializer->setSerializeAllObjects(true);
+        }
+
+        foreach ([100, 490, 499, 500] as $length) {
+            $input = str_repeat('x', $length);
+            $result = $this->invokeSerialization($serializer, $input);
+
+            $this->assertSame($input, $result);
+        }
+
+        foreach ([501, 1000, 10000] as $length) {
+            $input = str_repeat('x', $length);
+            $result = $this->invokeSerialization($serializer, $input);
+
+            $this->assertSame(str_repeat('x', 490) . ' {clipped}', $result);
+        }
+    }
+
+    public function testMaxValueLengthClippingUTF8Characters(): void
+    {
+        $serializer = $this->createSerializer(new Options(['max_value_length' => 19]));
+
+        $clipped = $this->invokeSerialization($serializer, 'Äpfel, Öl und Übergröße für größere Bäckereien');
+
+        $this->assertSame('Äpfel, Öl {clipped}', $clipped);
+        $this->assertNotFalse(json_encode($clipped));
+        $this->assertSame(\JSON_ERROR_NONE, json_last_error());
+    }
+
+    /**
+     * @dataProvider maxValueLengthSmallLimitsDataProvider
+     */
+    public function testMaxValueLengthSmallLimits(int $maxValueLength, string $input, string $expectedResult): void
+    {
+        $serializer = $this->createSerializer(new Options(['max_value_length' => $maxValueLength]));
+
+        $this->assertSame($expectedResult, $this->invokeSerialization($serializer, $input));
+    }
+
+    public static function maxValueLengthSmallLimitsDataProvider(): \Generator
+    {
+        yield 'limit of eleven appends clipped suffix' => [11, 'hello world!', 'h {clipped}'];
+        yield 'limit equal to suffix length clips directly' => [10, 'hello world!', 'hello worl'];
+        yield 'limit smaller than suffix length clips directly' => [5, 'hello world!', 'hello'];
+        yield 'limit of one clips directly' => [1, 'hello world!', 'h'];
+        yield 'small limit with multibyte UTF-8 characters' => [5, 'Ölgrößen', 'Ölgrö'];
+    }
+
     public function testArrayItemsAreNotLimitedByDefault(): void
     {
         $input = array_fill(0, 100, 'foo');

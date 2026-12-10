@@ -51,6 +51,11 @@ abstract class AbstractSerializer
     private const TRUNCATED_KEY = '{truncated}';
 
     /**
+     * The suffix appended to strings truncated by the `max_value_length` option.
+     */
+    private const CLIPPED_SUFFIX = ' {clipped}';
+
+    /**
      * The maximum depth to reach when serializing recursively.
      *
      * @var int
@@ -294,6 +299,18 @@ abstract class AbstractSerializer
             $encoded = mb_convert_encoding($value, 'UTF-8', $currentEncoding) ?: '<encoding error>';
         } else {
             $encoded = mb_convert_encoding($value, 'UTF-8') ?: '<encoding error>';
+        }
+
+        $maxValueLength = $this->options->getMaxValueLength();
+
+        if ($maxValueLength !== null && mb_strlen($encoded, 'UTF-8') > $maxValueLength) {
+            $suffixLength = \strlen(self::CLIPPED_SUFFIX);
+
+            if ($maxValueLength > $suffixLength) {
+                $encoded = mb_substr($encoded, 0, $maxValueLength - $suffixLength, 'UTF-8') . self::CLIPPED_SUFFIX;
+            } else {
+                $encoded = mb_substr($encoded, 0, $maxValueLength, 'UTF-8');
+            }
         }
 
         return $encoded;
