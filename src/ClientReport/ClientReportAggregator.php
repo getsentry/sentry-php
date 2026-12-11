@@ -13,7 +13,7 @@ use Sentry\Transport\DataCategory;
 class ClientReportAggregator
 {
     /**
-     * @var self
+     * @var self|null
      */
     private static $instance;
 
