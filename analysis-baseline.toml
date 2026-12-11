@@ -37,12 +37,6 @@ message = 'Template parameter `T` is never used in method `Sentry\Client::getInt
 count = 1
 
 [[issues]]
-file = "src/ClientReport/ClientReportAggregator.php"
-code = "redundant-comparison"
-message = "Redundant `===` comparison: left-hand side is never identical to right-hand side."
-count = 1
-
-[[issues]]
 file = "src/DataCollection/DataCollectionOptions.php"
 code = "less-specific-nested-argument-type"
 message = "Argument type mismatch for argument #1 of `array_diff`: expected `array<array-key, string('incomingRequest')|string('incomingResponse')|string('outgoingRequest')|string('outgoingResponse')>`, but provided type `array<array-key, mixed>` is less specific."
