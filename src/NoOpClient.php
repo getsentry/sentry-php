@@ -23,7 +23,7 @@ class NoOpClient implements ClientInterface
     private $options;
 
     /**
-     * @var Options
+     * @var Options|null
      */
     private $sentryOptions;
 

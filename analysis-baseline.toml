@@ -565,12 +565,6 @@ message = "Invalid argument type for argument #2 of `array_merge`: expected `arr
 count = 1
 
 [[issues]]
-file = "src/NoOpClient.php"
-code = "redundant-comparison"
-message = "Redundant `===` comparison: left-hand side is never identical to right-hand side."
-count = 1
-
-[[issues]]
 file = "src/OpenTelemetry/Propagation/SentryPropagator.php"
 code = "mixed-assignment"
 message = "Assigning `mixed` type to a variable may lead to unexpected behavior."
