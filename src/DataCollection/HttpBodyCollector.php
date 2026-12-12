@@ -37,7 +37,7 @@ final class HttpBodyCollector
     }
 
     /**
-     * @return mixed
+     * @return array<array-key, mixed>|string|null
      */
     public static function collectServerRequest(Options $options, ServerRequestInterface $request)
     {
