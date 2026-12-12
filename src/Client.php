@@ -384,9 +384,11 @@ class Client implements ClientInterface
 
     private function getEventDescription(Event $event): string
     {
+        $level = $event->getLevel();
+
         return \sprintf(
             '%s%s [%s]',
-            $event->getLevel() !== null ? $event->getLevel() . ' ' : '',
+            $level !== null ? $level . ' ' : '',
             (string) $event->getType(),
             (string) $event->getId()
         );
