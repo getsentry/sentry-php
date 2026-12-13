@@ -26,12 +26,6 @@ count = 1
 
 [[issues]]
 file = "src/Client.php"
-code = "possibly-null-operand"
-message = 'Possibly null left operand used in string concatenation (type `Sentry\Severity|null`).'
-count = 1
-
-[[issues]]
-file = "src/Client.php"
 code = "unused-template-parameter"
 message = 'Template parameter `T` is never used in method `Sentry\Client::getIntegration`.'
 count = 1
