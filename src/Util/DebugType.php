@@ -69,6 +69,6 @@ final class DebugType
             return $class;
         }
 
-        return (get_parent_class($class) ?: key(class_implements($class)) ?: 'class') . '@anonymous';
+        return (get_parent_class($class) ?: key(class_implements($class) ?: []) ?: 'class') . '@anonymous';
     }
 }

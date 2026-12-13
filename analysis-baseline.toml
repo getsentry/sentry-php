@@ -1016,12 +1016,6 @@ count = 1
 
 [[issues]]
 file = "src/Util/DebugType.php"
-code = "possibly-false-argument"
-message = "Argument #1 of function `key` is possibly `false`, but parameter type `array<interface-string, mixed>|object` does not accept it."
-count = 1
-
-[[issues]]
-file = "src/Util/DebugType.php"
 code = "redundant-comparison"
 message = "Redundant `===` comparison: left-hand side is never identical to right-hand side."
 count = 1
