@@ -76,7 +76,8 @@ class HttpTransport implements TransportInterface
             (string) $event->getId()
         );
 
-        if ($this->options->getDsn() === null) {
+        $dsn = $this->options->getDsn();
+        if ($dsn === null) {
             $this->logger->info(\sprintf('Skipping %s, because no DSN is set.', $eventDescription), ['event' => $event]);
 
             return new Result(ResultStatus::skipped(), $event);
@@ -84,8 +85,8 @@ class HttpTransport implements TransportInterface
 
         $targetDescription = \sprintf(
             '%s [project:%s]',
-            $this->options->getDsn()->getHost(),
-            $this->options->getDsn()->getProjectId()
+            $dsn->getHost(),
+            $dsn->getProjectId()
         );
 
         $this->logger->info(\sprintf('Sending %s to %s.', $eventDescription, $targetDescription), ['event' => $event]);
