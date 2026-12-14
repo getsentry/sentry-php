@@ -95,8 +95,10 @@ final class Transaction extends Span
      */
     public function getDynamicSamplingContext(): DynamicSamplingContext
     {
-        if ($this->metadata->getDynamicSamplingContext() !== null) {
-            return $this->metadata->getDynamicSamplingContext();
+        $dynamicSamplingContext = $this->metadata->getDynamicSamplingContext();
+
+        if ($dynamicSamplingContext !== null) {
+            return $dynamicSamplingContext;
         }
 
         $samplingContext = DynamicSamplingContext::fromTransaction($this, SentrySdk::getClient($this->scope));
