@@ -225,6 +225,10 @@ class Client implements ClientInterface
      * {@inheritdoc}
      *
      * @phpstan-template T of IntegrationInterface
+     *
+     * @phpstan-param class-string<T> $className
+     *
+     * @phpstan-return T|null
      */
     public function getIntegration(string $className): ?IntegrationInterface
     {

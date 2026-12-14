@@ -1,12 +1,6 @@
 parameters:
 	ignoreErrors:
 		-
-			message: '#^Method Sentry\\Client\:\:getIntegration\(\) should return \(T of Sentry\\Integration\\IntegrationInterface\)\|null but returns \(T of Sentry\\Integration\\IntegrationInterface\)\|null\.$#'
-			identifier: return.type
-			count: 1
-			path: src/Client.php
-
-		-
 			message: '#^Parameter \#3 \$value of function curl_setopt expects CurlShareHandle, object\|resource given\.$#'
 			identifier: argument.type
 			count: 1

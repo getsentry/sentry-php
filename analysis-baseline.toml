@@ -25,12 +25,6 @@ message = '''Possible argument type mismatch for argument #1 of `Sentry\Stacktra
 count = 1
 
 [[issues]]
-file = "src/Client.php"
-code = "unused-template-parameter"
-message = 'Template parameter `T` is never used in method `Sentry\Client::getIntegration`.'
-count = 1
-
-[[issues]]
 file = "src/DataCollection/DataCollectionOptions.php"
 code = "less-specific-nested-argument-type"
 message = "Argument type mismatch for argument #1 of `array_diff`: expected `array<array-key, string('incomingRequest')|string('incomingResponse')|string('outgoingRequest')|string('outgoingResponse')>`, but provided type `array<array-key, mixed>` is less specific."
