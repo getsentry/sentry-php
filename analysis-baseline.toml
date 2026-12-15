@@ -907,12 +907,6 @@ message = 'Possible argument type mismatch for argument #2 of `Sentry\Spotlight\
 count = 1
 
 [[issues]]
-file = "src/Transport/HttpTransport.php"
-code = "possibly-null-operand"
-message = 'Possibly null left operand used in string concatenation (type `Sentry\Severity|null`).'
-count = 2
-
-[[issues]]
 file = "src/UserDataBag.php"
 code = "mixed-argument"
 message = 'Invalid argument type for argument #1 of `Sentry\UserDataBag::setEmail`: expected `null|string`, but found `mixed`.'
