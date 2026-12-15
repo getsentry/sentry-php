@@ -8,12 +8,6 @@ count = 1
 
 [[issues]]
 file = "src/Client.php"
-code = "implicit-to-string-cast"
-message = 'Implicit conversion to `string` for left operand via `Sentry\Severity::__toString()`.'
-count = 1
-
-[[issues]]
-file = "src/Client.php"
 code = "mixed-assignment"
 message = "Assigning `mixed` type to a variable may lead to unexpected behavior."
 count = 2
