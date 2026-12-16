@@ -171,12 +171,6 @@ count = 1
 [[issues]]
 file = "src/HttpClient/HttpClient.php"
 code = "mixed-argument"
-message = 'Invalid argument type for argument #1 of `Sentry\Util\Http::parseResponseHeaders`: expected `string`, but found `mixed`.'
-count = 1
-
-[[issues]]
-file = "src/HttpClient/HttpClient.php"
-code = "mixed-argument"
 message = "Invalid argument type for argument #1 of `version_compare`: expected `string`, but found `mixed`."
 count = 1
 
