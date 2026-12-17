@@ -1,7 +1,7 @@
 {
     "name": "sentry/sentry",
     "type": "library",
-    "description": "PHP SDK for Sentry (http://sentry.io)",
+    "description": "PHP SDK for Sentry (https://sentry.io)",
     "keywords": [
         "sentry",
         "log",
@@ -13,7 +13,7 @@
         "profiling",
         "tracing"
     ],
-    "homepage": "http://sentry.io",
+    "homepage": "https://sentry.io",
     "license": "MIT",
     "authors": [
         {
