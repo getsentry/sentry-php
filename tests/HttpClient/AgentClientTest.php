@@ -283,7 +283,7 @@ final class AgentClientTest extends TestCase
         $client = new AgentClient(
             self::UNAVAILABLE_AGENT_HOST,
             self::UNAVAILABLE_AGENT_PORT,
-            static function () {
+            static function (): \stdClass {
                 return new \stdClass();
             }
         );
