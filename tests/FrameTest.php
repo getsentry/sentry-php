@@ -14,8 +14,8 @@ final class FrameTest extends TestCase
         $frame = new Frame('foo', 'bar', 10);
 
         $this->assertEquals('foo', $frame->getFunctionName());
-        $this->assertEquals('bar', $frame->getFile());
-        $this->assertEquals(10, $frame->getLine());
+        $this->assertSame('bar', $frame->getFile());
+        $this->assertSame(10, $frame->getLine());
     }
 
     /**

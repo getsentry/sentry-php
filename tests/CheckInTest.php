@@ -25,8 +25,8 @@ final class CheckInTest extends TestCase
             10
         );
 
-        $this->assertEquals($checkInId, $checkIn->getId());
-        $this->assertEquals('my-monitor', $checkIn->getMonitorSlug());
+        $this->assertSame($checkInId, $checkIn->getId());
+        $this->assertSame('my-monitor', $checkIn->getMonitorSlug());
         $this->assertEquals('ok', $checkIn->getStatus());
         $this->assertEquals('1.0.0', $checkIn->getRelease());
         $this->assertEquals('dev', $checkIn->getEnvironment());

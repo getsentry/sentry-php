@@ -1243,8 +1243,8 @@ final class OptionsTest extends TestCase
 
         $options = new Options();
 
-        $this->assertEquals($expectedSpotlightEnabled, $options->isSpotlightEnabled());
-        $this->assertEquals($expectedSpotlightUrl, $options->getSpotlightUrl());
+        $this->assertSame($expectedSpotlightEnabled, $options->isSpotlightEnabled());
+        $this->assertSame($expectedSpotlightUrl, $options->getSpotlightUrl());
     }
 
     public static function spotlightEnvironmentValueDataProvider(): array
