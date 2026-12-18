@@ -51,7 +51,7 @@ final class LogsHandlerTest extends TestCase
             $expectedLog->attributes()->toSimpleArray(),
             array_filter(
                 $log->attributes()->toSimpleArray(),
-                static function (string $key) {
+                static function (string $key): bool {
                     // We are not testing Sentry's own attributes here, only the ones the user supplied so filter them out of the expected attributes
                     return strpos($key, 'sentry.') !== 0 && $key !== 'server.address';
                 },

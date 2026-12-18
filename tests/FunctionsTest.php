@@ -968,7 +968,7 @@ final class FunctionsTest extends TestCase
     {
         $returnValue = 'foo';
 
-        $result = trace(static function () use ($returnValue) {
+        $result = trace(static function () use ($returnValue): string {
             return $returnValue;
         }, new SpanContext());
 

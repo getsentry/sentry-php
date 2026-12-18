@@ -69,7 +69,7 @@ final class HttpTransportTest extends TestCase
             $this->logger->expects($this->exactly(\count($messages)))
                 ->method($level)
                 ->with($this->logicalOr(
-                    ...array_map(static function (string $message) {
+                    ...array_map(static function (string $message): StringMatchesFormatDescription {
                         return new StringMatchesFormatDescription($message);
                     }, $messages)
                 ));

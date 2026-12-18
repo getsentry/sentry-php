@@ -64,7 +64,7 @@ final class LogsAggregatorTest extends TestCase
             $expected,
             array_filter(
                 $log->attributes()->toSimpleArray(),
-                static function (string $key) {
+                static function (string $key): bool {
                     // We are not testing internal Sentry attributes here, only the ones the user supplied
                     return strpos($key, 'sentry.') !== 0 && $key !== 'server.address';
                 },

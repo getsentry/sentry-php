@@ -145,7 +145,7 @@ class TransactionItem implements EnvelopeItemInterface
 
         if (\count($genAiSpans) > 0) {
             $genAi = [];
-            $genAi['items'] = array_map(static function (Span $span) use ($event) {
+            $genAi['items'] = array_map(static function (Span $span) use ($event): array {
                 return self::serializeSpanV2($span, $event);
             }, $genAiSpans);
             $genAi['version'] = 2;
@@ -248,7 +248,7 @@ class TransactionItem implements EnvelopeItemInterface
             'name' => $span->getDescription() ?? $span->getOp(),
             'is_segment' => false,
             'start_timestamp' => $span->getStartTimestamp(),
-            'attributes' => array_map(static function (Attribute $value) {
+            'attributes' => array_map(static function (Attribute $value): array {
                 return [
                     'type' => $value->getType(),
                     'value' => $value->getValue(),

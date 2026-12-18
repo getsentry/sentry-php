@@ -62,7 +62,7 @@ final class MergedScope extends Scope
 
         if (!empty($this->scopeData->getFlags())) {
             $event->setContext('flags', [
-                'values' => array_map(static function (array $flag) {
+                'values' => array_map(static function (array $flag): array {
                     return [
                         'flag' => key($flag),
                         'result' => current($flag),
