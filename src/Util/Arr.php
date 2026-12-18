@@ -25,7 +25,7 @@ class Arr
     {
         $results = [];
 
-        $flatten = static function ($data, $prefix = '') use (&$results, &$flatten): void {
+        $flatten = static function (array $data, string $prefix = '') use (&$results, &$flatten): void {
             foreach ($data as $key => $value) {
                 $newKey = $prefix . $key;
 
