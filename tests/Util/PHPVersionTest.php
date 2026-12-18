@@ -14,7 +14,7 @@ final class PHPVersionTest extends TestCase
      */
     public function testGetParsed(string $rawVersion, string $expectedVersion): void
     {
-        $this->assertEquals($expectedVersion, PHPVersion::parseVersion($rawVersion));
+        $this->assertSame($expectedVersion, PHPVersion::parseVersion($rawVersion));
     }
 
     public function versionProvider(): array
