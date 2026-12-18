@@ -103,18 +103,6 @@ message = "Possibly undefined array key 'user' accessed on `array{'fragment'?: s
 count = 1
 
 [[issues]]
-file = "src/Dsn.php"
-code = "redundant-comparison"
-message = "Redundant `!==` comparison: left-hand side is always not identical to right-hand side."
-count = 2
-
-[[issues]]
-file = "src/Dsn.php"
-code = "redundant-condition"
-message = "This condition (type `true`) will always evaluate to true."
-count = 2
-
-[[issues]]
 file = "src/ErrorHandler.php"
 code = "deprecated-method"
 message = "Call to deprecated method: `ReflectionProperty::setAccessible`."
