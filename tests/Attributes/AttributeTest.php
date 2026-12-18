@@ -172,7 +172,7 @@ final class AttributeTest extends TestCase
 
         $this->assertInstanceOf(Attribute::class, $attribute);
 
-        $this->assertEquals(
+        $this->assertSame(
             'foo (string)',
             (string) $attribute
         );

@@ -18,7 +18,7 @@ class AttachmentTest extends TestCase
         $this->assertEquals(25, $attachment->getSize());
         $this->assertEquals('This is a temp attachment', $attachment->getData());
         $this->assertStringStartsWith('att', $attachment->getFilename());
-        $this->assertEquals('application/octet-stream', $attachment->getContentType());
+        $this->assertSame('application/octet-stream', $attachment->getContentType());
     }
 
     public function testEmptyFile(): void
@@ -41,8 +41,8 @@ class AttachmentTest extends TestCase
         $attachment = Attachment::fromBytes('test', 'ExampleDataThatShouldNotBeAFile');
         $this->assertEquals(31, $attachment->getSize());
         $this->assertEquals('ExampleDataThatShouldNotBeAFile', $attachment->getData());
-        $this->assertEquals('test', $attachment->getFilename());
-        $this->assertEquals('application/octet-stream', $attachment->getContentType());
+        $this->assertSame('test', $attachment->getFilename());
+        $this->assertSame('application/octet-stream', $attachment->getContentType());
     }
 
     public function testEmptyBytes(): void
