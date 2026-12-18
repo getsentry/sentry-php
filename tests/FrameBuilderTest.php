@@ -408,7 +408,7 @@ final class FrameBuilderTest extends TestCase
         $options = new Options([]);
         $frameBuilder = new FrameBuilder($options, new RepresentationSerializer($options));
 
-        $testFunction = static function (string $first, int $second, ...$rest) {
+        $testFunction = static function (string $first, int $second, ...$rest): void {
         };
 
         $backtraceFrame = [
@@ -443,7 +443,7 @@ final class FrameBuilderTest extends TestCase
         $options = new Options([]);
         $frameBuilder = new FrameBuilder($options, new RepresentationSerializer($options));
 
-        $testFunction = static function (...$args) {
+        $testFunction = static function (...$args): void {
         };
 
         $backtraceFrame = [
@@ -470,7 +470,7 @@ final class FrameBuilderTest extends TestCase
         $options = new Options([]);
         $frameBuilder = new FrameBuilder($options, new RepresentationSerializer($options));
 
-        $testFunction = static function (string $first, ...$rest) {
+        $testFunction = static function (string $first, ...$rest): void {
         };
 
         $backtraceFrame = [
@@ -499,7 +499,7 @@ final class FrameBuilderTest extends TestCase
         $options = new Options([]);
         $frameBuilder = new FrameBuilder($options, new RepresentationSerializer($options));
 
-        $testFunction = static function (string $first, $second, ...$rest) {
+        $testFunction = static function (string $first, $second, ...$rest): void {
         };
 
         $backtraceFrame = [
@@ -529,7 +529,7 @@ final class FrameBuilderTest extends TestCase
         $options = new Options([]);
         $frameBuilder = new FrameBuilder($options, new RepresentationSerializer($options));
 
-        $testFunction = static function (string $first, int $second, ...$rest) {
+        $testFunction = static function (string $first, int $second, ...$rest): void {
         };
 
         $backtraceFrameArgs = [];

@@ -79,7 +79,7 @@ final class FrameBuilder
 
             // Skip if no prefixes are set
             if ($this->options->getPrefixes()) {
-                $prefixStrippedFunctionName = preg_replace_callback('/@anonymous\\x00([^:]+)(:.*)?/', function (array $matches) {
+                $prefixStrippedFunctionName = preg_replace_callback('/@anonymous\\x00([^:]+)(:.*)?/', function (array $matches): string {
                     return "@anonymous\x00" . $this->stripPrefixFromFilePath($this->options, $matches[1]) . ($matches[2] ?? '');
                 }, $functionName);
 
@@ -96,7 +96,7 @@ final class FrameBuilder
 
         // Starting with PHP 8.4 a closure function call is reported as "{closure:filename:line}" instead of just "{closure}", properly strip the prefixes from that format
         if (\PHP_VERSION_ID >= 80400 && $functionName !== null && $this->options->getPrefixes() !== []) {
-            $prefixStrippedFunctionName = preg_replace_callback('/^\{closure:(.*?):(\d+)}$/', function (array $matches) {
+            $prefixStrippedFunctionName = preg_replace_callback('/^\{closure:(.*?):(\d+)}$/', function (array $matches): string {
                 return '{closure:' . $this->stripPrefixFromFilePath($this->options, $matches[1]) . ':' . $matches[2] . '}';
             }, $functionName);
 

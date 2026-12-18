@@ -1263,17 +1263,17 @@ final class Options
         $resolver->setNormalizer('dsn', \Closure::fromCallable([$this, 'normalizeDsnOption']));
         $resolver->setNormalizer('data_collection', \Closure::fromCallable([$this, 'normalizeDataCollectionOption']));
 
-        $resolver->setNormalizer('prefixes', function (array $value) {
+        $resolver->setNormalizer('prefixes', function (array $value): array {
             return array_map([$this, 'normalizeAbsolutePath'], $value);
         });
 
         $resolver->setNormalizer('spotlight', \Closure::fromCallable([$this, 'normalizeBooleanOrUrl']));
 
-        $resolver->setNormalizer('in_app_exclude', function (array $value) {
+        $resolver->setNormalizer('in_app_exclude', function (array $value): array {
             return array_map([$this, 'normalizeAbsolutePath'], $value);
         });
 
-        $resolver->setNormalizer('in_app_include', function (array $value) {
+        $resolver->setNormalizer('in_app_include', function (array $value): array {
             return array_map([$this, 'normalizeAbsolutePath'], $value);
         });
 
