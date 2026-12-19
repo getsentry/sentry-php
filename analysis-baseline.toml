@@ -830,18 +830,6 @@ count = 5
 
 [[issues]]
 file = "src/Serializer/AbstractSerializer.php"
-code = "null-operand"
-message = "Right operand in `!=` comparison is `null`."
-count = 1
-
-[[issues]]
-file = "src/Serializer/AbstractSerializer.php"
-code = "possibly-null-operand"
-message = "Left operand in `!=` comparison might be `null` (type `null|string`)."
-count = 1
-
-[[issues]]
-file = "src/Serializer/AbstractSerializer.php"
 code = "redundant-cast"
 message = "Redundant cast to `(string)`: the expression already has this type."
 count = 1
