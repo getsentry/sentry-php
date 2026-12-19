@@ -100,6 +100,13 @@ final class Dsn
 
         $segmentPaths = explode('/', $parsedDsn['path']);
         $projectId = array_pop($segmentPaths);
+
+        // A trailing slash (e.g. "https://key@host/1/") leaves the project ID empty,
+        // which would produce an unusable endpoint like "/api//envelope/".
+        if ($projectId === '') {
+            throw new \InvalidArgumentException(\sprintf('The "%s" DSN must contain a project ID as the last path segment.', $value));
+        }
+
         $lastSlashPosition = strrpos($parsedDsn['path'], '/');
         $path = $parsedDsn['path'];
 

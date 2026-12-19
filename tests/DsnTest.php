@@ -173,6 +173,16 @@ final class DsnTest extends TestCase
             'The "http://public@example.com" DSN must contain a scheme, a host, a user and a path component.',
         ];
 
+        yield 'empty project ID with trailing slash' => [
+            'https://public@example.com/1/',
+            'The "https://public@example.com/1/" DSN must contain a project ID as the last path segment.',
+        ];
+
+        yield 'empty project ID' => [
+            'https://public@example.com/',
+            'The "https://public@example.com/" DSN must contain a project ID as the last path segment.',
+        ];
+
         yield 'unsupported scheme' => [
             'tcp://public:secret@example.com/1',
             'The scheme of the "tcp://public:secret@example.com/1" DSN must be either "http" or "https".',
