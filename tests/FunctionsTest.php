@@ -780,6 +780,24 @@ final class FunctionsTest extends TestCase
         $this->assertFalse(popIsolationScope());
     }
 
+    public function testLogsAndMetricsDoNothingForNoOpClient(): void
+    {
+        SentrySdk::init();
+
+        $resolverCalls = 0;
+        getIsolationScope()->setUserResolver(static function () use (&$resolverCalls) {
+            ++$resolverCalls;
+
+            return null;
+        });
+
+        logger()->warn('hello');
+        metrics()->count('example', 1);
+
+        $this->assertSame(0, $resolverCalls);
+        $this->assertSame([], logger()->aggregator()->all());
+    }
+
     public function testLoggerMetricsProfilerAndFlush(): void
     {
         $client = $this->createMock(ClientInterface::class);

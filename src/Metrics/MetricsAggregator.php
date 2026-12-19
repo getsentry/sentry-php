@@ -14,6 +14,7 @@ use Sentry\Metrics\Types\CounterMetric;
 use Sentry\Metrics\Types\DistributionMetric;
 use Sentry\Metrics\Types\GaugeMetric;
 use Sentry\Metrics\Types\Metric;
+use Sentry\NoOpClient;
 use Sentry\SentrySdk;
 use Sentry\State\IsolationScope;
 use Sentry\Tracing\SpanId;
@@ -56,6 +57,11 @@ final class MetricsAggregator
     ): void {
         $isolationScope = SentrySdk::getIsolationScope();
         $client = SentrySdk::getClient($isolationScope);
+
+        if ($client instanceof NoOpClient) {
+            return;
+        }
+
         $globalScope = SentrySdk::getGlobalScope();
         $scope = $globalScope->merge($isolationScope);
         $options = $client->getOptions();
