@@ -25,18 +25,6 @@ message = '''Possible argument type mismatch for argument #1 of `Sentry\Stacktra
 count = 1
 
 [[issues]]
-file = "src/DataCollection/DataCollectionOptions.php"
-code = "less-specific-nested-argument-type"
-message = "Argument type mismatch for argument #1 of `array_diff`: expected `array<array-key, string('incomingRequest')|string('incomingResponse')|string('outgoingRequest')|string('outgoingResponse')>`, but provided type `array<array-key, mixed>` is less specific."
-count = 1
-
-[[issues]]
-file = "src/DataCollection/DataCollectionOptions.php"
-code = "template-constraint-violation"
-message = "Argument type mismatch for template `V`."
-count = 1
-
-[[issues]]
 file = "src/Dsn.php"
 code = "possibly-null-argument"
 message = "Argument #1 of function `strrpos` is possibly `null`, but parameter type `string` does not accept it."
