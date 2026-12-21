@@ -118,7 +118,10 @@ class ExceptionToSentryIssueHandler extends AbstractProcessingHandler
     private function getArrayFieldFromRecord($record, string $field): array
     {
         if (isset($record[$field]) && \is_array($record[$field])) {
-            return $record[$field];
+            /** @var array<string, mixed> $value */
+            $value = $record[$field];
+
+            return $value;
         }
 
         return [];
