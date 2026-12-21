@@ -73,12 +73,6 @@ parameters:
 			path: src/Monolog/BreadcrumbHandler.php
 
 		-
-			message: '#^Method Sentry\\Monolog\\ExceptionToSentryIssueHandler\:\:getArrayFieldFromRecord\(\) should return array\<string, mixed\> but returns array\<mixed, mixed\>\.$#'
-			identifier: return.type
-			count: 1
-			path: src/Monolog/ExceptionToSentryIssueHandler.php
-
-		-
 			message: '#^Method Sentry\\Monolog\\LogToSentryIssueHandler\:\:getArrayFieldFromRecord\(\) should return array\<string, mixed\> but returns array\<mixed, mixed\>\.$#'
 			identifier: return.type
 			count: 1
