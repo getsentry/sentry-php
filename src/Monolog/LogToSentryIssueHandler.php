@@ -94,9 +94,7 @@ class LogToSentryIssueHandler extends AbstractProcessingHandler
      */
     private function hasThrowable($record): bool
     {
-        $exception = $this->getArrayFieldFromRecord($record, 'context')[self::CONTEXT_EXCEPTION_KEY] ?? null;
-
-        return $exception instanceof \Throwable;
+        return ($this->getArrayFieldFromRecord($record, 'context')[self::CONTEXT_EXCEPTION_KEY] ?? null) instanceof \Throwable;
     }
 
     /**

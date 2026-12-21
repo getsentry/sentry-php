@@ -506,12 +506,6 @@ count = 1
 
 [[issues]]
 file = "src/Monolog/LogToSentryIssueHandler.php"
-code = "mixed-assignment"
-message = "Assigning `mixed` type to a variable may lead to unexpected behavior."
-count = 1
-
-[[issues]]
-file = "src/Monolog/LogToSentryIssueHandler.php"
 code = "possibly-invalid-argument"
 message = 'Possible argument type mismatch for argument #1 of `Monolog\Handler\AbstractHandler::isHandling`: expected `Monolog\LogRecord`, but possibly received `Monolog\LogRecord|array<string, mixed>`.'
 count = 1
