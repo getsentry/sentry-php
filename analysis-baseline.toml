@@ -356,12 +356,6 @@ count = 1
 
 [[issues]]
 file = "src/Monolog/BreadcrumbHandler.php"
-code = "impossible-nonnull-entry-check"
-message = "Impossible `isset` check on key `'context'` accessed on `array{'channel': string, 'datetime': DateTimeImmutable, 'extra'?: array<string, mixed>, 'level': int, 'message': string}`."
-count = 1
-
-[[issues]]
-file = "src/Monolog/BreadcrumbHandler.php"
 code = "less-specific-argument"
 message = 'Argument type mismatch for argument #5 of `Sentry\Breadcrumb::__construct`: expected `array<string, mixed>`, but provided type `array<array-key, mixed>|int` is less specific.'
 count = 1
