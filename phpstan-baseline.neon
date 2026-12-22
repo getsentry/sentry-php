@@ -409,12 +409,6 @@ parameters:
 			path: src/UserDataBag.php
 
 		-
-			message: '#^Instanceof between mixed and __PHP_Incomplete_Class will always evaluate to false\.$#'
-			identifier: instanceof.alwaysFalse
-			count: 1
-			path: src/Util/DebugType.php
-
-		-
 			message: '#^Parameter \#1 \$resource of function get_resource_type expects resource, mixed given\.$#'
 			identifier: argument.type
 			count: 1
