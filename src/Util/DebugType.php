@@ -50,7 +50,6 @@ final class DebugType
             case \is_int($value): return 'int';
             case \is_float($value): return 'float';
             case \is_object($value): break;
-            case $value instanceof \__PHP_Incomplete_Class: return '__PHP_Incomplete_Class';
             default:
                 if (null === $type = @get_resource_type($value)) {
                     return 'unknown';
