@@ -1,4 +1,1 @@
-{
-    "sampling": "The SDK does not send unsampled errors and transactions to Spotlight yet",
-    "no-sample-rate": "The SDK does not send transactions to Spotlight without a traces sample rate yet"
-}
+{}

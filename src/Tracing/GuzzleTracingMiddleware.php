@@ -67,7 +67,7 @@ final class GuzzleTracingMiddleware
                 $breadcrumbUrl = $fullUrl ?? (string) $partialUri;
                 $childSpan = null;
 
-                if ($parentSpan !== null && $parentSpan->getSampled()) {
+                if ($parentSpan !== null && $parentSpan->isRecorded($sdkOptions)) {
                     $spanData = array_merge($spanAndBreadcrumbData, HttpSpanDataCollector::collectPsr7Request($sdkOptions, HttpMessageType::outgoingRequest(), $request));
 
                     $spanContext = new SpanContext();

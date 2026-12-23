@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Sentry\Tracing;
 
+use Sentry\Client;
 use Sentry\ClientReport\ClientReportAggregator;
 use Sentry\ClientReport\Reason;
 use Sentry\Event;
@@ -170,14 +171,18 @@ final class Transaction extends Span
             }
         }
 
+        $client = SentrySdk::getClient($this->scope);
+
         if ($this->sampled !== true) {
-            // Unsampled transactions have no span recorder, so only the span of the transaction itself is dropped
-            if (SentrySdk::getClient($this->scope)->getOptions()->isTracingEnabled()) {
+            // Only the span of the transaction itself counts as dropped, even if Spotlight gets the others
+            if ($client->getOptions()->isTracingEnabled()) {
                 ClientReportAggregator::getInstance()->add(DataCategory::transaction(), Reason::sampleRate(), 1);
                 ClientReportAggregator::getInstance()->add(DataCategory::span(), Reason::sampleRate(), 1);
             }
 
-            return null;
+            if ($this->spanRecorder === null || !$client->getOptions()->isSpotlightEnabled()) {
+                return null;
+            }
         }
 
         $finishedSpans = [];
@@ -206,6 +211,14 @@ final class Transaction extends Span
 
         if ($profile !== null) {
             $event->setSdkMetadata('profile', $profile);
+        }
+
+        if ($this->sampled !== true) {
+            if ($client instanceof Client) {
+                $client->captureUnsampledEvent($event, null, $this->scope);
+            }
+
+            return null;
         }
 
         return EventRecorder::captureEvent($event, null, $this->scope);

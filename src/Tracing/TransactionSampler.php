@@ -61,8 +61,14 @@ final class TransactionSampler
         $transaction = new Transaction($context, $scope);
         $logger = $options->getLoggerOrNullLogger();
 
+        if ($options->isSpotlightEnabled()) {
+            // Spotlight gets the spans whatever the sampling decision is
+            $transaction->initSpanRecorder();
+        }
+
         if (!$options->isTracingEnabled()) {
-            $transaction->setSampled(false);
+            // If only Spotlight gets the transaction, there is no decision to tell other services about
+            $transaction->setSampled($options->isSpotlightEnabled() ? null : false);
 
             $logger->warning(\sprintf('Transaction [%s] was started but tracing is not enabled.', (string) $transaction->getTraceId()), ['context' => $context]);
 
@@ -144,7 +150,9 @@ final class TransactionSampler
 
         $logger->info(\sprintf('Transaction [%s] was started and sampled, decided by %s.', (string) $transaction->getTraceId(), $sampleSource), ['context' => $context]);
 
-        $transaction->initSpanRecorder();
+        if ($transaction->getSpanRecorder() === null) {
+            $transaction->initSpanRecorder();
+        }
 
         if ($options->getProfileLifecycle() === 'trace') {
             $continuousProfiler = Profiles::getInstance()->continuousProfiler();

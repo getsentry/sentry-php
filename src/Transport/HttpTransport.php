@@ -77,7 +77,7 @@ class HttpTransport implements TransportInterface
      */
     public function send(Event $event): Result
     {
-        $this->sendRequestToSpotlight($event);
+        $this->sendToSpotlight($event);
 
         $eventDescription = \sprintf(
             '%s%s [%s]',
@@ -227,7 +227,12 @@ class HttpTransport implements TransportInterface
         return $this->httpClient;
     }
 
-    private function sendRequestToSpotlight(Event $event): void
+    /**
+     * Sends the event to Spotlight, if it's enabled, and never to Sentry.
+     *
+     * @internal
+     */
+    public function sendToSpotlight(Event $event): void
     {
         if (!$this->options->isSpotlightEnabled()) {
             return;
