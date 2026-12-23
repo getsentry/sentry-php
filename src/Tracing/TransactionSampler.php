@@ -61,8 +61,14 @@ final class TransactionSampler
         $transaction = new Transaction($context, $scope);
         $logger = $options->getLoggerOrNullLogger();
 
+        if ($options->isSpotlightEnabled()) {
+            // Spotlight gets the spans whatever the sampling decision is
+            $transaction->initSpanRecorder();
+        }
+
         if (!$options->isTracingEnabled()) {
-            $transaction->setSampled(false);
+            // If only Spotlight gets the transaction, there is no decision to tell other services about
+            $transaction->setSampled($options->isSpotlightEnabled() ? null : false);
 
             $logger->warning(\sprintf('Transaction [%s] was started but tracing is not enabled.', (string) $transaction->getTraceId()), ['context' => $context]);
 
@@ -71,11 +77,6 @@ final class TransactionSampler
             }
 
             return $transaction;
-        }
-
-        if ($options->isSpotlightEnabled()) {
-            // Spotlight gets the spans whatever the sampling decision is
-            $transaction->initSpanRecorder();
         }
 
         $samplingContext = SamplingContext::getDefault($context);

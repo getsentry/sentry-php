@@ -460,7 +460,7 @@ function getTraceparent(?IsolationScope $scope = null): string
     $client = SentrySdk::getClient($scope);
     $options = $client->getOptions();
 
-    if ($options->isTracingEnabled()) {
+    if ($options->isTracingEnabled() || $options->isSpotlightEnabled()) {
         $span = $scope->getSpan();
         if ($span !== null) {
             return $span->toTraceparent();
@@ -486,7 +486,7 @@ function getBaggage(?IsolationScope $scope = null): string
     $client = SentrySdk::getClient($scope);
     $options = $client->getOptions();
 
-    if ($options->isTracingEnabled()) {
+    if ($options->isTracingEnabled() || $options->isSpotlightEnabled()) {
         $span = $scope->getSpan();
         if ($span !== null) {
             return $span->toBaggage();

@@ -20,6 +20,9 @@ use Sentry\Tracing\SpanContext;
 use Sentry\Tracing\TransactionContext;
 use Sentry\Transport\HttpTransport;
 
+use function Sentry\continueTrace;
+use function Sentry\getBaggage;
+use function Sentry\getTraceparent;
 use function Sentry\startTransaction;
 use function Sentry\trace;
 
@@ -77,6 +80,41 @@ final class UnsampledSpotlightTest extends TestCase
             'transaction' => ['sample_rate' => 1],
             'span' => ['sample_rate' => 1],
         ]);
+    }
+
+    public function testSendsTransactionWithoutTracesSampleRateToSpotlightOnly(): void
+    {
+        $this->initClient(['traces_sample_rate' => null]);
+
+        $this->assertNull($this->runTransaction());
+
+        $this->assertCount(1, $this->spotlightEvents);
+        $this->assertCount(2, $this->spotlightEvents[0]->getSpans());
+        $this->assertClientReports([]);
+    }
+
+    public function testAddsNoSamplingDecisionToTraceHeadersWithoutTracesSampleRate(): void
+    {
+        $this->initClient(['traces_sample_rate' => null]);
+
+        $transaction = startTransaction(TransactionContext::make()->setSampled(true));
+        SentrySdk::getIsolationScope()->setSpan($transaction);
+
+        $this->assertSame($transaction->getTraceId() . '-' . $transaction->getSpanId(), getTraceparent());
+        $this->assertStringNotContainsString('sentry-sampled', getBaggage());
+        $this->assertStringNotContainsString('sentry-sample_rate', getBaggage());
+    }
+
+    public function testPassesOnIncomingTraceWithoutTracesSampleRate(): void
+    {
+        $this->initClient(['traces_sample_rate' => null]);
+        $baggage = 'sentry-trace_id=566e3688a61d4bc888951642d6f14a19,sentry-sample_rate=0.5,sentry-sampled=true';
+
+        $transaction = startTransaction(continueTrace('566e3688a61d4bc888951642d6f14a19-566e3688a61d4bc8-1', $baggage));
+        SentrySdk::getIsolationScope()->setSpan($transaction);
+
+        $this->assertSame('566e3688a61d4bc888951642d6f14a19-' . $transaction->getSpanId(), getTraceparent());
+        $this->assertSame($baggage, getBaggage());
     }
 
     public function testRecordsNoSpansWithoutSpotlight(): void
