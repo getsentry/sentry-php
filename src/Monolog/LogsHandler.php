@@ -76,8 +76,11 @@ class LogsHandler extends AbstractProcessingHandler
         /** @mago-ignore analysis:mixed-assignment */
         [$body, $templateAttributes] = self::replacePlaceholders($record['message'], $record['context']);
 
+        /** @var int $level */
+        $level = $record['level'];
+
         Logs::getInstance()->aggregator()->add(
-            self::getSentryLogLevelFromMonologLevel($record['level']),
+            self::getSentryLogLevelFromMonologLevel($level),
             $body,
             [],
             array_merge($this->compileAttributes($record), $templateAttributes)
