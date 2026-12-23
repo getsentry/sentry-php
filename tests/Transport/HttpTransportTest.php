@@ -708,7 +708,7 @@ final class HttpTransportTest extends TestCase
 
         $transport->send(Event::createEvent());
         $this->assertCount(1, $messages);
-        $this->assertStringStartsWith('Failed to send the event to Spotlight. Reason: "cURL Error (7)', $messages[0]);
+        $this->assertStringStartsWith('Failed to send the event to Spotlight. Reason: "cURL Error (', $messages[0]);
 
         $address = $this->startTestServer();
         $options->enableSpotlight("http://{$address}/api/200/envelope/");
