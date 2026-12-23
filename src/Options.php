@@ -943,7 +943,10 @@ final class Options
      */
     public function getMaxBreadth(): ?int
     {
-        return $this->options['max_breadth'];
+        /** @var int|null $maxBreadth */
+        $maxBreadth = $this->options['max_breadth'];
+
+        return $maxBreadth;
     }
 
     /**
