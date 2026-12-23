@@ -18,6 +18,7 @@ use Sentry\Profiling\Profile;
 use Sentry\SentrySdk;
 use Sentry\Serializer\PayloadSerializerInterface;
 use Sentry\Tests\ClientReport\ClientReportAssertions;
+use Sentry\Tests\HttpClient\TestServer;
 use Sentry\Tests\StubTransport;
 use Sentry\Tests\TestUtil\ClockMock;
 use Sentry\Transport\HttpTransport;
@@ -26,6 +27,7 @@ use Sentry\Transport\ResultStatus;
 final class HttpTransportTest extends TestCase
 {
     use ClientReportAssertions;
+    use TestServer;
 
     /**
      * @var LoggerInterface&MockObject
@@ -677,6 +679,71 @@ final class HttpTransportTest extends TestCase
         $result = $transport->send($event);
 
         $this->assertEquals(ResultStatus::rateLimit(), $result->getStatus());
+    }
+
+    /**
+     * @group time-sensitive
+     */
+    public function testWarnsOnceAndPausesWhenSpotlightFails(): void
+    {
+        ClockMock::withClockMock(1644105600);
+
+        $messages = [];
+        $this->logger->method('warning')
+            ->willReturnCallback(static function (string $message) use (&$messages): void {
+                $messages[] = $message;
+            });
+        $this->payloadSerializer->method('serialize')
+            ->willReturn('{"foo":"bar"}');
+        $this->httpClient->expects($this->exactly(3))
+            ->method('sendRequest')
+            ->willReturn(new Response(200, [], ''));
+
+        $options = new Options([
+            'dsn' => 'http://public@example.com/1',
+            'logger' => $this->logger,
+            'spotlight' => 'http://127.0.0.1:1/stream',
+        ]);
+        $transport = new HttpTransport($options, $this->httpClient, $this->payloadSerializer);
+
+        $transport->send(Event::createEvent());
+        $this->assertCount(1, $messages);
+        $this->assertStringStartsWith('Failed to send the event to Spotlight. Reason: "cURL Error (', $messages[0]);
+
+        $address = $this->startTestServer();
+        $options->enableSpotlight("http://{$address}/api/200/envelope/");
+
+        $transport->send(Event::createEvent());
+        $this->assertFalse(file_exists(self::$serverOutputFile));
+
+        ClockMock::withClockMock(1644105602);
+        $transport->send(Event::createEvent());
+
+        $this->assertSame('{"foo":"bar"}', $this->stopTestServer()['body']);
+        $this->assertCount(1, $messages);
+    }
+
+    public function testWritesSpotlightFailureToErrorLogWithoutLogger(): void
+    {
+        $this->payloadSerializer->method('serialize')
+            ->willReturn('{"foo":"bar"}');
+
+        $errorLog = tempnam(sys_get_temp_dir(), 'sentry');
+        $previousErrorLog = ini_set('error_log', $errorLog);
+
+        try {
+            $transport = new HttpTransport(
+                new Options(['dsn' => null, 'spotlight' => 'http://127.0.0.1:1/stream']),
+                $this->httpClient,
+                $this->payloadSerializer
+            );
+            $transport->send(Event::createEvent());
+
+            $this->assertStringContainsString('[Sentry] Failed to send the event to Spotlight.', file_get_contents($errorLog));
+        } finally {
+            ini_set('error_log', (string) $previousErrorLog);
+            unlink($errorLog);
+        }
     }
 
     public function testClose(): void

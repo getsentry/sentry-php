@@ -455,6 +455,13 @@ final class Options
             return $this->options['spotlight'];
         }
 
+        $environmentValue = $_SERVER['SENTRY_SPOTLIGHT'] ?? null;
+        $environmentUrl = \is_string($environmentValue) ? $this->normalizeBooleanOrUrl($environmentValue) : false;
+
+        if (\is_string($environmentUrl)) {
+            return $environmentUrl;
+        }
+
         return 'http://localhost:8969/stream';
     }
 
@@ -1370,6 +1377,10 @@ final class Options
      */
     private function normalizeBooleanOrUrl($booleanOrUrl)
     {
+        if (\is_string($booleanOrUrl)) {
+            $booleanOrUrl = trim($booleanOrUrl);
+        }
+
         if (empty($booleanOrUrl)) {
             return false;
         }
@@ -1378,7 +1389,7 @@ final class Options
             return $this->normalizeSpotlightUrl((string) $booleanOrUrl);
         }
 
-        return filter_var($booleanOrUrl, \FILTER_VALIDATE_BOOLEAN);
+        return filter_var($booleanOrUrl, \FILTER_VALIDATE_BOOLEAN) || \in_array(strtolower((string) $booleanOrUrl), ['t', 'y'], true);
     }
 
     /**
