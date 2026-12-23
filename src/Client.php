@@ -13,6 +13,7 @@ use Sentry\Serializer\RepresentationSerializer;
 use Sentry\Serializer\RepresentationSerializerInterface;
 use Sentry\State\IsolationScope;
 use Sentry\Transport\DataCategory;
+use Sentry\Transport\HttpTransport;
 use Sentry\Transport\Result;
 use Sentry\Transport\TransportInterface;
 use Sentry\Util\Random;
@@ -206,6 +207,25 @@ class Client implements ClientInterface
     }
 
     /**
+     * Sends an event that sampling dropped to Spotlight, and never to Sentry. The event
+     * already counts as lost, so nothing that happens here is recorded in client reports.
+     *
+     * @internal
+     */
+    public function captureUnsampledEvent(Event $event, ?EventHint $hint = null, ?IsolationScope $scope = null): void
+    {
+        if (!$this->options->isSpotlightEnabled() || !$this->transport instanceof HttpTransport) {
+            return;
+        }
+
+        $event = $this->prepareEvent($event, $hint, $scope, false);
+
+        if ($event !== null) {
+            $this->transport->sendToSpotlight($event);
+        }
+    }
+
+    /**
      * {@inheritdoc}
      */
     public function captureLastError(?IsolationScope $scope = null, ?EventHint $hint = null): ?EventId
@@ -281,18 +301,20 @@ class Client implements ClientInterface
     /**
      * Assembles an event and prepares it to be sent of to Sentry.
      *
-     * @param Event               $event The payload that will be converted to an Event
-     * @param EventHint|null      $hint  May contain additional information about the event
-     * @param IsolationScope|null $scope Optional scope which enriches the Event
+     * @param Event               $event     The payload that will be converted to an Event
+     * @param EventHint|null      $hint      May contain additional information about the event
+     * @param IsolationScope|null $scope     Optional scope which enriches the Event
+     * @param bool                $isSampled False if sampling already dropped the event
      *
      * @return Event|null The prepared event object or null if it must be discarded
      */
-    private function prepareEvent(Event $event, ?EventHint $hint = null, ?IsolationScope $scope = null): ?Event
+    private function prepareEvent(Event $event, ?EventHint $hint = null, ?IsolationScope $scope = null, bool $isSampled = true): ?Event
     {
-        if (EventType::event() === $event->getType() && !$this->isSampled($this->options->getSampleRate())) {
+        if ($isSampled && EventType::event() === $event->getType() && !$this->isSampled($this->options->getSampleRate())) {
             $this->getLogger()->info(\sprintf('The %s will be discarded because it has been sampled.', $this->getEventDescription($event)), ['event' => $event]);
 
             ClientReportAggregator::getInstance()->addEvent($event, Reason::sampleRate(), $this);
+            $this->captureUnsampledEvent($event, $hint, $scope);
 
             return null;
         }
@@ -328,9 +350,14 @@ class Client implements ClientInterface
 
         $eventDescription = $this->getEventDescription($event);
 
+        $beforeIgnoreOptions = $event;
         $event = $this->applyIgnoreOptions($event, $eventDescription);
 
         if ($event === null) {
+            if ($isSampled) {
+                ClientReportAggregator::getInstance()->addEvent($beforeIgnoreOptions, Reason::eventProcessor(), $this);
+            }
+
             return null;
         }
 
@@ -346,12 +373,16 @@ class Client implements ClientInterface
                 ['event' => $beforeEventProcessors]
             );
 
-            ClientReportAggregator::getInstance()->addEvent($beforeEventProcessors, Reason::eventProcessor(), $this);
+            if ($isSampled) {
+                ClientReportAggregator::getInstance()->addEvent($beforeEventProcessors, Reason::eventProcessor(), $this);
+            }
 
             return null;
         }
 
-        $this->recordRemovedSpans($spanCountBeforeEventProcessors, $event, Reason::eventProcessor());
+        if ($isSampled) {
+            $this->recordRemovedSpans($spanCountBeforeEventProcessors, $event, Reason::eventProcessor());
+        }
 
         $beforeSendCallback = $event;
         $spanCountBeforeSendCallback = \count($event->getSpans());
@@ -367,12 +398,16 @@ class Client implements ClientInterface
                 ['event' => $beforeSendCallback]
             );
 
-            ClientReportAggregator::getInstance()->addEvent($beforeSendCallback, Reason::beforeSend(), $this);
+            if ($isSampled) {
+                ClientReportAggregator::getInstance()->addEvent($beforeSendCallback, Reason::beforeSend(), $this);
+            }
 
             return null;
         }
 
-        $this->recordRemovedSpans($spanCountBeforeSendCallback, $event, Reason::beforeSend());
+        if ($isSampled) {
+            $this->recordRemovedSpans($spanCountBeforeSendCallback, $event, Reason::beforeSend());
+        }
 
         return $event;
     }
@@ -518,8 +553,6 @@ class Client implements ClientInterface
                         ['event' => $event]
                     );
 
-                    ClientReportAggregator::getInstance()->addEvent($event, Reason::eventProcessor(), $this);
-
                     return null;
                 }
             }
@@ -534,8 +567,6 @@ class Client implements ClientInterface
                     ['event' => $event]
                 );
 
-                ClientReportAggregator::getInstance()->addEvent($event, Reason::eventProcessor(), $this);
-
                 return null;
             }
 
@@ -546,8 +577,6 @@ class Client implements ClientInterface
                     \sprintf('The %s will be discarded because its HTTP status code %d matches an entry in "trace_ignore_status_codes".', $eventDescription, $statusCode),
                     ['event' => $event]
                 );
-
-                ClientReportAggregator::getInstance()->addEvent($event, Reason::eventProcessor(), $this);
 
                 return null;
             }

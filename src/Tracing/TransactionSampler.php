@@ -73,6 +73,11 @@ final class TransactionSampler
             return $transaction;
         }
 
+        if ($options->isSpotlightEnabled()) {
+            // Spotlight gets the spans whatever the sampling decision is
+            $transaction->initSpanRecorder();
+        }
+
         $samplingContext = SamplingContext::getDefault($context);
         $samplingContext->setAdditionalContext($customSamplingContext);
 
@@ -144,7 +149,9 @@ final class TransactionSampler
 
         $logger->info(\sprintf('Transaction [%s] was started and sampled, decided by %s.', (string) $transaction->getTraceId(), $sampleSource), ['context' => $context]);
 
-        $transaction->initSpanRecorder();
+        if ($transaction->getSpanRecorder() === null) {
+            $transaction->initSpanRecorder();
+        }
 
         if ($options->getProfileLifecycle() === 'trace') {
             $continuousProfiler = Profiles::getInstance()->continuousProfiler();

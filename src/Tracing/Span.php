@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Sentry\Tracing;
 
 use Sentry\EventId;
+use Sentry\Options;
 use Sentry\Profiling\ProfileChunk;
 use Sentry\Profiling\Profiles;
 use Sentry\SentrySdk;
@@ -525,6 +526,16 @@ class Span
         }
 
         return $span;
+    }
+
+    /**
+     * Whether child spans are kept, which Spotlight also needs for unsampled spans.
+     *
+     * @internal
+     */
+    public function isRecorded(Options $options): bool
+    {
+        return $this->sampled === true || ($this->spanRecorder !== null && $options->isSpotlightEnabled());
     }
 
     /**

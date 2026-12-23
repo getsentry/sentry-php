@@ -401,10 +401,10 @@ function trace(callable $trace, SpanContext $context)
         $parentSpan = $scope->getSpan();
         $span = null;
 
-        // If there is a span set on the scope and it's sampled there is an active transaction.
+        // If there is a span set on the scope and it's recorded there is an active transaction.
         // If that is the case we create the child span and set it on the scope.
         // Otherwise we only execute the callable without creating a span.
-        if ($parentSpan !== null && $parentSpan->getSampled()) {
+        if ($parentSpan !== null && $parentSpan->isRecorded(SentrySdk::getClient($scope)->getOptions())) {
             $span = $parentSpan->startChild($context);
 
             $scope->setSpan($span);
