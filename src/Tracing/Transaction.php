@@ -180,7 +180,7 @@ final class Transaction extends Span
                 ClientReportAggregator::getInstance()->add(DataCategory::span(), Reason::sampleRate(), 1);
             }
 
-            if ($this->spanRecorder === null || !$client instanceof Client || !$client->getOptions()->isSpotlightEnabled()) {
+            if ($this->spanRecorder === null || !$client->getOptions()->isSpotlightEnabled()) {
                 return null;
             }
         }
@@ -214,7 +214,9 @@ final class Transaction extends Span
         }
 
         if ($this->sampled !== true) {
-            $client->captureUnsampledEvent($event, null, $this->scope);
+            if ($client instanceof Client) {
+                $client->captureUnsampledEvent($event, null, $this->scope);
+            }
 
             return null;
         }

@@ -214,14 +214,16 @@ class Client implements ClientInterface
      */
     public function captureUnsampledEvent(Event $event, ?EventHint $hint = null, ?IsolationScope $scope = null): void
     {
-        if (!$this->options->isSpotlightEnabled() || !$this->transport instanceof HttpTransport) {
+        $transport = $this->transport;
+
+        if (!$this->options->isSpotlightEnabled() || !$transport instanceof HttpTransport) {
             return;
         }
 
         $event = $this->prepareEvent($event, $hint, $scope, false);
 
         if ($event !== null) {
-            $this->transport->sendToSpotlight($event);
+            $transport->sendToSpotlight($event);
         }
     }
 
