@@ -21,6 +21,11 @@ use Sentry\Spotlight\SpotlightClient;
 class HttpTransport implements TransportInterface
 {
     /**
+     * How long to skip Spotlight after a failure, so that a server that hangs doesn't hold up every event.
+     */
+    private const SPOTLIGHT_RETRY_DELAY_SECONDS = 2;
+
+    /**
      * @var Options
      */
     private $options;
@@ -44,6 +49,11 @@ class HttpTransport implements TransportInterface
      * @var RateLimiter The rate limiter
      */
     private $rateLimiter;
+
+    /**
+     * @var float|null When Spotlight can be tried again, or null if the last request to it worked
+     */
+    private $spotlightRetryAt;
 
     /**
      * @param Options                    $options           The options
@@ -223,6 +233,10 @@ class HttpTransport implements TransportInterface
             return;
         }
 
+        if ($this->spotlightRetryAt !== null && microtime(true) < $this->spotlightRetryAt) {
+            return;
+        }
+
         $eventDescription = \sprintf(
             '%s%s [%s]',
             $event->getLevel() !== null ? $event->getLevel() . ' ' : '',
@@ -232,30 +246,45 @@ class HttpTransport implements TransportInterface
 
         $this->logger->info(\sprintf('Sending %s to Spotlight.', $eventDescription), ['event' => $event]);
 
-        $request = new Request();
-        $request->setStringBody($this->payloadSerializer->serialize($event));
-
         try {
+            $request = new Request();
+            $request->setStringBody($this->payloadSerializer->serialize($event));
+
             $spotLightResponse = SpotlightClient::sendRequest(
                 $request,
                 $this->options->getSpotlightUrl()
             );
 
             if ($spotLightResponse->hasError()) {
-                $this->logger->info(
-                    \sprintf('Failed to send the event to Spotlight. Reason: "%s".', $spotLightResponse->getError()),
-                    ['event' => $event]
-                );
+                $this->handleSpotlightFailure($spotLightResponse->getError());
+            } else {
+                $this->spotlightRetryAt = null;
             }
         } catch (\Throwable $exception) {
             if (SentrySdk::isCancellation($exception)) {
                 throw $exception;
             }
 
-            $this->logger->info(
-                \sprintf('Failed to send the event to Spotlight. Reason: "%s".', $exception->getMessage()),
-                ['exception' => $exception, 'event' => $event]
-            );
+            $this->handleSpotlightFailure($exception->getMessage());
+        }
+    }
+
+    private function handleSpotlightFailure(string $reason): void
+    {
+        $isFirstFailure = $this->spotlightRetryAt === null;
+        $this->spotlightRetryAt = microtime(true) + self::SPOTLIGHT_RETRY_DELAY_SECONDS;
+
+        if (!$isFirstFailure) {
+            return;
+        }
+
+        $message = \sprintf('Failed to send the event to Spotlight. Reason: "%s".', $reason);
+
+        if ($this->options->getLogger() !== null) {
+            $this->logger->warning($message);
+        } else {
+            // Most apps don't set a logger, and without this they get no hint why Spotlight stays empty
+            error_log("[Sentry] $message");
         }
     }
 }

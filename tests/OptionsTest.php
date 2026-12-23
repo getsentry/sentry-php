@@ -1255,13 +1255,29 @@ final class OptionsTest extends TestCase
             ['', false, $defaultSpotlightUrl],
             ['true', true, $defaultSpotlightUrl],
             ['1', true, $defaultSpotlightUrl],
+            ['t', true, $defaultSpotlightUrl],
+            ['Y', true, $defaultSpotlightUrl],
+            [' true ', true, $defaultSpotlightUrl],
             ['false', false, $defaultSpotlightUrl],
             ['0', false, $defaultSpotlightUrl],
             ['null', false, $defaultSpotlightUrl],
             ['http://localhost:1234', true, 'http://localhost:1234/stream'],
             ['http://localhost:1234/ingest/abc', true, 'http://localhost:1234/ingest/abc'],
+            [' http://localhost:1234/ingest/abc ', true, 'http://localhost:1234/ingest/abc'],
             ['some invalid looking value', false, $defaultSpotlightUrl],
         ];
+    }
+
+    /**
+     * @backupGlobals enabled
+     */
+    public function testSpotlightOptionUsesUrlFromEnvironmentVariableOnlyWhenTrue(): void
+    {
+        $_SERVER['SENTRY_SPOTLIGHT'] = 'http://localhost:1234/ingest/abc';
+
+        $this->assertSame('http://localhost:1234/ingest/abc', (new Options(['spotlight' => true]))->getSpotlightUrl());
+        $this->assertSame('http://localhost:5678/stream', (new Options(['spotlight' => 'http://localhost:5678']))->getSpotlightUrl());
+        $this->assertFalse((new Options(['spotlight' => false]))->isSpotlightEnabled());
     }
 
     /**
