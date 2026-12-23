@@ -131,7 +131,7 @@ jobs:
         run: composer update --no-dev --no-progress --no-interaction --prefer-dist
 
       # Checks the SDK against https://develop.sentry.dev/sdk/foundations/client/integrations/spotlight/
-      - uses: getsentry/github-workflows/spotlight@e1588c31a2b6c6ae90bf33b14ffacb392aca5879 # https://github.com/getsentry/github-workflows/pull/194
+      - uses: getsentry/github-workflows/spotlight@802543b8f18bf78629f9cb430064bcd2bf47a74c # https://github.com/getsentry/github-workflows/pull/194
         with:
           working-directory: tests/spotlight
           command: php app.php
