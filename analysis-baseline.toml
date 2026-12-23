@@ -525,12 +525,6 @@ count = 1
 [[issues]]
 file = "src/Monolog/LogsHandler.php"
 code = "mixed-argument"
-message = 'Invalid argument type for argument #1 of `Sentry\Monolog\CompatibilityLogLevelTrait::getSentryLogLevelFromMonologLevel`: expected `int`, but found `mixed`.'
-count = 1
-
-[[issues]]
-file = "src/Monolog/LogsHandler.php"
-code = "mixed-argument"
 message = "Invalid argument type for argument #1 of `array_merge`: expected `array<string('sentry.origin'), string('auto.log.monolog')>`, but found `mixed`."
 count = 1
 

@@ -109,12 +109,6 @@ parameters:
 			path: src/Monolog/LogsHandler.php
 
 		-
-			message: '#^Parameter \#1 \$level of static method Sentry\\Monolog\\LogsHandler\:\:getSentryLogLevelFromMonologLevel\(\) expects int, mixed given\.$#'
-			identifier: argument.type
-			count: 1
-			path: src/Monolog/LogsHandler.php
-
-		-
 			message: '#^Parameter \#1 \.\.\.\$arrays of function array_merge expects array, mixed given\.$#'
 			identifier: argument.type
 			count: 1
