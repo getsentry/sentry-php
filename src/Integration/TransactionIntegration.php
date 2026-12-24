@@ -57,11 +57,12 @@ final class TransactionIntegration implements IntegrationInterface
             return $_SERVER['PATH_INFO'];
         }
 
-        if (!isset($_SERVER['REQUEST_URI']) || !\is_string($_SERVER['REQUEST_URI'])) {
+        $requestUri = $_SERVER['REQUEST_URI'] ?? null;
+        if (!\is_string($requestUri)) {
             return null;
         }
 
-        $path = explode('?', $_SERVER['REQUEST_URI'], 2)[0];
+        $path = explode('?', $requestUri, 2)[0];
 
         return $path !== '' ? $path : null;
     }
