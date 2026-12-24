@@ -259,8 +259,9 @@ class TransactionItem implements EnvelopeItemInterface
         if ($span->getEndTimestamp() !== null) {
             $result['end_timestamp'] = $span->getEndTimestamp();
         }
-        if ($span->getStatus() !== null) {
-            $result['status'] = $span->getStatus() === SpanStatus::ok() ? 'ok' : 'error';
+        $status = $span->getStatus();
+        if ($status !== null && $status !== SpanStatus::ok() && $status !== SpanStatus::cancelled()) {
+            $result['status'] = 'error';
         }
         if ($span->getParentSpanId() !== null) {
             $result['parent_span_id'] = (string) $span->getParentSpanId();

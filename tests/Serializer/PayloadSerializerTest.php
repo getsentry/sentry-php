@@ -139,6 +139,24 @@ final class PayloadSerializerTest extends TestCase
         $this->assertClientReports(['profile' => ['insufficient_data' => 1]]);
     }
 
+    public function testSerializeCancelledGenAiSpanAsOk(): void
+    {
+        $span = new Span();
+        $span->setOp('gen_ai.chat');
+        $span->setStatus(SpanStatus::cancelled());
+
+        $event = Event::createTransaction();
+        $event->setSpans([$span]);
+
+        $serializer = new PayloadSerializer(new Options([
+            'dsn' => 'http://public@example.com/sentry/1',
+        ]));
+
+        $items = json_decode(explode("\n", $serializer->serialize($event))[4], true);
+
+        $this->assertSame('ok', $items['items'][0]['status']);
+    }
+
     public static function serializeAsEnvelopeDataProvider(): iterable
     {
         ClockMock::withClockMock(1597790835);

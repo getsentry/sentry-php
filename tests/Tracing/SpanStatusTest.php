@@ -83,6 +83,11 @@ final class SpanStatusTest extends TestCase
             SpanStatus::unknownError(),
             'unknown_error',
         ];
+
+        yield [
+            SpanStatus::cancelled(),
+            'cancelled',
+        ];
     }
 
     /**
