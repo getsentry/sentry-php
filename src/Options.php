@@ -309,7 +309,10 @@ final class Options
      */
     public function shouldAttachStacktrace(): bool
     {
-        return $this->options['attach_stacktrace'];
+        /** @var bool $attachStacktrace */
+        $attachStacktrace = $this->options['attach_stacktrace'];
+
+        return $attachStacktrace;
     }
 
     /**

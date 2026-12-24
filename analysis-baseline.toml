@@ -777,12 +777,6 @@ count = 1
 [[issues]]
 file = "src/Options.php"
 code = "mixed-return-statement"
-message = 'Could not infer a precise return type for function `Sentry\Options::shouldAttachStacktrace`. Saw type `mixed`.'
-count = 1
-
-[[issues]]
-file = "src/Options.php"
-code = "mixed-return-statement"
 message = 'Could not infer a precise return type for function `Sentry\Options::shouldCaptureSilencedErrors`. Saw type `mixed`.'
 count = 1
 
