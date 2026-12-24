@@ -145,6 +145,15 @@ final class SpanStatus
     }
 
     /**
+     * Gets an instance of this enum representing the fact that the operation
+     * was cancelled.
+     */
+    public static function cancelled(): self
+    {
+        return self::getInstance('cancelled');
+    }
+
+    /**
      * Returns an instance of this enum according to the given HTTP status code.
      *
      * @param int $statusCode The HTTP status code
