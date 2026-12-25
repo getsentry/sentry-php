@@ -66,7 +66,7 @@ final class PropagationContext
         $context->parentSpanId = null;
         $context->parentSampled = null;
         $context->parentSamplingRate = null;
-        $context->sampleRand = round(Random::float(), 6);
+        $context->sampleRand = Random::sampleRand();
         $context->dynamicSamplingContext = null;
         $context->hasIncomingTrace = false;
 

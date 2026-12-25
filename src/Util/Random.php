@@ -22,6 +22,18 @@ final class Random
     }
 
     /**
+     * Returns a random sample rand in the range [$min, $max), cut off after 6 decimals.
+     */
+    public static function sampleRand(float $min = 0.0, float $max = 1.0): float
+    {
+        // Rounding to the nearest value could return $max, which is not sampled at a rate of $max
+        $sampleRand = floor(($min + self::float() * ($max - $min)) * 1e6) / 1e6;
+
+        // Cutting off decimals could return less than $min
+        return max($min, $sampleRand);
+    }
+
+    /**
      * Returns a random integer in the range [$min, $max].
      */
     public static function int(int $min, int $max): int
