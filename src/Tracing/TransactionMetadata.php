@@ -53,7 +53,7 @@ final class TransactionMetadata
         $this->dynamicSamplingContext = $dynamicSamplingContext;
         $this->source = $source ?? TransactionSource::custom();
         $this->parentSamplingRate = $parentSamplingRate;
-        $this->sampleRand = $sampleRand ?? round(Random::float(), 6);
+        $this->sampleRand = $sampleRand ?? Random::sampleRand();
     }
 
     /**
