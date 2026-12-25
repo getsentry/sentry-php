@@ -16,8 +16,6 @@ use Sentry\UserDataBag;
 /**
  * The scope holds data that should implicitly be sent with Sentry events. It
  * can hold context data, extra parameters, level overrides, fingerprints etc.
- *
- * @internal
  */
 abstract class MutableScope extends Scope
 {
