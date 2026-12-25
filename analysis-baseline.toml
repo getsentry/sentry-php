@@ -915,12 +915,6 @@ count = 2
 [[issues]]
 file = "src/UserDataBag.php"
 code = "mixed-argument"
-message = 'Invalid argument type for argument #1 of `Sentry\UserDataBag::setEmail`: expected `null|string`, but found `mixed`.'
-count = 1
-
-[[issues]]
-file = "src/UserDataBag.php"
-code = "mixed-argument"
 message = 'Invalid argument type for argument #1 of `Sentry\UserDataBag::setId`: expected `int|null|string`, but found `mixed`.'
 count = 1
 

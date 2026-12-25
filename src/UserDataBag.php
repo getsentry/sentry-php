@@ -93,6 +93,7 @@ final class UserDataBag
                     $instance->setIpAddress($value);
                     break;
                 case 'email':
+                    /** @var string|null $value */
                     $instance->setEmail($value);
                     break;
                 case 'username':
