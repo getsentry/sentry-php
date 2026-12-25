@@ -385,12 +385,6 @@ parameters:
 			path: src/Transport/HttpTransport.php
 
 		-
-			message: '#^Parameter \#1 \$email of method Sentry\\UserDataBag\:\:setEmail\(\) expects string\|null, mixed given\.$#'
-			identifier: argument.type
-			count: 1
-			path: src/UserDataBag.php
-
-		-
 			message: '#^Parameter \#1 \$id of method Sentry\\UserDataBag\:\:setId\(\) expects int\|string\|null, mixed given\.$#'
 			identifier: argument.type
 			count: 1
