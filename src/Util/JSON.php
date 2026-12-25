@@ -59,6 +59,7 @@ final class JSON
      */
     public static function decode(string $data)
     {
+        /** @var array<array-key, mixed>|scalar|null $decodedData */
         $decodedData = json_decode($data, true);
 
         if (json_last_error() !== \JSON_ERROR_NONE) {
