@@ -55,6 +55,7 @@ final class EventHint
         $exception = $hintData['exception'] ?? null;
         $mechanism = $hintData['mechanism'] ?? null;
         $stacktrace = $hintData['stacktrace'] ?? null;
+        /** @var array<string, mixed>|scalar|object|null $extra */
         $extra = $hintData['extra'] ?? [];
 
         if ($exception !== null && !$exception instanceof \Throwable) {
