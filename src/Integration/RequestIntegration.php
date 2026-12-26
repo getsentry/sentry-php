@@ -29,8 +29,6 @@ final class RequestIntegration implements IntegrationInterface
     private $requestFetcher;
 
     /**
-     * Constructor.
-     *
      * @param RequestFetcherInterface|null $requestFetcher PSR-7 request fetcher
      */
     public function __construct(?RequestFetcherInterface $requestFetcher = null)

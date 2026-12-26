@@ -37,8 +37,6 @@ final class OsContext
     private $machineType;
 
     /**
-     * Constructor.
-     *
      * @param string      $name          The name of the operating system
      * @param string|null $version       The version of the operating system
      * @param string|null $build         The internal build revision of the operating system

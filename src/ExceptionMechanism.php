@@ -33,8 +33,6 @@ final class ExceptionMechanism
     private $data;
 
     /**
-     * Class constructor.
-     *
      * @param string               $type    Unique identifier of this mechanism determining
      *                                      rendering and processing of the mechanism data
      * @param bool                 $handled Flag indicating whether the exception has been

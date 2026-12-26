@@ -107,8 +107,6 @@ class Span
     protected $origin;
 
     /**
-     * Constructor.
-     *
      * @param SpanContext|null $context The context to create the span with
      *
      * @internal

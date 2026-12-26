@@ -76,8 +76,6 @@ class Client implements ClientInterface
     private $sdkVersion;
 
     /**
-     * Constructor.
-     *
      * @param Options                                $options                  The client configuration
      * @param TransportInterface                     $transport                The transport
      * @param string|null                            $sdkIdentifier            The Sentry SDK identifier

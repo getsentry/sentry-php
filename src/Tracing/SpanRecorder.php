@@ -21,8 +21,6 @@ final class SpanRecorder
     private $spans = [];
 
     /**
-     * Constructor.
-     *
      * @param int $maxSpans The maximum number of spans to record before
      *                      detaching the recorder from the span
      */

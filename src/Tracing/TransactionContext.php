@@ -28,8 +28,6 @@ final class TransactionContext extends SpanContext
     private $metadata;
 
     /**
-     * Constructor.
-     *
      * @param string                   $name          The name of the transaction
      * @param bool|null                $parentSampled The parent's sampling decision
      * @param TransactionMetadata|null $metadata      The transaction metadata

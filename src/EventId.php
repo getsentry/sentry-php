@@ -19,8 +19,6 @@ final class EventId
     private $value;
 
     /**
-     * Class constructor.
-     *
      * @param string $value The ID
      */
     public function __construct(string $value)

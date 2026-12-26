@@ -160,8 +160,6 @@ final class ErrorHandler
     ];
 
     /**
-     * Constructor.
-     *
      * @throws \ReflectionException If hooking into the \Exception class to
      *                              make the `trace` property accessible fails
      */

@@ -41,9 +41,6 @@ final class SentrySdk
      */
     private static $cancellationDetector;
 
-    /**
-     * Constructor.
-     */
     private function __construct()
     {
     }

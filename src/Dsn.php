@@ -54,8 +54,6 @@ final class Dsn
     private $orgId;
 
     /**
-     * Class constructor.
-     *
      * @param string $scheme    The protocol to be used to access the resource
      * @param string $host      The host that holds the resource
      * @param int    $port      The port on which the resource is exposed

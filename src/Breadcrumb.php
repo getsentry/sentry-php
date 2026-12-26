@@ -104,8 +104,6 @@ final class Breadcrumb
     private $timestamp;
 
     /**
-     * Constructor.
-     *
      * @param string               $level     The error level of the breadcrumb
      * @param string               $type      The type of the breadcrumb
      * @param string               $category  The category of the breadcrumb

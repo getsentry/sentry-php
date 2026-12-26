@@ -27,8 +27,6 @@ final class RuntimeContext
     private $sapi;
 
     /**
-     * Constructor.
-     *
      * @param string      $name    The name of the runtime
      * @param string|null $version The version of the runtime
      * @param string|null $sapi    The SAPI name of the runtime

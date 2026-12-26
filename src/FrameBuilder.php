@@ -37,8 +37,6 @@ final class FrameBuilder
     private $representationSerializer;
 
     /**
-     * Constructor.
-     *
      * @param Options                           $options                  The SDK client options
      * @param RepresentationSerializerInterface $representationSerializer The representation serializer
      */

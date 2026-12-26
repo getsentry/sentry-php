@@ -44,8 +44,6 @@ final class Transaction extends Span
     protected $profiler;
 
     /**
-     * Span constructor.
-     *
      * @param TransactionContext $context The context to create the transaction with
      *
      * @internal
