@@ -430,7 +430,7 @@ final class ScopeTest extends TestCase
     public function testSetUserThrowsOnInvalidArgument(): void
     {
         $this->expectException(\TypeError::class);
-        $this->expectExceptionMessage('The $user argument must be either an array or an instance of the "Sentry\UserDataBag" class. Got: "string".');
+        $this->expectExceptionMessage('The $user argument must be either an array or an instance of the "' . UserDataBag::class . '" class. Got: "string".');
 
         $scope = new IsolationScope();
         $scope->setUser('foo');
@@ -908,7 +908,7 @@ final class ScopeTest extends TestCase
         ])));
         $this->assertSame([[
             'level' => 'debug',
-            'message' => 'The event processor must return null or an instance of the Sentry\Event class. The event will be discarded.',
+            'message' => 'The event processor must return null or an instance of the ' . Event::class . ' class. The event will be discarded.',
             'context' => [],
         ]], StubLogger::$logs);
     }

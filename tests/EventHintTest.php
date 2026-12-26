@@ -53,12 +53,12 @@ final class EventHintTest extends TestCase
 
         yield [
             ['mechanism' => 'foo'],
-            'The value of the "mechanism" field must be an instance of the "Sentry\\ExceptionMechanism" class. Got: "string".',
+            'The value of the "mechanism" field must be an instance of the "' . ExceptionMechanism::class . '" class. Got: "string".',
         ];
 
         yield [
             ['stacktrace' => 'foo'],
-            'The value of the "stacktrace" field must be an instance of the "Sentry\\Stacktrace" class. Got: "string".',
+            'The value of the "stacktrace" field must be an instance of the "' . Stacktrace::class . '" class. Got: "string".',
         ];
 
         yield [
