@@ -77,6 +77,7 @@ abstract class Scope
         }
 
         try {
+            /** @var array<array-key, array<array-key, mixed>|scalar|object|null>|scalar|object|null $context */
             $context = $callback();
         } catch (\Throwable $exception) {
             if (SentrySdk::isCancellation($exception)) {
