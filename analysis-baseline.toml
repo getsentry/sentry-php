@@ -151,12 +151,6 @@ message = "This condition (type `true`) will always evaluate to true."
 count = 1
 
 [[issues]]
-file = "src/EventHint.php"
-code = "redundant-type-comparison"
-message = "Redundant type assertion: `$extra` is already `array<string, mixed>`."
-count = 1
-
-[[issues]]
 file = "src/HttpClient/HttpClient.php"
 code = "deprecated-function"
 message = "Call to deprecated function: `curl_close`."
