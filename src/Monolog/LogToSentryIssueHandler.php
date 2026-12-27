@@ -60,9 +60,12 @@ class LogToSentryIssueHandler extends AbstractProcessingHandler
      */
     protected function doWrite($record): void
     {
+        /** @var string $message */
+        $message = $record['message'];
+
         $event = Event::createEvent();
         $event->setLevel(self::getSeverityFromLevel($record['level']));
-        $event->setMessage($record['message']);
+        $event->setMessage($message);
         $event->setLogger(\sprintf('monolog.%s', $record['channel']));
 
         $hint = new EventHint();

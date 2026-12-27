@@ -489,12 +489,6 @@ count = 1
 [[issues]]
 file = "src/Monolog/LogToSentryIssueHandler.php"
 code = "mixed-argument"
-message = 'Invalid argument type for argument #1 of `Sentry\Event::setMessage`: expected `string`, but found `mixed`.'
-count = 1
-
-[[issues]]
-file = "src/Monolog/LogToSentryIssueHandler.php"
-code = "mixed-argument"
 message = 'Invalid argument type for argument #1 of `Sentry\Monolog\CompatibilityProcessingHandlerTrait::getSeverityFromLevel`: expected `int`, but found `mixed`.'
 count = 1
 
