@@ -463,7 +463,10 @@ final class Options
      */
     public function getRelease(): ?string
     {
-        return $this->options['release'];
+        /** @var string|null $release */
+        $release = $this->options['release'];
+
+        return $release;
     }
 
     /**
