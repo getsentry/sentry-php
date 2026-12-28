@@ -6,6 +6,7 @@ namespace Sentry\Tracing;
 
 use Sentry\Attributes\AttributeBag;
 use Sentry\NoOpClient;
+use Sentry\Options;
 use Sentry\SentrySdk;
 use Sentry\State\IsolationScope;
 
@@ -70,6 +71,21 @@ class StreamedSpan
      * @var self|null The active span on the scope that this span replaced
      */
     private $previousSpan;
+
+    /**
+     * @var DynamicSamplingContext|null
+     */
+    protected $dynamicSamplingContext;
+
+    /**
+     * @var float|null
+     */
+    protected $sampleRate;
+
+    /**
+     * @var float|null
+     */
+    protected $sampleRand;
 
     /**
      * @param array<array-key, mixed> $attributes
@@ -239,6 +255,61 @@ class StreamedSpan
         $this->attributes->forget($key);
 
         return $this;
+    }
+
+    /**
+     * Stores sampling metadata for a service span so its DSC can be frozen lazily.
+     *
+     * @internal
+     *
+     * @return $this
+     */
+    public function setSamplingMetadata(?float $sampleRate, float $sampleRand, ?DynamicSamplingContext $dynamicSamplingContext = null): self
+    {
+        $this->sampleRate = $sampleRate;
+        $this->sampleRand = $sampleRand;
+        $this->dynamicSamplingContext = $dynamicSamplingContext;
+
+        return $this;
+    }
+
+    /**
+     * Returns the `sentry-trace` header value for this span.
+     *
+     * @internal
+     */
+    public function toTraceparent(?IsolationScope $scope = null): string
+    {
+        return \sprintf('%s-%s-1', (string) $this->traceId, (string) $this->spanId);
+    }
+
+    /**
+     * Gets (and lazily freezes) the dynamic sampling context of this span's segment.
+     *
+     * @internal
+     */
+    public function getDynamicSamplingContext(Options $options): ?DynamicSamplingContext
+    {
+        if ($this->segment !== null) {
+            return $this->segment->getDynamicSamplingContext($options);
+        }
+
+        if ($this->dynamicSamplingContext !== null) {
+            return $this->dynamicSamplingContext;
+        }
+
+        if ($this->sampleRand === null) {
+            return null;
+        }
+
+        $this->dynamicSamplingContext = DynamicSamplingContext::fromStreamedSpan(
+            $this,
+            $options,
+            $this->sampleRate,
+            $this->sampleRand
+        );
+
+        return $this->dynamicSamplingContext;
     }
 
     /**

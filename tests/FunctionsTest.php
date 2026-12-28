@@ -31,6 +31,7 @@ use Sentry\State\IsolationScope;
 use Sentry\State\Scope;
 use Sentry\Tests\TestUtil\ClockMock;
 use Sentry\Tracing\DynamicSamplingContext;
+use Sentry\Tracing\NoOpStreamedSpan;
 use Sentry\Tracing\PropagationContext;
 use Sentry\Tracing\Span;
 use Sentry\Tracing\SpanContext;
@@ -70,6 +71,7 @@ use function Sentry\popIsolationScope;
 use function Sentry\profiler;
 use function Sentry\pushIsolationScope;
 use function Sentry\startContext;
+use function Sentry\startNewTrace;
 use function Sentry\startSpan;
 use function Sentry\startTransaction;
 use function Sentry\trace;
@@ -1677,6 +1679,547 @@ final class FunctionsTest extends TestCase
     {
         yield 'tracing enabled' => [['traces_sample_rate' => 0.25], ['sample_rate' => '0.25']];
         yield 'tracing disabled' => [[], []];
+    }
+
+    public function testStartNewTraceDetachesTheActiveSpan(): void
+    {
+        StubTransport::$events = [];
+
+        SentrySdk::init(new Client(new Options([
+            'trace_lifecycle' => 'stream',
+            'traces_sample_rate' => 1.0,
+        ]), StubTransport::getInstance()));
+
+        $firstJob = startSpan('first job');
+
+        startNewTrace();
+
+        $this->assertNull(getCurrentSpan());
+
+        $secondJob = startSpan('second job');
+
+        $this->assertTrue($secondJob->isSegment());
+        $this->assertNotEquals($firstJob->getTraceId(), $secondJob->getTraceId());
+
+        // Ending the first span late must not affect the new trace
+        $firstJob->end();
+
+        $this->assertSame($secondJob, getCurrentSpan());
+        $this->assertSame($secondJob->toTraceparent(), getTraceparent());
+
+        $secondJob->end();
+
+        $this->assertNull(getCurrentSpan());
+        $this->assertCount(2, StubTransport::$events);
+    }
+
+    public function testContinueTraceDetachesTheActiveSpan(): void
+    {
+        SentrySdk::init(new Client(new Options([
+            'trace_lifecycle' => 'stream',
+            'traces_sample_rate' => 1.0,
+        ]), StubTransport::getInstance()));
+
+        $firstJob = startSpan('first job');
+
+        continueTrace('566e3688a61d4bc888951642d6f14a19-566e3688a61d4bc8-1', '');
+
+        $this->assertNull(getCurrentSpan());
+
+        $secondJob = startSpan('second job');
+
+        $this->assertTrue($secondJob->isSegment());
+        $this->assertSame('566e3688a61d4bc888951642d6f14a19', (string) $secondJob->getTraceId());
+        $this->assertSame('566e3688a61d4bc8', (string) $secondJob->getParentSpanId());
+
+        // Ending the first span late must not affect the continued trace
+        $firstJob->end();
+
+        $this->assertSame($secondJob, getCurrentSpan());
+    }
+
+    public function testStartNewTraceResetsPropagationContext(): void
+    {
+        StubTransport::$events = [];
+
+        init([
+            'dsn' => 'https://public@example.invalid/1',
+            'trace_lifecycle' => 'stream',
+            'traces_sample_rate' => 1.0,
+            'default_integrations' => false,
+            'transport' => StubTransport::getInstance(),
+        ]);
+
+        continueTrace(
+            '566e3688a61d4bc888951642d6f14a19-566e3688a61d4bc8-1',
+            'sentry-trace_id=566e3688a61d4bc888951642d6f14a19,sentry-public_key=upstream,sentry-sample_rate=0.5,sentry-sample_rand=0.25'
+        );
+
+        $before = SentrySdk::getIsolationScope()->getPropagationContext();
+        $first = startSpan('first');
+        $first->end();
+
+        startNewTrace();
+
+        $after = SentrySdk::getIsolationScope()->getPropagationContext();
+
+        $this->assertNotSame($before, $after);
+        $this->assertNotSame((string) $before->getTraceId(), (string) $after->getTraceId());
+        $this->assertFalse($before->getSpanId()->isEqualTo($after->getSpanId()));
+        $this->assertNull($after->getParentSpanId());
+        $this->assertNull($after->getParentSampled());
+        $this->assertNull($after->getParentSamplingRate());
+        $this->assertNull($after->getDynamicSamplingContext());
+        $this->assertFalse($after->hasIncomingTrace());
+
+        $second = startSpan('second');
+        $second->end();
+
+        $this->assertSame('566e3688a61d4bc888951642d6f14a19', (string) $first->getTraceId());
+        $this->assertSame((string) $after->getTraceId(), (string) $second->getTraceId());
+        $this->assertNull($second->getParentSpanId());
+    }
+
+    /**
+     * @backupGlobals enabled
+     */
+    public function testStartSpanInheritsStartupEnvironmentTrace(): void
+    {
+        StubTransport::$events = [];
+
+        $_SERVER['SENTRY_TRACE'] = '771a43a4192642f0b136d5159a501700-1234567890abcdef-1';
+        $_SERVER['SENTRY_BAGGAGE'] = 'sentry-trace_id=771a43a4192642f0b136d5159a501700,sentry-sample_rate=0.5,sentry-sample_rand=0.25';
+
+        init([
+            'dsn' => 'https://public@example.invalid/1',
+            'trace_lifecycle' => 'stream',
+            'traces_sample_rate' => 0.0,
+            'default_integrations' => false,
+            'transport' => StubTransport::getInstance(),
+        ]);
+
+        $span = startSpan('console:job');
+
+        $this->assertNotInstanceOf(NoOpStreamedSpan::class, $span);
+        $this->assertSame('771a43a4192642f0b136d5159a501700', (string) $span->getTraceId());
+        $this->assertSame('1234567890abcdef', (string) $span->getParentSpanId());
+        $this->assertSame(\sprintf('771a43a4192642f0b136d5159a501700-%s-1', (string) $span->getSpanId()), getTraceparent());
+        $this->assertSame('sentry-trace_id=771a43a4192642f0b136d5159a501700,sentry-sample_rate=0.5,sentry-sample_rand=0.25', getBaggage());
+
+        $span->end();
+
+        $this->assertCount(1, StubTransport::$events);
+        $this->assertSame([
+            'trace_id' => '771a43a4192642f0b136d5159a501700',
+            'sample_rate' => '0.5',
+            'sample_rand' => '0.25',
+        ], $this->getEnvelopeTraceHeader(StubTransport::$events[0]));
+    }
+
+    public function testStreamModeTraceHeadersForSampledSpanAndChild(): void
+    {
+        StubTransport::$events = [];
+
+        init([
+            'dsn' => 'https://public@o1.example.invalid/1',
+            'release' => '1.0.0',
+            'environment' => 'test',
+            'trace_lifecycle' => 'stream',
+            'traces_sample_rate' => 0.5,
+            'default_integrations' => false,
+            'transport' => StubTransport::getInstance(),
+        ]);
+
+        $propagationContext = SentrySdk::getIsolationScope()->getPropagationContext();
+        $propagationContext->setTraceId(new TraceId('566e3688a61d4bc888951642d6f14a19'));
+        $propagationContext->setSpanId(new SpanId('1111111111111111'));
+        $propagationContext->setSampleRand(0.25);
+
+        $segment = startSpan('GET /users');
+
+        $expectedBaggage = 'sentry-trace_id=566e3688a61d4bc888951642d6f14a19,sentry-sample_rate=0.5,sentry-transaction=GET%20%2Fusers,sentry-public_key=public,sentry-org_id=1,sentry-release=1.0.0,sentry-environment=test,sentry-sampled=true,sentry-sample_rand=0.25';
+
+        $this->assertSame(\sprintf('566e3688a61d4bc888951642d6f14a19-%s-1', (string) $segment->getSpanId()), getTraceparent());
+        $this->assertSame($expectedBaggage, getBaggage());
+
+        $child = startSpan('SELECT 1');
+
+        $this->assertSame(\sprintf('566e3688a61d4bc888951642d6f14a19-%s-1', (string) $child->getSpanId()), getTraceparent());
+        $this->assertSame($expectedBaggage, getBaggage());
+
+        $child->end();
+        $this->assertSame(\sprintf('566e3688a61d4bc888951642d6f14a19-%s-1', (string) $segment->getSpanId()), getTraceparent());
+
+        $segment->end();
+        $this->assertSame('566e3688a61d4bc888951642d6f14a19-1111111111111111', getTraceparent());
+    }
+
+    public function testStreamModeFreezesDynamicSamplingContextOnFirstBaggageOrFlush(): void
+    {
+        StubTransport::$events = [];
+
+        init([
+            'dsn' => 'https://public@example.invalid/1',
+            'release' => '1.0.0',
+            'environment' => 'test',
+            'trace_lifecycle' => 'stream',
+            'traces_sample_rate' => 1.0,
+            'default_integrations' => false,
+            'transport' => StubTransport::getInstance(),
+        ]);
+
+        $propagationContext = SentrySdk::getIsolationScope()->getPropagationContext();
+        $propagationContext->setTraceId(new TraceId('566e3688a61d4bc888951642d6f14a19'));
+        $propagationContext->setSampleRand(0.1);
+
+        $segment = startSpan('/users/42', ['sentry.segment.name.source' => 'url']);
+
+        // Updating name and source before first getBaggage() or flush is included
+        $segment->setName('GET /users/{id}')->setAttribute('sentry.segment.name.source', 'route');
+
+        $expectedEntries = [
+            'trace_id' => '566e3688a61d4bc888951642d6f14a19',
+            'sample_rate' => '1',
+            'transaction' => 'GET /users/{id}',
+            'public_key' => 'public',
+            'release' => '1.0.0',
+            'environment' => 'test',
+            'sampled' => 'true',
+            'sample_rand' => '0.1',
+        ];
+
+        $this->assertSame($expectedEntries, DynamicSamplingContext::fromHeader(getBaggage())->getEntries());
+
+        // Subsequent renames do not alter the already-frozen DSC in headers or envelopes
+        $segment->setName('GET /changed-after-freeze');
+        $this->assertSame($expectedEntries, DynamicSamplingContext::fromHeader(getBaggage())->getEntries());
+
+        $segment->end();
+
+        $this->assertCount(1, StubTransport::$events);
+        $this->assertSame($expectedEntries, $this->getEnvelopeTraceHeader(StubTransport::$events[0]));
+    }
+
+    /**
+     * @dataProvider streamModeContinueTraceWithUpstreamDscDataProvider
+     *
+     * @param array<string, mixed>  $options
+     * @param array<string, string> $expectedDscEntries
+     */
+    public function testStreamModeContinueTraceWithUpstreamDynamicSamplingContext(
+        string $sentryTrace,
+        string $baggage,
+        array $options,
+        bool $expectedSampled,
+        array $expectedDscEntries
+    ): void {
+        StubTransport::$events = [];
+
+        init($options + [
+            'dsn' => 'https://public@example.invalid/1',
+            'release' => '1.0.0',
+            'environment' => 'test',
+            'trace_lifecycle' => 'stream',
+            'default_integrations' => false,
+            'transport' => StubTransport::getInstance(),
+        ]);
+
+        continueTrace($sentryTrace, $baggage);
+
+        $propagationContext = SentrySdk::getIsolationScope()->getPropagationContext();
+        $upstreamDscSnapshot = $propagationContext->getDynamicSamplingContext()->getEntries();
+
+        $span = startSpan('GET /downstream');
+
+        if ($expectedSampled) {
+            $this->assertNotInstanceOf(NoOpStreamedSpan::class, $span);
+            $this->assertSame(\sprintf('566e3688a61d4bc888951642d6f14a19-%s-1', (string) $span->getSpanId()), getTraceparent());
+        } else {
+            $this->assertInstanceOf(NoOpStreamedSpan::class, $span);
+            $this->assertSame(
+                \sprintf('566e3688a61d4bc888951642d6f14a19-%s-0', (string) $propagationContext->getSpanId()),
+                getTraceparent()
+            );
+        }
+
+        $this->assertSame($expectedDscEntries, DynamicSamplingContext::fromHeader(getBaggage())->getEntries());
+        // Updating sample_rate for the span must not mutate the propagation context's upstream DSC
+        $this->assertSame($upstreamDscSnapshot, $propagationContext->getDynamicSamplingContext()->getEntries());
+
+        $span->end();
+
+        if ($expectedSampled) {
+            $this->assertCount(1, StubTransport::$events);
+            $this->assertSame($expectedDscEntries, $this->getEnvelopeTraceHeader(StubTransport::$events[0]));
+        } else {
+            $this->assertCount(0, StubTransport::$events);
+        }
+    }
+
+    public static function streamModeContinueTraceWithUpstreamDscDataProvider(): iterable
+    {
+        $upstreamBaggage = 'foo=bar,sentry-trace_id=566e3688a61d4bc888951642d6f14a19,sentry-public_key=upstream,sentry-sample_rate=0.5,sentry-sample_rand=0.1';
+
+        yield 'inherited positive decision keeps upstream sample_rate' => [
+            '566e3688a61d4bc888951642d6f14a19-566e3688a61d4bc8-1',
+            $upstreamBaggage,
+            ['traces_sample_rate' => 0.2],
+            true,
+            [
+                'trace_id' => '566e3688a61d4bc888951642d6f14a19',
+                'public_key' => 'upstream',
+                'sample_rate' => '0.5',
+                'sample_rand' => '0.1',
+            ],
+        ];
+
+        yield 'inherited negative decision keeps upstream sample_rate' => [
+            '566e3688a61d4bc888951642d6f14a19-566e3688a61d4bc8-0',
+            $upstreamBaggage,
+            ['traces_sample_rate' => 1.0],
+            false,
+            [
+                'trace_id' => '566e3688a61d4bc888951642d6f14a19',
+                'public_key' => 'upstream',
+                'sample_rate' => '0.5',
+                'sample_rand' => '0.1',
+            ],
+        ];
+
+        yield 'traces_sampler updates sample_rate when sampled' => [
+            '566e3688a61d4bc888951642d6f14a19-566e3688a61d4bc8-0',
+            $upstreamBaggage,
+            ['traces_sampler' => static function (): float {
+                return 0.75;
+            }],
+            true,
+            [
+                'trace_id' => '566e3688a61d4bc888951642d6f14a19',
+                'public_key' => 'upstream',
+                'sample_rate' => '0.75',
+                'sample_rand' => '0.1',
+            ],
+        ];
+
+        yield 'traces_sampler updates sample_rate when unsampled' => [
+            '566e3688a61d4bc888951642d6f14a19-566e3688a61d4bc8-1',
+            $upstreamBaggage,
+            ['traces_sampler' => static function (): float {
+                return 0.0;
+            }],
+            false,
+            [
+                'trace_id' => '566e3688a61d4bc888951642d6f14a19',
+                'public_key' => 'upstream',
+                'sample_rate' => '0',
+                'sample_rand' => '0.1',
+            ],
+        ];
+
+        yield 'deferred decision updates sample_rate to traces_sample_rate' => [
+            '566e3688a61d4bc888951642d6f14a19-566e3688a61d4bc8',
+            $upstreamBaggage,
+            ['traces_sample_rate' => 0.25],
+            true,
+            [
+                'trace_id' => '566e3688a61d4bc888951642d6f14a19',
+                'public_key' => 'upstream',
+                'sample_rate' => '0.25',
+                'sample_rand' => '0.1',
+            ],
+        ];
+    }
+
+    /**
+     * @dataProvider continueTraceWithoutSentryBaggageDataProvider
+     *
+     * @param array<string, mixed> $options
+     */
+    public function testStreamModeContinueTraceWithoutSentryBaggageCreatesLocalDynamicSamplingContext(
+        string $sentryTrace,
+        string $baggage,
+        array $options,
+        bool $expectedSampled,
+        string $expectedSampleRate
+    ): void {
+        StubTransport::$events = [];
+
+        init($options + [
+            'dsn' => 'https://public@example.invalid/1',
+            'release' => '1.0.0',
+            'environment' => 'test',
+            'trace_lifecycle' => 'stream',
+            'default_integrations' => false,
+            'transport' => StubTransport::getInstance(),
+        ]);
+
+        continueTrace($sentryTrace, $baggage);
+
+        $propagationContext = SentrySdk::getIsolationScope()->getPropagationContext();
+        $propagationContext->setSampleRand(0.1);
+
+        $span = startSpan('GET /initial');
+        $span->setName('GET /named-after-start');
+
+        $expectedEntries = [
+            'trace_id' => '566e3688a61d4bc888951642d6f14a19',
+            'sample_rate' => $expectedSampleRate,
+        ] + ($expectedSampled ? ['transaction' => 'GET /named-after-start'] : []) + [
+            'public_key' => 'public',
+            'release' => '1.0.0',
+            'environment' => 'test',
+            'sampled' => $expectedSampled ? 'true' : 'false',
+            'sample_rand' => '0.1',
+        ];
+
+        if ($expectedSampled) {
+            $this->assertNotInstanceOf(NoOpStreamedSpan::class, $span);
+            $this->assertSame(\sprintf('566e3688a61d4bc888951642d6f14a19-%s-1', (string) $span->getSpanId()), getTraceparent());
+        } else {
+            $this->assertInstanceOf(NoOpStreamedSpan::class, $span);
+            $this->assertSame(
+                \sprintf('566e3688a61d4bc888951642d6f14a19-%s-0', (string) $propagationContext->getSpanId()),
+                getTraceparent()
+            );
+        }
+
+        $this->assertSame($expectedEntries, DynamicSamplingContext::fromHeader(getBaggage())->getEntries());
+
+        // The first outgoing baggage froze the DSC
+        $span->setName('GET /named-after-baggage');
+        $span->end();
+
+        if ($expectedSampled) {
+            $this->assertCount(1, StubTransport::$events);
+            $this->assertSame($expectedEntries, $this->getEnvelopeTraceHeader(StubTransport::$events[0]));
+        } else {
+            $this->assertCount(0, StubTransport::$events);
+        }
+    }
+
+    public function testStreamModeTraceHeadersForUnsampledNoOpSpanAndChild(): void
+    {
+        init([
+            'dsn' => 'https://public@example.invalid/1',
+            'release' => '1.0.0',
+            'environment' => 'test',
+            'trace_lifecycle' => 'stream',
+            'traces_sample_rate' => 0.25,
+            'default_integrations' => false,
+            'transport' => StubTransport::getInstance(),
+        ]);
+
+        $propagationContext = SentrySdk::getIsolationScope()->getPropagationContext();
+        $propagationContext->setTraceId(new TraceId('566e3688a61d4bc888951642d6f14a19'));
+        $propagationContext->setSpanId(new SpanId('1111111111111111'));
+        $propagationContext->setSampleRand(0.8);
+
+        $segment = startSpan('GET /health');
+        $child = startSpan('SELECT 1');
+
+        $this->assertInstanceOf(NoOpStreamedSpan::class, $segment);
+        $this->assertInstanceOf(NoOpStreamedSpan::class, $child);
+
+        $expectedTraceparent = '566e3688a61d4bc888951642d6f14a19-1111111111111111-0';
+        $expectedEntries = [
+            'trace_id' => '566e3688a61d4bc888951642d6f14a19',
+            'sample_rate' => '0.25',
+            'public_key' => 'public',
+            'release' => '1.0.0',
+            'environment' => 'test',
+            'sampled' => 'false',
+            'sample_rand' => '0.8',
+        ];
+
+        $this->assertSame($expectedTraceparent, getTraceparent());
+        $this->assertSame($expectedEntries, DynamicSamplingContext::fromHeader(getBaggage())->getEntries());
+
+        $child->end();
+        $this->assertSame($expectedTraceparent, getTraceparent());
+        $this->assertSame($expectedEntries, DynamicSamplingContext::fromHeader(getBaggage())->getEntries());
+
+        $segment->end();
+        $this->assertSame('566e3688a61d4bc888951642d6f14a19-1111111111111111', getTraceparent());
+    }
+
+    public function testStreamModeTraceHeadersIgnoreLegacySpanAndRespectExternalPropagationContext(): void
+    {
+        init([
+            'dsn' => 'https://public@example.invalid/1',
+            'trace_lifecycle' => 'stream',
+            'traces_sample_rate' => 1.0,
+            'default_integrations' => false,
+            'transport' => StubTransport::getInstance(),
+        ]);
+
+        $scope = SentrySdk::getIsolationScope();
+        $propagationContext = $scope->getPropagationContext();
+        $propagationContext->setTraceId(new TraceId('566e3688a61d4bc888951642d6f14a19'));
+        $propagationContext->setSpanId(new SpanId('1111111111111111'));
+        $propagationContext->setSampleRand(0.25);
+
+        $legacyTransaction = new Transaction(
+            TransactionContext::make()
+                ->setName('legacy')
+                ->setTraceId(new TraceId('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'))
+                ->setSampled(false),
+            $scope
+        );
+        $scope->setSpan($legacyTransaction);
+
+        // Without an active streamed span, legacy span is ignored in favor of PropagationContext
+        $this->assertSame('566e3688a61d4bc888951642d6f14a19-1111111111111111', getTraceparent());
+        $this->assertSame('566e3688a61d4bc888951642d6f14a19', DynamicSamplingContext::fromHeader(getBaggage())->get('trace_id'));
+
+        // External propagation context still suppresses headers even when a legacy span is on the scope
+        Scope::registerExternalPropagationContext(static function (): array {
+            return [
+                'trace_id' => '771a43a4192642f0b136d5159a501700',
+                'span_id' => '1234567890abcdef',
+            ];
+        });
+
+        try {
+            $this->assertSame('', getTraceparent());
+            $this->assertSame('', getBaggage());
+
+            // An active streamed span takes precedence over the legacy span
+            $span = startSpan('GET /streamed');
+            $this->assertSame(\sprintf('566e3688a61d4bc888951642d6f14a19-%s-1', (string) $span->getSpanId()), getTraceparent());
+            $this->assertSame('566e3688a61d4bc888951642d6f14a19', DynamicSamplingContext::fromHeader(getBaggage())->get('trace_id'));
+            $span->end();
+        } finally {
+            Scope::clearExternalPropagationContext();
+        }
+    }
+
+    public function testStreamModeTraceHeadersUseTheGivenScope(): void
+    {
+        SentrySdk::init(new Client(new Options([
+            'trace_lifecycle' => 'stream',
+            'traces_sample_rate' => 1.0,
+            'release' => 'current-release',
+        ]), StubTransport::getInstance()));
+
+        $currentSpan = startSpan('current');
+
+        $otherScope = new IsolationScope();
+        $otherScope->setClient(new Client(new Options([
+            'trace_lifecycle' => 'stream',
+            'traces_sample_rate' => 1.0,
+            'release' => 'other-release',
+        ]), StubTransport::getInstance()));
+
+        $otherSpan = withIsolationScope(static function () {
+            return startSpan('other');
+        }, $otherScope);
+
+        $this->assertSame($otherSpan->toTraceparent(), getTraceparent($otherScope));
+        $this->assertStringContainsString('sentry-release=other-release', getBaggage($otherScope));
+        $this->assertStringContainsString('sentry-transaction=other', getBaggage($otherScope));
+
+        $otherSpan->end();
+        $currentSpan->end();
     }
 
     /**

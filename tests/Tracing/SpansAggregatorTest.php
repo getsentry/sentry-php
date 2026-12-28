@@ -10,7 +10,9 @@ use Sentry\ClientInterface;
 use Sentry\Event;
 use Sentry\Options;
 use Sentry\SentrySdk;
+use Sentry\Serializer\PayloadSerializer;
 use Sentry\Tests\StubTransport;
+use Sentry\Tracing\DynamicSamplingContext;
 use Sentry\Tracing\SpanId;
 use Sentry\Tracing\SpansAggregator;
 use Sentry\Tracing\StreamedSpan;
@@ -271,6 +273,68 @@ final class SpansAggregatorTest extends TestCase
         $this->assertSame($resolverChild->getSpanId(), $sentSpans[0]->getSpanId());
         $this->assertSame($child->getSpanId(), $sentSpans[1]->getSpanId());
         $this->assertSame('42', $sentSpans[1]->getAttributes()->toSimpleArray()['user.id']);
+    }
+
+    public function testEarlyAndLateFlushesCarryFrozenSegmentDynamicSamplingContext(): void
+    {
+        $options = new Options([
+            'dsn' => 'http://public@o1.example.com/1',
+            'release' => '1.0.0',
+            'environment' => 'test',
+            'span_flush_threshold' => 2,
+        ]);
+        $client = new Client($options, StubTransport::getInstance());
+
+        $traceId = new TraceId('566e3688a61d4bc888951642d6f14a19');
+        $segment = (new StreamedSpan('/users/1', $traceId, ['sentry.segment.name.source' => 'url']))
+            ->setSamplingMetadata(0.5, 0.25);
+
+        $child1 = $this->createChild($segment);
+        $this->aggregator->add($child1, $client);
+        $this->assertCount(0, StubTransport::$events);
+
+        // Updating the segment name before the first flush is reflected in the frozen DSC
+        $segment->setName('GET /users/{id}')->setAttribute('sentry.segment.name.source', 'route');
+
+        $child2 = $this->createChild($segment);
+        $this->aggregator->add($child2, $client);
+        $this->assertCount(1, StubTransport::$events);
+
+        // Renaming after the first flush must not mutate the already-frozen DSC
+        $segment->setName('GET /renamed-after-flush');
+        $segment->end();
+        $this->aggregator->add($segment, $client);
+        $this->assertCount(2, StubTransport::$events);
+
+        // A child that finishes after its segment also receives the exact same frozen DSC
+        $lateChild = $this->createChild($segment);
+        $this->aggregator->add($lateChild, $client);
+        $this->aggregator->flush();
+        $this->assertCount(3, StubTransport::$events);
+
+        $expectedTraceHeader = [
+            'trace_id' => '566e3688a61d4bc888951642d6f14a19',
+            'sample_rate' => '0.5',
+            'transaction' => 'GET /users/{id}',
+            'public_key' => 'public',
+            'org_id' => '1',
+            'release' => '1.0.0',
+            'environment' => 'test',
+            'sampled' => 'true',
+            'sample_rand' => '0.25',
+        ];
+
+        $serializer = new PayloadSerializer($options);
+        foreach (StubTransport::$events as $event) {
+            $dsc = $event->getSdkMetadata('dynamic_sampling_context');
+            $this->assertInstanceOf(DynamicSamplingContext::class, $dsc);
+            $this->assertTrue($dsc->isFrozen());
+            $this->assertSame($expectedTraceHeader, $dsc->getEntries());
+
+            $envelope = $serializer->serialize($event);
+            $header = json_decode(explode("\n", $envelope, 2)[0], true);
+            $this->assertSame($expectedTraceHeader, $header['trace']);
+        }
     }
 
     private function createSegment(): StreamedSpan

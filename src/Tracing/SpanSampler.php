@@ -66,8 +66,9 @@ final class SpanSampler
 
         if ($parentSpan instanceof NoOpStreamedSpan) {
             ClientReportAggregator::getInstance()->add(DataCategory::span(), Reason::sampleRate(), 1, $client);
+            $segment = $parentSpan->getSegment();
 
-            return new NoOpStreamedSpan($active ? $scope : null);
+            return new NoOpStreamedSpan($active ? $scope : null, $segment instanceof NoOpStreamedSpan ? $segment : $parentSpan);
         }
 
         if ($parentSpan !== null) {
@@ -84,14 +85,27 @@ final class SpanSampler
         }
 
         $propagationContext = $scope->getPropagationContext();
+        [$sampled, $sampleRate, $sampleRand, $keepIncomingSampleRate] = self::sample($options, $name, $attributes, $propagationContext);
 
-        if (!self::sample($options, $name, $attributes, $propagationContext)) {
-            ClientReportAggregator::getInstance()->add(DataCategory::span(), Reason::sampleRate(), 1, $client);
+        $upstreamDsc = $propagationContext->getDynamicSamplingContext();
+        $dynamicSamplingContext = null;
 
-            return new NoOpStreamedSpan($active ? $scope : null);
+        if ($upstreamDsc !== null) {
+            $dynamicSamplingContext = clone $upstreamDsc;
+
+            if ($sampleRate !== null && !$keepIncomingSampleRate) {
+                $dynamicSamplingContext->set('sample_rate', (string) $sampleRate, true);
+            }
         }
 
-        return new StreamedSpan(
+        if (!$sampled) {
+            ClientReportAggregator::getInstance()->add(DataCategory::span(), Reason::sampleRate(), 1, $client);
+
+            return (new NoOpStreamedSpan($active ? $scope : null, null, $propagationContext))
+                ->setSamplingMetadata($sampleRate, $sampleRand, $dynamicSamplingContext);
+        }
+
+        return (new StreamedSpan(
             $name,
             $propagationContext->getTraceId(),
             $attributes,
@@ -100,22 +114,25 @@ final class SpanSampler
             $startTimestamp,
             $scope,
             $active
-        );
+        ))->setSamplingMetadata($sampleRate, $sampleRand, $dynamicSamplingContext);
     }
 
     /**
      * @param array<string, mixed> $attributes
+     *
+     * @return array{bool, float|null, float, bool}
      */
     private static function sample(
         Options $options,
         string $name,
         array $attributes,
         PropagationContext $propagationContext
-    ): bool {
+    ): array {
         $logger = $options->getLoggerOrNullLogger();
         $traceId = (string) $propagationContext->getTraceId();
         $sampleRand = $propagationContext->getSampleRand() ?? 0.0;
         $tracesSampler = $options->getTracesSampler();
+        $keepIncomingSampleRate = false;
 
         if ($tracesSampler !== null) {
             $samplingContext = self::createSamplingContext($name, $attributes, $propagationContext, $sampleRand);
@@ -135,6 +152,7 @@ final class SpanSampler
         } elseif ($propagationContext->getParentSampled() !== null) {
             $sampleRate = $propagationContext->getParentSampled() ? 1.0 : 0.0;
             $sampleSource = 'parent:sampling_decision';
+            $keepIncomingSampleRate = true;
         } else {
             $sampleRate = $options->getTracesSampleRate() ?? 0.0;
             $sampleSource = 'config:traces_sample_rate';
@@ -143,18 +161,18 @@ final class SpanSampler
         if (!TransactionSampler::isValidSampleRate($sampleRate)) {
             $logger->warning(\sprintf('Span [%s] was started but not sampled because sample rate (decided by %s) is invalid.', $traceId, $sampleSource));
 
-            return false;
+            return [false, null, $sampleRand, false];
         }
 
         if ($sampleRate < 1 && $sampleRand >= $sampleRate) {
             $logger->info(\sprintf('Span [%s] was started but not sampled, decided by %s.', $traceId, $sampleSource));
 
-            return false;
+            return [false, $sampleRate, $sampleRand, $keepIncomingSampleRate];
         }
 
         $logger->info(\sprintf('Span [%s] was started and sampled, decided by %s.', $traceId, $sampleSource));
 
-        return true;
+        return [true, $sampleRate, $sampleRand, $keepIncomingSampleRate];
     }
 
     /**

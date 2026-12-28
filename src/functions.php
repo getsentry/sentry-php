@@ -16,6 +16,7 @@ use Sentry\State\BreadcrumbRecorder;
 use Sentry\State\EventRecorder;
 use Sentry\State\GlobalScope;
 use Sentry\State\IsolationScope;
+use Sentry\State\Scope;
 use Sentry\Tracing\PropagationContext;
 use Sentry\Tracing\SpanContext;
 use Sentry\Tracing\SpanSampler;
@@ -505,6 +506,21 @@ function getTraceparent(?IsolationScope $scope = null): string
     $client = SentrySdk::getClient($scope);
     $options = $client->getOptions();
 
+    if ($options->getTraceLifecycle() === 'stream') {
+        if ($options->isTracingEnabled()) {
+            $span = $scope->getStreamedSpan();
+            if ($span !== null) {
+                return $span->toTraceparent($scope);
+            }
+        }
+
+        if (Scope::getExternalPropagationContext() !== null) {
+            return '';
+        }
+
+        return $scope->getPropagationContext()->toTraceparent();
+    }
+
     if ($options->isTracingEnabled()) {
         $span = $scope->getSpan();
         if ($span !== null) {
@@ -531,6 +547,24 @@ function getBaggage(?IsolationScope $scope = null): string
     $client = SentrySdk::getClient($scope);
     $options = $client->getOptions();
 
+    if ($options->getTraceLifecycle() === 'stream') {
+        if ($options->isTracingEnabled()) {
+            $span = $scope->getStreamedSpan();
+            if ($span !== null) {
+                $dynamicSamplingContext = $span->getDynamicSamplingContext($options);
+                if ($dynamicSamplingContext !== null) {
+                    return (string) $dynamicSamplingContext;
+                }
+            }
+        }
+
+        if (Scope::getExternalPropagationContext() !== null) {
+            return '';
+        }
+
+        return $scope->getPropagationContext()->toBaggage($scope);
+    }
+
     if ($options->isTracingEnabled()) {
         $span = $scope->getSpan();
         if ($span !== null) {
@@ -546,10 +580,23 @@ function getBaggage(?IsolationScope $scope = null): string
 }
 
 /**
+ * Starts a new trace by resetting the propagation context of the current
+ * isolation scope. A streamed span that is still active is no longer the parent
+ * of new spans, but it is still sent when it ends.
+ */
+function startNewTrace(): void
+{
+    SentrySdk::getIsolationScope()
+        ->setPropagationContext(PropagationContext::fromDefaults())
+        ->setStreamedSpan(null);
+}
+
+/**
  * Continue a trace based on HTTP header values.
  * If the SDK is configured with enabled tracing,
  * this function returns a populated TransactionContext.
  * In any other cases, it populates the propagation context on the scope.
+ * A streamed span that is still active is no longer the parent of new spans.
  */
 function continueTrace(string $sentryTrace, string $baggage): TransactionContext
 {
@@ -580,7 +627,9 @@ function continueTrace(string $sentryTrace, string $baggage): TransactionContext
         $propagationContext->markAsIncomingTrace();
     }
 
-    SentrySdk::getIsolationScope()->setPropagationContext($propagationContext);
+    SentrySdk::getIsolationScope()
+        ->setPropagationContext($propagationContext)
+        ->setStreamedSpan(null);
 
     return $transactionContext;
 }

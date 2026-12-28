@@ -25,7 +25,7 @@ final class SpansAggregator
     private const MAX_SPANS_PER_ENVELOPE = 1000;
 
     /**
-     * @var array<string, array{client: ClientInterface, attributes: array<string, Attribute>, spans: StreamedSpan[]}>
+     * @var array<string, array{client: ClientInterface, segment: StreamedSpan, attributes: array<string, Attribute>, spans: StreamedSpan[]}>
      */
     private $buffers = [];
 
@@ -35,6 +35,8 @@ final class SpansAggregator
      */
     public function add(StreamedSpan $span, ClientInterface $client, ?IsolationScope $isolationScope = null): void
     {
+        $segment = $span->getSegment();
+
         // Work on a copy, so that changes made after the span ended are not sent
         $span = clone $span;
         $this->applySegmentAttributes($span);
@@ -46,6 +48,7 @@ final class SpansAggregator
         if (!isset($this->buffers[$key])) {
             $this->buffers[$key] = [
                 'client' => $client,
+                'segment' => $segment,
                 'attributes' => $this->getClientAttributes($client),
                 'spans' => [],
             ];
@@ -55,10 +58,10 @@ final class SpansAggregator
         $this->setMissingAttributes($span, $this->buffers[$key]['attributes']);
 
         if ($span->isSegment() || \count($this->buffers[$key]['spans']) >= $client->getOptions()->getSpanFlushThreshold()) {
-            $spans = $this->buffers[$key]['spans'];
+            $buffer = $this->buffers[$key];
             unset($this->buffers[$key]);
 
-            $this->capture($spans, $client, $isolationScope);
+            $this->capture($buffer['spans'], $buffer['segment'], $client, $isolationScope);
         }
     }
 
@@ -68,7 +71,7 @@ final class SpansAggregator
         $this->buffers = [];
 
         foreach ($buffers as $buffer) {
-            $this->capture($buffer['spans'], $buffer['client'], $isolationScope);
+            $this->capture($buffer['spans'], $buffer['segment'], $buffer['client'], $isolationScope);
         }
     }
 
@@ -147,10 +150,18 @@ final class SpansAggregator
     /**
      * @param StreamedSpan[] $spans
      */
-    private function capture(array $spans, ClientInterface $client, ?IsolationScope $isolationScope = null): void
+    private function capture(array $spans, StreamedSpan $segment, ClientInterface $client, ?IsolationScope $isolationScope = null): void
     {
+        $dynamicSamplingContext = $segment->getDynamicSamplingContext($client->getOptions());
+
         foreach (array_chunk($spans, self::MAX_SPANS_PER_ENVELOPE) as $chunk) {
-            $client->captureEvent(Event::createSpans()->setStreamedSpans($chunk), null, $isolationScope);
+            $event = Event::createSpans()->setStreamedSpans($chunk);
+
+            if ($dynamicSamplingContext !== null) {
+                $event->setSdkMetadata('dynamic_sampling_context', $dynamicSamplingContext);
+            }
+
+            $client->captureEvent($event, null, $isolationScope);
         }
     }
 }

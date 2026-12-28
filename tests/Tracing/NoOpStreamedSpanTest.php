@@ -7,6 +7,8 @@ namespace Sentry\Tests\Tracing;
 use PHPUnit\Framework\TestCase;
 use Sentry\State\IsolationScope;
 use Sentry\Tracing\NoOpStreamedSpan;
+use Sentry\Tracing\PropagationContext;
+use Sentry\Tracing\SpanId;
 use Sentry\Tracing\StreamedSpan;
 use Sentry\Tracing\StreamedSpanStatus;
 use Sentry\Tracing\TraceId;
@@ -38,6 +40,25 @@ final class NoOpStreamedSpanTest extends TestCase
         $this->assertSame('00000000000000000000000000000000', (string) $span->getTraceId());
         $this->assertSame('0000000000000000', (string) $span->getSpanId());
         $this->assertNull($span->getParentSpanId());
+    }
+
+    public function testToTraceparentUsesPropagationContextInsteadOfPlaceholderIds(): void
+    {
+        $propagationContext = PropagationContext::fromDefaults();
+        $propagationContext->setTraceId(new TraceId('566e3688a61d4bc888951642d6f14a19'));
+        $propagationContext->setSpanId(new SpanId('566e3688a61d4bc8'));
+
+        $segment = new NoOpStreamedSpan(null, null, $propagationContext);
+        $child = new NoOpStreamedSpan(null, $segment);
+
+        $this->assertSame('566e3688a61d4bc888951642d6f14a19-566e3688a61d4bc8-0', $segment->toTraceparent());
+        $this->assertSame('566e3688a61d4bc888951642d6f14a19-566e3688a61d4bc8-0', $child->toTraceparent());
+
+        $scope = new IsolationScope($propagationContext);
+        $detached = new NoOpStreamedSpan();
+
+        $this->assertSame('566e3688a61d4bc888951642d6f14a19-566e3688a61d4bc8-0', $detached->toTraceparent($scope));
+        $this->assertSame('', $detached->toTraceparent());
     }
 
     public function testActiveNoOpSpanRestoresPreviousSpanOnEnd(): void
