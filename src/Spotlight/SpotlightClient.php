@@ -60,6 +60,6 @@ class SpotlightClient
             curl_close($curlHandle);
         }
 
-        return new Response($statusCode, [], '');
+        return new Response((int) $statusCode, [], '');
     }
 }
