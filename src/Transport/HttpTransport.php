@@ -69,9 +69,10 @@ class HttpTransport implements TransportInterface
     {
         $this->sendRequestToSpotlight($event);
 
+        $level = $event->getLevel();
         $eventDescription = \sprintf(
             '%s%s [%s]',
-            $event->getLevel() !== null ? $event->getLevel() . ' ' : '',
+            $level !== null ? $level . ' ' : '',
             (string) $event->getType(),
             (string) $event->getId()
         );
@@ -223,9 +224,10 @@ class HttpTransport implements TransportInterface
             return;
         }
 
+        $level = $event->getLevel();
         $eventDescription = \sprintf(
             '%s%s [%s]',
-            $event->getLevel() !== null ? $event->getLevel() . ' ' : '',
+            $level !== null ? $level . ' ' : '',
             (string) $event->getType(),
             (string) $event->getId()
         );
