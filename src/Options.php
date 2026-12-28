@@ -293,6 +293,38 @@ final class Options
     }
 
     /**
+     * Gets how traces are sent to Sentry.
+     *
+     * @return 'static'|'stream'
+     */
+    public function getTraceLifecycle(): string
+    {
+        /** @var 'static'|'stream' $value */
+        $value = $this->options['trace_lifecycle'];
+
+        return $value;
+    }
+
+    /**
+     * Sets how traces are sent to Sentry. This option does not enable tracing.
+     *
+     * @param string $traceLifecycle The lifecycle mode. It can be set to one
+     *                               of the following values:
+     *
+     *                                - static: spans are collected and sent
+     *                                  together once their transaction finishes
+     *                                - stream: spans are sent in batches while
+     *                                  the trace is still running. Transactions
+     *                                  are not sent in this mode
+     *
+     * @phpstan-param 'static'|'stream' $traceLifecycle
+     */
+    public function setTraceLifecycle(string $traceLifecycle): self
+    {
+        return $this->updateOptions(['trace_lifecycle' => $traceLifecycle]);
+    }
+
+    /**
      * Gets whether tracing is enabled or not. The feature is enabled when at
      * least one of the `traces_sample_rate` and `traces_sampler` options is
      * set.
@@ -1210,6 +1242,7 @@ final class Options
         $resolver->setAllowedTypes('metric_flush_threshold', ['null', 'int']);
         $resolver->setAllowedTypes('traces_sample_rate', ['null', 'int', 'float']);
         $resolver->setAllowedTypes('traces_sampler', ['null', 'callable']);
+        $resolver->setAllowedTypes('trace_lifecycle', 'string');
         $resolver->setAllowedTypes('profiles_sample_rate', ['null', 'int', 'float']);
         $resolver->setAllowedTypes('profiles_sampler', ['null', 'callable']);
         $resolver->setAllowedTypes('profile_session_sample_rate', ['null', 'int', 'float']);
@@ -1261,6 +1294,7 @@ final class Options
 
         $resolver->setAllowedValues('max_request_body_size', ['never', 'small', 'medium', 'always']);
         $resolver->setAllowedValues('profile_lifecycle', ['manual', 'trace']);
+        $resolver->setAllowedValues('trace_lifecycle', ['static', 'stream']);
         $resolver->setAllowedValues('dsn', \Closure::fromCallable([$this, 'validateDsnOption']));
         $resolver->setAllowedValues('max_breadcrumbs', \Closure::fromCallable([$this, 'validateMaxBreadcrumbsOptions']));
         $resolver->setAllowedValues('class_serializers', \Closure::fromCallable([$this, 'validateClassSerializersOption']));
@@ -1296,6 +1330,7 @@ final class Options
             'metric_flush_threshold' => null,
             'traces_sample_rate' => null,
             'traces_sampler' => null,
+            'trace_lifecycle' => 'static',
             'profiles_sample_rate' => null,
             'profiles_sampler' => null,
             'profile_session_sample_rate' => null,

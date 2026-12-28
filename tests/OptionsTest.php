@@ -149,6 +149,13 @@ final class OptionsTest extends TestCase
         ];
 
         yield [
+            'trace_lifecycle',
+            'stream',
+            'getTraceLifecycle',
+            'setTraceLifecycle',
+        ];
+
+        yield [
             'profiles_sample_rate',
             0.5,
             'getProfilesSampleRate',
@@ -589,6 +596,7 @@ final class OptionsTest extends TestCase
             'metric_flush_threshold' => null,
             'traces_sample_rate' => null,
             'traces_sampler' => null,
+            'trace_lifecycle' => 'static',
             'profiles_sample_rate' => null,
             'profiles_sampler' => null,
             'profile_session_sample_rate' => null,
@@ -1158,6 +1166,20 @@ final class OptionsTest extends TestCase
         $options->setProfileLifecycle('invalid');
 
         $this->assertSame('trace', $options->getProfileLifecycle());
+    }
+
+    public function testTraceLifecycleOptionFallsBackToStaticForInvalidValues(): void
+    {
+        $options = new Options(['trace_lifecycle' => 'invalid']);
+
+        $this->assertSame('static', $options->getTraceLifecycle());
+    }
+
+    public function testStreamTraceLifecycleDoesNotEnableTracing(): void
+    {
+        $options = new Options(['trace_lifecycle' => 'stream']);
+
+        $this->assertFalse($options->isTracingEnabled());
     }
 
     public function testGetLoggerOrNullLogger(): void

@@ -61,6 +61,14 @@ final class TransactionSampler
         $transaction = new Transaction($context, $scope);
         $logger = $options->getLoggerOrNullLogger();
 
+        if ($options->getTraceLifecycle() === 'stream') {
+            $transaction->setSampled(false);
+
+            $logger->warning(\sprintf('Transaction [%s] was started but the "trace_lifecycle" option is set to "stream", so it will not be sent. Use startSpan() instead.', (string) $transaction->getTraceId()), ['context' => $context]);
+
+            return $transaction;
+        }
+
         if (!$options->isTracingEnabled()) {
             $transaction->setSampled(false);
 

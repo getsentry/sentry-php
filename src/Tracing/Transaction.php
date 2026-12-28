@@ -169,8 +169,11 @@ final class Transaction extends Span
         }
 
         if ($this->sampled !== true) {
-            // Unsampled transactions have no span recorder, so only the span of the transaction itself is dropped
-            if (SentrySdk::getClient($this->scope)->getOptions()->isTracingEnabled()) {
+            $options = SentrySdk::getClient($this->scope)->getOptions();
+
+            // Unsampled transactions have no span recorder, so only the span of the transaction itself is dropped.
+            // In stream mode, the sampling decision is made for streamed spans instead.
+            if ($options->isTracingEnabled() && $options->getTraceLifecycle() === 'static') {
                 ClientReportAggregator::getInstance()->add(DataCategory::transaction(), Reason::sampleRate(), 1);
                 ClientReportAggregator::getInstance()->add(DataCategory::span(), Reason::sampleRate(), 1);
             }

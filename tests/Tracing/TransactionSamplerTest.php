@@ -10,6 +10,7 @@ use Sentry\Profiling\ProfilerInterface;
 use Sentry\Tests\StubLogger;
 use Sentry\Tracing\DynamicSamplingContext;
 use Sentry\Tracing\SamplingContext;
+use Sentry\Tracing\SpanContext;
 use Sentry\Tracing\Transaction;
 use Sentry\Tracing\TransactionContext;
 use Sentry\Tracing\TransactionMetadata;
@@ -192,6 +193,34 @@ final class TransactionSamplerTest extends TestCase
         $transaction = $this->sampleTransaction(new Options(), new TransactionContext());
 
         $this->assertFalse($transaction->getSampled());
+    }
+
+    public function testDoesNotSampleTransactionInStreamMode(): void
+    {
+        StubLogger::$logs = [];
+
+        $samplerInvoked = false;
+        $transactionContext = new TransactionContext('foo', true);
+        $transactionContext->setSampled(true);
+
+        $transaction = $this->sampleTransaction(new Options([
+            'logger' => StubLogger::getInstance(),
+            'trace_lifecycle' => 'stream',
+            'traces_sampler' => static function () use (&$samplerInvoked): float {
+                $samplerInvoked = true;
+
+                return 1.0;
+            },
+        ]), $transactionContext);
+
+        $this->assertFalse($transaction->getSampled());
+        $this->assertFalse($transaction->startChild(new SpanContext())->getSampled());
+        $this->assertFalse($samplerInvoked);
+        $this->assertSame([[
+            'level' => 'warning',
+            'message' => \sprintf('Transaction [%s] was started but the "trace_lifecycle" option is set to "stream", so it will not be sent. Use startSpan() instead.', $transaction->getTraceId()),
+            'context' => ['context' => $transactionContext],
+        ]], StubLogger::$logs);
     }
 
     public function testPassesCustomSamplingContextToTracesSampler(): void

@@ -167,6 +167,19 @@ final class TransactionTest extends TestCase
         ]);
     }
 
+    public function testFinishDoesNotRecordClientReportInStreamMode(): void
+    {
+        SentrySdk::init(new Client(new Options([
+            'traces_sample_rate' => 1,
+            'trace_lifecycle' => 'stream',
+            'send_client_reports' => true,
+        ]), StubTransport::getInstance()));
+
+        startTransaction(new TransactionContext())->finish();
+
+        $this->assertClientReports([]);
+    }
+
     public function testFinishDoesNotRecordClientReportIfTracingIsDisabled(): void
     {
         SentrySdk::init(new Client(new Options([

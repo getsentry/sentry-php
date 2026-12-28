@@ -1032,6 +1032,36 @@ final class FunctionsTest extends TestCase
         }
     }
 
+    public function testTraceDoesNotCreateSpanInStreamMode(): void
+    {
+        StubLogger::$logs = [];
+
+        init([
+            'traces_sample_rate' => 1.0,
+            'trace_lifecycle' => 'stream',
+            'default_integrations' => false,
+            'logger' => StubLogger::getInstance(),
+        ]);
+
+        // Sampled on purpose, so that only the option can prevent the child span
+        $transaction = new Transaction(TransactionContext::make());
+        $transaction->setSampled(true);
+        SentrySdk::getIsolationScope()->setSpan($transaction);
+
+        $result = trace(function (IsolationScope $scope) use ($transaction): string {
+            $this->assertSame($transaction, $scope->getSpan());
+
+            return 'foo';
+        }, new SpanContext());
+
+        $this->assertSame('foo', $result);
+        $this->assertContains([
+            'level' => 'warning',
+            'message' => 'trace() was called but the "trace_lifecycle" option is set to "stream", so no span is created. Use startSpan() instead.',
+            'context' => [],
+        ], StubLogger::$logs);
+    }
+
     public function testTraceSetsAnErrorStatusWhenTheCallableThrows(): void
     {
         $transaction = new Transaction(TransactionContext::make());
