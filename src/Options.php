@@ -511,7 +511,10 @@ final class Options
      */
     public function getServerName(): string
     {
-        return $this->options['server_name'];
+        /** @var string $serverName */
+        $serverName = $this->options['server_name'];
+
+        return $serverName;
     }
 
     /**
