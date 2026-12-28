@@ -88,7 +88,7 @@ abstract class AbstractSerializer
     {
         $this->maxDepth = $maxDepth;
 
-        if ($mbDetectOrder != null) {
+        if ($mbDetectOrder !== null && $mbDetectOrder !== '') {
             $this->mbDetectOrder = $mbDetectOrder;
         }
 
