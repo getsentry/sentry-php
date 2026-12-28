@@ -33,13 +33,13 @@ final class SpansAggregator
      * Adds an ended span. The spans of its trace are sent when the span is a
      * segment or when the `span_flush_threshold` option is reached.
      */
-    public function add(StreamedSpan $span, ClientInterface $client): void
+    public function add(StreamedSpan $span, ClientInterface $client, ?IsolationScope $isolationScope = null): void
     {
         // Work on a copy, so that changes made after the span ended are not sent
         $span = clone $span;
         $this->applySegmentAttributes($span);
         // The user can be resolved by a callback that adds spans itself, so this must happen before the buffer is used
-        $this->applyUserAttributes($span);
+        $this->applyUserAttributes($span, $isolationScope);
 
         $key = spl_object_id($client) . ':' . (string) $span->getTraceId();
 
@@ -58,7 +58,7 @@ final class SpansAggregator
             $spans = $this->buffers[$key]['spans'];
             unset($this->buffers[$key]);
 
-            $this->capture($spans, $client);
+            $this->capture($spans, $client, $isolationScope);
         }
     }
 
@@ -113,9 +113,9 @@ final class SpansAggregator
         }
     }
 
-    private function applyUserAttributes(StreamedSpan $span): void
+    private function applyUserAttributes(StreamedSpan $span, ?IsolationScope $isolationScope): void
     {
-        $user = SentrySdk::getGlobalScope()->getMergedUser(SentrySdk::getIsolationScope());
+        $user = SentrySdk::getGlobalScope()->getMergedUser($isolationScope ?? SentrySdk::getIsolationScope());
 
         if ($user !== null) {
             $this->setMissingAttributes($span, [

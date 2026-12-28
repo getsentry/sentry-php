@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace Sentry\Tracing;
 
 use Sentry\Attributes\AttributeBag;
+use Sentry\NoOpClient;
+use Sentry\SentrySdk;
+use Sentry\State\IsolationScope;
 
 /**
  * This class stores all the information about a span that is sent on its own
@@ -59,6 +62,11 @@ class StreamedSpan
     private $attributes;
 
     /**
+     * @var IsolationScope|null
+     */
+    private $scope;
+
+    /**
      * @param array<array-key, mixed> $attributes
      * @param SpanId|null             $parentSpanId The parent, which can be a span of another service
      * @param self|null               $segment      The segment this span belongs to or null to create a segment
@@ -71,7 +79,8 @@ class StreamedSpan
         array $attributes = [],
         ?SpanId $parentSpanId = null,
         ?self $segment = null,
-        ?float $startTimestamp = null
+        ?float $startTimestamp = null,
+        ?IsolationScope $scope = null
     ) {
         $this->name = $name;
         $this->traceId = $traceId;
@@ -86,11 +95,13 @@ class StreamedSpan
             'sentry.trace_lifecycle' => 'stream',
         ]);
         $this->setAttributes($attributes);
+        $this->scope = $scope;
     }
 
     public function __clone()
     {
         $this->attributes = clone $this->attributes;
+        $this->scope = null;
     }
 
     public function getName(): string
@@ -224,5 +235,19 @@ class StreamedSpan
         }
 
         $this->endTimestamp = $endTimestamp ?? microtime(true);
+
+        if ($this->scope === null) {
+            return;
+        }
+
+        $scope = $this->scope;
+        $this->scope = null;
+        $client = SentrySdk::getClient($scope);
+
+        if ($client instanceof NoOpClient) {
+            return;
+        }
+
+        SentrySdk::getCurrentRuntimeContext()->getSpansAggregator()->add($this, $client, $scope);
     }
 }
