@@ -40,6 +40,7 @@ final class BreadcrumbHandler extends AbstractProcessingHandler
      *      channel: string,
      *      datetime: \DateTimeImmutable,
      *      message: string,
+     *      context?: array<string, mixed>,
      *      extra?: array<string, mixed>
      * } $record {@see https://github.com/Seldaek/monolog/blob/main/doc/message-structure.md}
      */
