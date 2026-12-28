@@ -67,7 +67,7 @@ class HttpClient implements HttpClientInterface
         }
 
         $responseHeaders = [];
-        $responseHeaderCallback = static function ($curlHandle, $headerLine) use (&$responseHeaders): int {
+        $responseHeaderCallback = static function ($curlHandle, string $headerLine) use (&$responseHeaders): int {
             return Http::parseResponseHeaders($headerLine, $responseHeaders);
         };
 
