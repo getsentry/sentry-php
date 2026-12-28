@@ -50,8 +50,6 @@ final class Options
     private $resolver;
 
     /**
-     * Class constructor.
-     *
      * @param array<string, mixed> $options The configuration options
      */
     public function __construct(array $options = [])

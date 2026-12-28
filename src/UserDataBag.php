@@ -39,8 +39,6 @@ final class UserDataBag
     private $metadata = [];
 
     /**
-     * UserDataBag constructor.
-     *
      * @param string|int|null $id
      */
     public function __construct(

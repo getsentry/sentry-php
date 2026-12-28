@@ -66,8 +66,6 @@ final class Severity
     private $value;
 
     /**
-     * Constructor.
-     *
      * @param string $value The value this instance represents
      */
     public function __construct(string $value = self::INFO)

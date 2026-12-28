@@ -80,8 +80,6 @@ abstract class AbstractSerializer
     protected $options;
 
     /**
-     * AbstractSerializer constructor.
-     *
      * @param Options $options The SDK configuration options
      */
     public function __construct(Options $options, int $maxDepth = 3, ?string $mbDetectOrder = null)

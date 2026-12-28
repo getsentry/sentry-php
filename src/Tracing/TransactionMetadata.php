@@ -34,8 +34,6 @@ final class TransactionMetadata
     private $sampleRand;
 
     /**
-     * Constructor.
-     *
      * @param float|int|null              $samplingRate           The sampling rate
      * @param DynamicSamplingContext|null $dynamicSamplingContext The Dynamic Sampling Context
      * @param TransactionSource|null      $source                 The transaction source

@@ -47,8 +47,6 @@ final class ClientBuilder
     private $sdkVersion = Client::SDK_VERSION;
 
     /**
-     * Class constructor.
-     *
      * @param Options|null $options The client options
      */
     public function __construct(?Options $options = null)

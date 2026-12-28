@@ -10,8 +10,6 @@ namespace Sentry\Exception;
 class EventCreationException extends \RuntimeException
 {
     /**
-     * EventCreationException constructor.
-     *
      * @param \Throwable $previous The original error that was thrown while
      *                             instantiating an {@see Event}
      */

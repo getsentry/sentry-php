@@ -19,8 +19,6 @@ final class Stacktrace
     private $frames = [];
 
     /**
-     * Constructor.
-     *
      * @param Frame[] $frames A non-empty list of stack frames. The list must be
      *                        ordered from caller to callee. The last frame is the
      *                        one creating the exception

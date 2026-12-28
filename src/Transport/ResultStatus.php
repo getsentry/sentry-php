@@ -21,8 +21,6 @@ class ResultStatus
     private static $instances = [];
 
     /**
-     * Constructor.
-     *
      * @param string $value The value of the enum instance
      */
     private function __construct(string $value)
