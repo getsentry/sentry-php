@@ -214,9 +214,7 @@ final class Dsn
             $url .= ':' . $this->port;
         }
 
-        if ($this->path !== null) {
-            $url .= $this->path;
-        }
+        $url .= $this->path;
 
         $url .= '/' . $this->projectId;
 
@@ -234,9 +232,7 @@ final class Dsn
             $url .= ':' . $this->port;
         }
 
-        if ($this->path !== null) {
-            $url .= $this->path;
-        }
+        $url .= $this->path;
 
         $url .= '/api/' . $this->projectId;
 
