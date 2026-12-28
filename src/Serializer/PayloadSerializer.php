@@ -15,6 +15,7 @@ use Sentry\Serializer\EnvelopItems\LogsItem;
 use Sentry\Serializer\EnvelopItems\MetricsItem;
 use Sentry\Serializer\EnvelopItems\ProfileChunkItem;
 use Sentry\Serializer\EnvelopItems\ProfileItem;
+use Sentry\Serializer\EnvelopItems\SpansItem;
 use Sentry\Serializer\EnvelopItems\TransactionItem;
 use Sentry\Tracing\DynamicSamplingContext;
 use Sentry\Util\JSON;
@@ -91,6 +92,9 @@ final class PayloadSerializer implements PayloadSerializerInterface
                 break;
             case EventType::metrics():
                 $items[] = MetricsItem::toEnvelopeItem($event);
+                break;
+            case EventType::spans():
+                $items[] = SpansItem::toEnvelopeItem($event);
                 break;
             case EventType::profileChunk():
                 $items[] = ProfileChunkItem::toEnvelopeItem($event);

@@ -937,6 +937,7 @@ final class ScopeTest extends TestCase
         yield 'check-in' => [Event::createCheckIn(), false];
         yield 'logs' => [Event::createLogs(), false];
         yield 'metrics' => [Event::createMetrics(), false];
+        yield 'spans' => [Event::createSpans(), false];
     }
 
     public function testEventProcessorReceivesTheEventAndEventHint(): void

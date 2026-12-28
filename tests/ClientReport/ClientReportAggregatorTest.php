@@ -24,6 +24,7 @@ use Sentry\Tests\StubLogger;
 use Sentry\Tests\StubTransport;
 use Sentry\Tracing\Span;
 use Sentry\Tracing\SpanId;
+use Sentry\Tracing\StreamedSpan;
 use Sentry\Tracing\TraceId;
 use Sentry\Transport\DataCategory;
 use Sentry\Transport\Result;
@@ -212,6 +213,21 @@ class ClientReportAggregatorTest extends TestCase
 
         $this->assertClientReports([
             'trace_metric' => ['ratelimit_backoff' => 2],
+        ]);
+    }
+
+    public function testAddEventForSpans(): void
+    {
+        $segment = new StreamedSpan('GET /users', new TraceId('566e3688a61d4bc888951642d6f14a19'));
+        $event = Event::createSpans()->setStreamedSpans([
+            $segment,
+            new StreamedSpan('SELECT', $segment->getTraceId(), [], $segment->getSpanId(), $segment),
+        ]);
+
+        ClientReportAggregator::getInstance()->addEvent($event, Reason::ratelimitBackoff());
+
+        $this->assertClientReports([
+            'span' => ['ratelimit_backoff' => 2],
         ]);
     }
 

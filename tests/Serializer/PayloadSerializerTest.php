@@ -42,6 +42,8 @@ use Sentry\Tracing\DynamicSamplingContext;
 use Sentry\Tracing\Span;
 use Sentry\Tracing\SpanId;
 use Sentry\Tracing\SpanStatus;
+use Sentry\Tracing\StreamedSpan;
+use Sentry\Tracing\StreamedSpanStatus;
 use Sentry\Tracing\TraceId;
 use Sentry\Tracing\TransactionMetadata;
 use Sentry\Unit;
@@ -648,6 +650,45 @@ TEXT
 {"sent_at":"2020-08-18T22:47:15Z","dsn":"http:\/\/public@example.com\/sentry\/1","sdk":{"name":"sentry.php","version":"$sdkVersion","packages":[{"name":"composer:sentry\/sentry","version":"$sdkVersion"}]}}
 {"type":"log","item_count":2,"content_type":"application\/vnd.sentry.items.log+json"}
 {"items":[{"timestamp":1597790835,"trace_id":"21160e9b836d479f81611368b2aa3d2c","level":"info","body":"A log message","attributes":{}},{"timestamp":1597790835,"trace_id":"21160e9b836d479f81611368b2aa3d2c","level":"info","body":"A log message","attributes":{"0":{"type":"string","value":"zero"}}}]}
+TEXT
+            ,
+        ];
+
+        $segment = new StreamedSpan('GET /users', new TraceId('21160e9b836d479f81611368b2aa3d2c'), ['count' => 2], new SpanId('b01b9f6349558cd1'), null, 1597790830.5);
+        $segment->setStatus(StreamedSpanStatus::error());
+        $segment->end(1597790834.25);
+
+        $event = Event::createSpans(new EventId('fc9442f5aef34234bb22b9a615e30ccd'));
+        $event->setSdkMetadata('dynamic_sampling_context', DynamicSamplingContext::fromHeader('sentry-public_key=public,sentry-trace_id=21160e9b836d479f81611368b2aa3d2c,sentry-sample_rate=1'));
+        $event->setStreamedSpans([$segment]);
+
+        yield 'Streamed segment with a remote parent' => [
+            $event,
+            <<<TEXT
+{"sent_at":"2020-08-18T22:47:15Z","dsn":"http:\/\/public@example.com\/sentry\/1","sdk":{"name":"sentry.php","version":"$sdkVersion","packages":[{"name":"composer:sentry\/sentry","version":"$sdkVersion"}]},"trace":{"public_key":"public","trace_id":"21160e9b836d479f81611368b2aa3d2c","sample_rate":"1"}}
+{"type":"span","item_count":1,"content_type":"application\/vnd.sentry.items.span.v2+json"}
+{"version":2,"items":[{"trace_id":"21160e9b836d479f81611368b2aa3d2c","span_id":"{$segment->getSpanId()}","name":"GET \/users","status":"error","is_segment":true,"start_timestamp":1597790830.5,"end_timestamp":1597790834.25,"attributes":{"sentry.origin":{"type":"string","value":"manual"},"sentry.trace_lifecycle":{"type":"string","value":"stream"},"count":{"type":"integer","value":2}},"parent_span_id":"b01b9f6349558cd1"}]}
+TEXT
+            ,
+        ];
+
+        $children = [];
+        foreach (['SELECT', 'INSERT'] as $name) {
+            $child = new StreamedSpan($name, $segment->getTraceId(), [], $segment->getSpanId(), $segment, 1597790831.5);
+            $child->removeAttribute('sentry.origin')->removeAttribute('sentry.trace_lifecycle');
+            $child->end(1597790832.5);
+            $children[] = $child;
+        }
+
+        $event = Event::createSpans(new EventId('fc9442f5aef34234bb22b9a615e30ccd'));
+        $event->setStreamedSpans($children);
+
+        yield 'Streamed children without their segment and without attributes' => [
+            $event,
+            <<<TEXT
+{"sent_at":"2020-08-18T22:47:15Z","dsn":"http:\/\/public@example.com\/sentry\/1","sdk":{"name":"sentry.php","version":"$sdkVersion","packages":[{"name":"composer:sentry\/sentry","version":"$sdkVersion"}]}}
+{"type":"span","item_count":2,"content_type":"application\/vnd.sentry.items.span.v2+json"}
+{"version":2,"items":[{"trace_id":"21160e9b836d479f81611368b2aa3d2c","span_id":"{$children[0]->getSpanId()}","name":"SELECT","status":"ok","is_segment":false,"start_timestamp":1597790831.5,"end_timestamp":1597790832.5,"attributes":{},"parent_span_id":"{$segment->getSpanId()}"},{"trace_id":"21160e9b836d479f81611368b2aa3d2c","span_id":"{$children[1]->getSpanId()}","name":"INSERT","status":"ok","is_segment":false,"start_timestamp":1597790831.5,"end_timestamp":1597790832.5,"attributes":{},"parent_span_id":"{$segment->getSpanId()}"}]}
 TEXT
             ,
         ];

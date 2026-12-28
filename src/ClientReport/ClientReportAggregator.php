@@ -108,6 +108,9 @@ class ClientReportAggregator
             case EventType::metrics():
                 $this->add(DataCategory::metric(), $reason, \count($event->getMetrics()), $client);
                 break;
+            case EventType::spans():
+                $this->add(DataCategory::span(), $reason, \count($event->getStreamedSpans()), $client);
+                break;
             case EventType::profileChunk():
                 $this->add(DataCategory::profileChunk(), $reason, 1, $client);
                 break;
