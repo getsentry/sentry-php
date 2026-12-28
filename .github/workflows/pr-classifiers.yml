@@ -27,7 +27,7 @@ jobs:
       pull-requests: write   # this job only; needed to publish the risk label and the summary comment
     steps:
       # This job must never check out or run code from the pull request.
-      - uses: getsentry/github-workflows/pr-classifiers@aae3bd4586568210ede565eaee2a9b3618ea3efd
+      - uses: getsentry/github-workflows/pr-classifiers@07c1f85c2d37945ef3143ce9fbd4c31ec14fdb01
         with:
           app-client-id: ${{ vars.CLASSIFIERS_APP_CLIENT_ID }}
           app-private-key: ${{ secrets.CLASSIFIERS_APP_KEY }}
