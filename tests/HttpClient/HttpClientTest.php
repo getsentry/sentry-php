@@ -31,10 +31,10 @@ class HttpClientTest extends TestCase
         $serverOutput = $this->stopTestServer();
 
         $this->assertTrue($response->isSuccess());
-        $this->assertEquals(200, $response->getStatusCode());
+        $this->assertSame(200, $response->getStatusCode());
 
         // This assertion is here to test that the response headers are correctly parsed
-        $this->assertEquals(200, (int) $response->getHeaderLine('x-sentry-test-server-status-code'));
+        $this->assertSame(200, (int) $response->getHeaderLine('x-sentry-test-server-status-code'));
 
         $this->assertTrue($serverOutput['compressed']);
         $this->assertEquals($response->getStatusCode(), $serverOutput['status']);
@@ -68,10 +68,10 @@ class HttpClientTest extends TestCase
 
         $this->assertTrue($response->isSuccess());
         $this->assertFalse($serverOutput['compressed']);
-        $this->assertEquals(200, $response->getStatusCode());
+        $this->assertSame(200, $response->getStatusCode());
         $this->assertEquals($response->getStatusCode(), $serverOutput['status']);
         $this->assertEquals($request->getStringBody(), $serverOutput['body']);
-        $this->assertEquals($response->getError(), '');
+        $this->assertSame($response->getError(), '');
         $this->assertEquals(\strlen($request->getStringBody()), $serverOutput['headers']['Content-Length']);
     }
 
@@ -93,7 +93,7 @@ class HttpClientTest extends TestCase
         $serverOutput = $this->stopTestServer();
 
         $this->assertTrue($response->isSuccess());
-        $this->assertEquals(200, $response->getStatusCode());
+        $this->assertSame(200, $response->getStatusCode());
         $this->assertEquals($response->getStatusCode(), $serverOutput['status']);
         $this->assertEquals($request->getStringBody(), $serverOutput['body']);
         $this->assertNull($this->getShareHandleFromClient($client));
@@ -145,7 +145,7 @@ class HttpClientTest extends TestCase
         $this->stopTestServer();
 
         $this->assertFalse($response->isSuccess());
-        $this->assertEquals(400, $response->getStatusCode());
+        $this->assertSame(400, $response->getStatusCode());
 
         $this->assertEquals($request->getStringBody(), $response->getError());
     }

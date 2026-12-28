@@ -196,7 +196,7 @@ final class ScopeTest extends TestCase
 
         $event = $this->applyScope($scope, Event::createEvent());
 
-        $this->assertNotNull($event);
+        $this->assertInstanceOf(Event::class, $event);
         $this->assertArrayHasKey('flags', $event->getContexts());
         $this->assertSame([
             [
@@ -281,7 +281,7 @@ final class ScopeTest extends TestCase
 
         $event = $this->applyScope($scope, Event::createEvent());
 
-        $this->assertNotNull($event);
+        $this->assertInstanceOf(Event::class, $event);
         $this->assertSame([
             [
                 'flag' => 'boolean-off',
@@ -457,7 +457,7 @@ final class ScopeTest extends TestCase
 
         $event = $this->applyScope($scope, Event::createEvent());
 
-        $this->assertNotNull($event);
+        $this->assertInstanceOf(Event::class, $event);
         $this->assertEquals(UserDataBag::createFromArray(['id' => 'unique_id', 'ip_address' => '127.0.0.1']), $event->getUser());
         $this->assertSame(2, $calls);
 
@@ -926,7 +926,7 @@ final class ScopeTest extends TestCase
             return $event;
         });
 
-        $this->assertNotNull($this->applyScope($scope, $event));
+        $this->assertInstanceOf(Event::class, $this->applyScope($scope, $event));
         $this->assertSame($expectedProcessorCalled, $processorCalled);
     }
 
@@ -982,7 +982,7 @@ final class ScopeTest extends TestCase
 
         $event = $this->applyScope($scope, Event::createEvent());
 
-        $this->assertNotNull($event);
+        $this->assertInstanceOf(Event::class, $event);
         $this->assertNull($event->getLevel());
         $this->assertEmpty($event->getBreadcrumbs());
         $this->assertEmpty($event->getFingerprint());
@@ -1235,7 +1235,7 @@ final class ScopeTest extends TestCase
             'flag' => 'feature101',
             'result' => true,
         ], $flags[99]);
-        $this->assertFalse(\in_array('feature1', array_column($flags, 'flag'), true));
+        $this->assertNotContains('feature1', array_column($flags, 'flag'));
     }
 
     public function testApplyToEventRespectsMaxBreadcrumbsLargerThanDefault(): void
@@ -1252,7 +1252,7 @@ final class ScopeTest extends TestCase
 
         $event = $this->applyScope($isolationScope, Event::createEvent(), null, $options);
 
-        $this->assertNotNull($event);
+        $this->assertInstanceOf(Event::class, $event);
         $this->assertCount(150, $event->getBreadcrumbs());
         $this->assertSame(\array_slice($breadcrumbs, -150), $event->getBreadcrumbs());
     }
@@ -1270,7 +1270,7 @@ final class ScopeTest extends TestCase
 
         $event = $this->applyScope($isolationScope, Event::createEvent(), null, new Options(['max_breadcrumbs' => 3]));
 
-        $this->assertNotNull($event);
+        $this->assertInstanceOf(Event::class, $event);
         $this->assertSame(\array_slice($breadcrumbs, -3), $event->getBreadcrumbs());
     }
 
@@ -1281,7 +1281,7 @@ final class ScopeTest extends TestCase
 
         $event = $this->applyScope($scope, Event::createEvent(), null, new Options(['max_breadcrumbs' => 0]));
 
-        $this->assertNotNull($event);
+        $this->assertInstanceOf(Event::class, $event);
         $this->assertSame([], $event->getBreadcrumbs());
     }
 
@@ -1440,7 +1440,7 @@ final class ScopeTest extends TestCase
             'traces_sample_rate' => 1.0,
         ]));
 
-        $this->assertNotNull($event);
+        $this->assertInstanceOf(Event::class, $event);
         $this->assertSame([
             'trace' => [
                 'trace_id' => '771a43a4192642f0b136d5159a501700',
