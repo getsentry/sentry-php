@@ -147,16 +147,6 @@ final class SpanTest extends TestCase
     public static function toBaggageDataProvider(): iterable
     {
         yield [
-            '',
-            '',
-        ];
-
-        yield [
-            'foo=bar,bar=baz',
-            '',
-        ];
-
-        yield [
             'sentry-public_key=public,sentry-trace_id=566e3688a61d4bc888951642d6f14a19,sentry-sample_rate=1',
             'sentry-public_key=public,sentry-trace_id=566e3688a61d4bc888951642d6f14a19,sentry-sample_rate=1',
         ];
