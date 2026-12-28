@@ -390,17 +390,38 @@ function startTransaction(TransactionContext $context, array $customSamplingCont
 /**
  * Starts a new streamed span.
  *
- * The span must be ended with {@see StreamedSpan::end()} to be sent to Sentry.
- * Returns a {@see Tracing\NoOpStreamedSpan} if the `trace_lifecycle` option is
- * not set to `stream`, if tracing is disabled, or if the span is not sampled.
+ * The span becomes active on the current isolation scope by default so
+ * subsequent spans are nested under it automatically. Pass `$active = false`
+ * to leave the active span unchanged.
  *
- * @param string               $name           The name of the span
- * @param array<string, mixed> $attributes     Initial attributes of the span
- * @param float|null           $startTimestamp Optional start timestamp in seconds
+ * The span must be ended with {@see StreamedSpan::end()} to restore the
+ * previous active span and send the span to Sentry. Returns a
+ * {@see Tracing\NoOpStreamedSpan} if the `trace_lifecycle` option is not set
+ * to `stream`, if tracing is disabled, or if the span is not sampled.
+ *
+ * @param string                  $name           The name of the span
+ * @param array<string, mixed>    $attributes     Initial attributes of the span
+ * @param StreamedSpan|false|null $parentSpan     false inherits the active span, null starts a service span
+ * @param bool                    $active         Whether to make this span the active span on the current isolation scope
+ * @param float|null              $startTimestamp Optional start timestamp in seconds
  */
-function startSpan(string $name, array $attributes = [], ?float $startTimestamp = null): StreamedSpan
+function startSpan(
+    string $name,
+    array $attributes = [],
+    $parentSpan = false,
+    bool $active = true,
+    ?float $startTimestamp = null
+): StreamedSpan {
+    return SpanSampler::startSpan($name, $attributes, $parentSpan, $active, $startTimestamp);
+}
+
+/**
+ * Returns the active streamed span on the current isolation scope, or null if
+ * no streamed span is active.
+ */
+function getCurrentSpan(): ?StreamedSpan
 {
-    return SpanSampler::startSpan($name, $attributes, $startTimestamp);
+    return SentrySdk::getIsolationScope()->getStreamedSpan();
 }
 
 /**

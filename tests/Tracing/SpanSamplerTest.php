@@ -18,11 +18,13 @@ use Sentry\Tracing\DynamicSamplingContext;
 use Sentry\Tracing\NoOpStreamedSpan;
 use Sentry\Tracing\PropagationContext;
 use Sentry\Tracing\SamplingContext;
+use Sentry\Tracing\Span;
 use Sentry\Tracing\SpanId;
 use Sentry\Tracing\SpanSampler;
 use Sentry\Tracing\StreamedSpanStatus;
 use Sentry\Tracing\TraceId;
 use Sentry\Tracing\TransactionSource;
+use Sentry\UserDataBag;
 
 use function Sentry\withIsolationScope;
 
@@ -468,7 +470,7 @@ final class SpanSamplerTest extends TestCase
         SentrySdk::init($client);
         SentrySdk::getIsolationScope()->setPropagationContext($propagationContext);
 
-        $span = SpanSampler::startSpan('GET /users', ['http.request.method' => 'GET'], 1598660001.5);
+        $span = SpanSampler::startSpan('GET /users', ['http.request.method' => 'GET'], false, true, 1598660001.5);
 
         $this->assertNotInstanceOf(NoOpStreamedSpan::class, $span);
         $this->assertTrue($span->isSegment());
@@ -513,10 +515,12 @@ final class SpanSamplerTest extends TestCase
         SentrySdk::getIsolationScope()->getPropagationContext()->setSampleRand(0.25);
 
         $firstSpan = SpanSampler::startSpan('first');
+        $firstSpan->end();
         $secondSpan = SpanSampler::startSpan('second');
 
         $this->assertNotInstanceOf(NoOpStreamedSpan::class, $firstSpan);
         $this->assertNotInstanceOf(NoOpStreamedSpan::class, $secondSpan);
+        $this->assertTrue($secondSpan->isSegment());
         $this->assertSame($firstSpan->getTraceId(), $secondSpan->getTraceId());
         $this->assertFalse($firstSpan->getSpanId()->isEqualTo($secondSpan->getSpanId()));
     }
@@ -550,5 +554,392 @@ final class SpanSamplerTest extends TestCase
         $this->assertSame('outer-release', $attributes['sentry.release']);
         $this->assertNotNull(StubTransport::$events[0]->getUser());
         $this->assertSame('outer-user', StubTransport::$events[0]->getUser()->getId());
+    }
+
+    public function testChildrenNestAutomaticallyAndFlushWithSegment(): void
+    {
+        $samplerCalls = 0;
+        SentrySdk::init(new Client(new Options([
+            'trace_lifecycle' => 'stream',
+            'traces_sampler' => static function () use (&$samplerCalls): float {
+                ++$samplerCalls;
+
+                return 1.0;
+            },
+        ]), StubTransport::getInstance()));
+
+        $scope = SentrySdk::getIsolationScope();
+        $this->assertNull($scope->getStreamedSpan());
+
+        $segment = SpanSampler::startSpan('GET /users/1');
+        $this->assertSame($segment, $scope->getStreamedSpan());
+        $this->assertTrue($segment->isSegment());
+
+        $child = SpanSampler::startSpan('handle', ['sentry.op' => 'function']);
+        $this->assertSame($child, $scope->getStreamedSpan());
+        $this->assertFalse($child->isSegment());
+        $this->assertSame($segment->getTraceId(), $child->getTraceId());
+        $this->assertSame($segment->getSpanId(), $child->getParentSpanId());
+        $this->assertSame($segment, $child->getSegment());
+
+        $grandchild = SpanSampler::startSpan('SELECT', ['sentry.op' => 'db']);
+        $this->assertSame($grandchild, $scope->getStreamedSpan());
+        $this->assertFalse($grandchild->isSegment());
+        $this->assertSame($segment->getTraceId(), $grandchild->getTraceId());
+        $this->assertSame($child->getSpanId(), $grandchild->getParentSpanId());
+        $this->assertSame($segment, $grandchild->getSegment());
+
+        // Sampling runs only at the service span boundary
+        $this->assertSame(1, $samplerCalls);
+
+        $segment->setName('GET /users/{id}');
+        $grandchild->end();
+        $this->assertSame($child, $scope->getStreamedSpan());
+        $this->assertSame([], StubTransport::$events);
+
+        $child->end();
+        $this->assertSame($segment, $scope->getStreamedSpan());
+        $this->assertSame([], StubTransport::$events);
+
+        $segment->end();
+        $this->assertNull($scope->getStreamedSpan());
+
+        $this->assertCount(1, StubTransport::$events);
+        $sentSpans = StubTransport::$events[0]->getStreamedSpans();
+        $this->assertCount(3, $sentSpans);
+        $this->assertSame([$grandchild->getSpanId(), $child->getSpanId(), $segment->getSpanId()], [
+            $sentSpans[0]->getSpanId(),
+            $sentSpans[1]->getSpanId(),
+            $sentSpans[2]->getSpanId(),
+        ]);
+
+        foreach ($sentSpans as $sentSpan) {
+            $attributes = $sentSpan->getAttributes()->toSimpleArray();
+            $this->assertSame((string) $segment->getSpanId(), $attributes['sentry.segment.id']);
+            $this->assertSame('GET /users/{id}', $attributes['sentry.segment.name']);
+        }
+    }
+
+    public function testInactiveSpansDoNotReplaceActiveSpan(): void
+    {
+        SentrySdk::init(new Client(new Options([
+            'trace_lifecycle' => 'stream',
+            'traces_sample_rate' => 1.0,
+        ]), StubTransport::getInstance()));
+
+        $scope = SentrySdk::getIsolationScope();
+        $segment = SpanSampler::startSpan('GET /users');
+
+        $query = SpanSampler::startSpan('SELECT 1', [], false, false, 1598660001.5);
+        $this->assertSame($segment, $scope->getStreamedSpan());
+        $this->assertSame($segment->getSpanId(), $query->getParentSpanId());
+        $this->assertSame($segment, $query->getSegment());
+        $this->assertSame(1598660001.5, $query->getStartTimestamp());
+
+        $query->end(1598660002.0);
+        $this->assertSame($segment, $scope->getStreamedSpan());
+
+        $background = SpanSampler::startSpan('background', [], null, false);
+        $this->assertSame($segment, $scope->getStreamedSpan());
+        $this->assertTrue($background->isSegment());
+
+        $background->end();
+        $this->assertSame($segment, $scope->getStreamedSpan());
+        $this->assertCount(1, StubTransport::$events);
+        // Both segments share the scope's trace ID, so ending background flushes the buffered query along with it
+        $this->assertSame([$query->getSpanId(), $background->getSpanId()], [
+            StubTransport::$events[0]->getStreamedSpans()[0]->getSpanId(),
+            StubTransport::$events[0]->getStreamedSpans()[1]->getSpanId(),
+        ]);
+
+        $segment->end();
+        $this->assertNull($scope->getStreamedSpan());
+        $this->assertCount(2, StubTransport::$events);
+        $this->assertSame([$segment->getSpanId()], [
+            StubTransport::$events[1]->getStreamedSpans()[0]->getSpanId(),
+        ]);
+    }
+
+    public function testExplicitNullParentStartsNewServiceSpanAndRestoresPrevious(): void
+    {
+        $samplerCalls = 0;
+        SentrySdk::init(new Client(new Options([
+            'trace_lifecycle' => 'stream',
+            'traces_sampler' => static function () use (&$samplerCalls): float {
+                ++$samplerCalls;
+
+                return 1.0;
+            },
+        ]), StubTransport::getInstance()));
+
+        $scope = SentrySdk::getIsolationScope();
+        $first = SpanSampler::startSpan('first');
+        $second = SpanSampler::startSpan('second', [], null);
+
+        $this->assertSame(2, $samplerCalls);
+        $this->assertTrue($second->isSegment());
+        $this->assertNull($second->getParentSpanId());
+        $this->assertSame($second, $scope->getStreamedSpan());
+
+        $second->end();
+        $this->assertSame($first, $scope->getStreamedSpan());
+        $this->assertCount(1, StubTransport::$events);
+        $this->assertSame($second->getSpanId(), StubTransport::$events[0]->getStreamedSpans()[0]->getSpanId());
+
+        $first->end();
+        $this->assertNull($scope->getStreamedSpan());
+        $this->assertCount(2, StubTransport::$events);
+    }
+
+    public function testExplicitParentRestoresReplacedActiveSpan(): void
+    {
+        SentrySdk::init(new Client(new Options([
+            'trace_lifecycle' => 'stream',
+            'traces_sample_rate' => 1.0,
+        ]), StubTransport::getInstance()));
+
+        $scope = SentrySdk::getIsolationScope();
+        $segment = SpanSampler::startSpan('segment');
+        $childA = SpanSampler::startSpan('child-a');
+        $childB = SpanSampler::startSpan('child-b', [], $segment, true);
+
+        $this->assertSame($segment->getSpanId(), $childB->getParentSpanId());
+        $this->assertSame($segment, $childB->getSegment());
+        $this->assertSame($childB, $scope->getStreamedSpan());
+
+        // Ending childB must restore childA (the span it replaced), not segment (its parent)
+        $childB->end();
+        $this->assertSame($childA, $scope->getStreamedSpan());
+
+        $childA->end();
+        $this->assertSame($segment, $scope->getStreamedSpan());
+
+        $segment->end();
+        $this->assertNull($scope->getStreamedSpan());
+    }
+
+    /**
+     * @dataProvider invalidParentSpanDataProvider
+     *
+     * @param mixed $parentSpan
+     */
+    public function testInvalidParentSpanThrowsTypeError($parentSpan): void
+    {
+        $this->expectException(\TypeError::class);
+
+        // @phpstan-ignore-next-line
+        SpanSampler::startSpan('job', [], $parentSpan);
+    }
+
+    public static function invalidParentSpanDataProvider(): iterable
+    {
+        yield 'true' => [true];
+        yield 'string' => ['invalid'];
+        yield 'int' => [123];
+        yield 'legacy Span' => [new Span()];
+    }
+
+    public function testUnsampledActiveSpanMakesChildrenNoOpAndRestoresScope(): void
+    {
+        $sampledNames = [];
+        $client = new Client(new Options([
+            'trace_lifecycle' => 'stream',
+            'send_client_reports' => true,
+            'traces_sampler' => static function (SamplingContext $context) use (&$sampledNames): float {
+                $name = $context->getTransactionContext() !== null ? $context->getTransactionContext()->getName() : '';
+                $sampledNames[] = $name;
+
+                return $name === 'GET /health' ? 0.0 : 1.0;
+            },
+        ]), StubTransport::getInstance());
+
+        SentrySdk::init($client);
+        $scope = SentrySdk::getIsolationScope();
+
+        $segment = SpanSampler::startSpan('GET /health');
+        $this->assertInstanceOf(NoOpStreamedSpan::class, $segment);
+        $this->assertSame($segment, $scope->getStreamedSpan());
+
+        $child = SpanSampler::startSpan('SELECT 1');
+        $this->assertInstanceOf(NoOpStreamedSpan::class, $child);
+        $this->assertSame($child, $scope->getStreamedSpan());
+        $this->assertSame(['GET /health'], $sampledNames);
+        $this->assertClientReports(['span' => ['sample_rate' => 2]], $client);
+
+        $child->end();
+        $this->assertSame($segment, $scope->getStreamedSpan());
+
+        $segment->end();
+        $this->assertNull($scope->getStreamedSpan());
+
+        // Once the unsampled segment ends, a new service span runs sampling again
+        $next = SpanSampler::startSpan('GET /users');
+        $this->assertNotInstanceOf(NoOpStreamedSpan::class, $next);
+        $this->assertSame($next, $scope->getStreamedSpan());
+        $this->assertSame(['GET /health', 'GET /users'], $sampledNames);
+        $next->end();
+    }
+
+    public function testExplicitNoOpParentReturnsNoOpSpanAndRestoresPrevious(): void
+    {
+        $client = new Client(new Options([
+            'trace_lifecycle' => 'stream',
+            'send_client_reports' => true,
+            'traces_sampler' => static function (SamplingContext $context): float {
+                $name = $context->getTransactionContext() !== null ? $context->getTransactionContext()->getName() : '';
+
+                return $name === 'unsampled' ? 0.0 : 1.0;
+            },
+        ]), StubTransport::getInstance());
+
+        SentrySdk::init($client);
+        $scope = SentrySdk::getIsolationScope();
+
+        $active = SpanSampler::startSpan('active');
+        $unsampled = SpanSampler::startSpan('unsampled', [], null, false);
+        $this->assertInstanceOf(NoOpStreamedSpan::class, $unsampled);
+        $this->assertSame($active, $scope->getStreamedSpan());
+
+        $child = SpanSampler::startSpan('child', [], $unsampled, true);
+        $this->assertInstanceOf(NoOpStreamedSpan::class, $child);
+        $this->assertSame($child, $scope->getStreamedSpan());
+        $this->assertClientReports(['span' => ['sample_rate' => 2]], $client);
+
+        $child->end();
+        $this->assertSame($active, $scope->getStreamedSpan());
+
+        $active->end();
+        $this->assertNull($scope->getStreamedSpan());
+    }
+
+    public function testOutOfOrderCompletionNeverOverwritesNewerSpanOrRestoresEndedSpan(): void
+    {
+        SentrySdk::init(new Client(new Options([
+            'trace_lifecycle' => 'stream',
+            'traces_sampler' => static function (SamplingContext $context): float {
+                $name = $context->getTransactionContext() !== null ? $context->getTransactionContext()->getName() : '';
+
+                return $name === 'unsampled' ? 0.0 : 1.0;
+            },
+        ]), StubTransport::getInstance()));
+
+        $scope = SentrySdk::getIsolationScope();
+
+        // Case 1: parent ends before child
+        $parent = SpanSampler::startSpan('parent');
+        $child = SpanSampler::startSpan('child');
+        $parent->end();
+        $this->assertSame($child, $scope->getStreamedSpan());
+
+        $child->end();
+        $this->assertNull($scope->getStreamedSpan());
+
+        // Case 2: middle span ends before innermost span
+        $outer = SpanSampler::startSpan('outer');
+        $middle = SpanSampler::startSpan('middle');
+        $inner = SpanSampler::startSpan('inner');
+        $middle->end();
+        $this->assertSame($inner, $scope->getStreamedSpan());
+
+        $inner->end();
+        $this->assertSame($outer, $scope->getStreamedSpan());
+
+        $outer->end();
+        $this->assertNull($scope->getStreamedSpan());
+
+        // Case 3: unsampled active NoOpStreamedSpan ends before its child
+        $sampled = SpanSampler::startSpan('sampled');
+        $unsampled = SpanSampler::startSpan('unsampled', [], null);
+        $unsampledChild = SpanSampler::startSpan('unsampled-child');
+        $unsampled->end();
+        $this->assertSame($unsampledChild, $scope->getStreamedSpan());
+
+        $unsampledChild->end();
+        $this->assertSame($sampled, $scope->getStreamedSpan());
+
+        $sampled->end();
+        $this->assertNull($scope->getStreamedSpan());
+    }
+
+    public function testNestedScopesIsolateActiveStreamedSpan(): void
+    {
+        SentrySdk::init(new Client(new Options([
+            'trace_lifecycle' => 'stream',
+            'traces_sample_rate' => 1.0,
+        ]), StubTransport::getInstance()));
+
+        $outerScope = SentrySdk::getIsolationScope();
+        $outerSpan = SpanSampler::startSpan('outer');
+        $innerSpan = null;
+
+        withIsolationScope(function (IsolationScope $innerScope) use ($outerScope, $outerSpan, &$innerSpan): void {
+            $this->assertSame($outerSpan, $innerScope->getStreamedSpan());
+
+            $innerSpan = SpanSampler::startSpan('inner');
+            $this->assertSame($innerSpan, $innerScope->getStreamedSpan());
+            $this->assertSame($outerSpan, $outerScope->getStreamedSpan());
+            $this->assertSame($outerSpan->getSpanId(), $innerSpan->getParentSpanId());
+            $this->assertSame($outerSpan, $innerSpan->getSegment());
+        });
+
+        // Leaving the forked scope without ending innerSpan leaves outerScope intact
+        $this->assertSame($outerSpan, $outerScope->getStreamedSpan());
+        $this->assertNotNull($innerSpan);
+        $innerSpan->end();
+        $this->assertSame($outerSpan, $outerScope->getStreamedSpan());
+
+        // Ending outerSpan inside a nested scope restores outerScope without affecting the inner scope
+        withIsolationScope(function (IsolationScope $innerScope) use ($outerScope, $outerSpan): void {
+            $outerSpan->end();
+            $this->assertNull($outerScope->getStreamedSpan());
+            $this->assertSame($outerSpan, $innerScope->getStreamedSpan());
+        });
+
+        $this->assertNull($outerScope->getStreamedSpan());
+    }
+
+    public function testPreviousSpanIsRestoredBeforeUserResolverRunsDuringEnd(): void
+    {
+        SentrySdk::init(new Client(new Options([
+            'trace_lifecycle' => 'stream',
+            'traces_sample_rate' => 1.0,
+        ]), StubTransport::getInstance()));
+
+        $scope = SentrySdk::getIsolationScope();
+        $segment = SpanSampler::startSpan('segment');
+        $child = SpanSampler::startSpan('child');
+        $activeDuringResolver = null;
+
+        $scope->setUserResolver(static function () use ($scope, &$activeDuringResolver): UserDataBag {
+            $activeDuringResolver = $scope->getStreamedSpan();
+
+            return new UserDataBag('42');
+        });
+
+        $child->end();
+        $this->assertSame($segment, $activeDuringResolver);
+        $this->assertSame($segment, $scope->getStreamedSpan());
+
+        $segment->end();
+        $this->assertNull($scope->getStreamedSpan());
+    }
+
+    public function testEndedActiveTraceDoesNotCreateReferenceCycle(): void
+    {
+        SentrySdk::init(new Client(new Options([
+            'trace_lifecycle' => 'stream',
+            'traces_sample_rate' => 1.0,
+        ]), StubTransport::getInstance()));
+
+        gc_collect_cycles();
+
+        $segment = SpanSampler::startSpan('segment');
+        $child = SpanSampler::startSpan('child');
+        $child->end();
+        $segment->end();
+        unset($child, $segment);
+        StubTransport::$events = [];
+
+        $this->assertSame(0, gc_collect_cycles());
     }
 }

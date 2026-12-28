@@ -67,6 +67,11 @@ class StreamedSpan
     private $scope;
 
     /**
+     * @var self|null The active span on the scope that this span replaced
+     */
+    private $previousSpan;
+
+    /**
      * @param array<array-key, mixed> $attributes
      * @param SpanId|null             $parentSpanId The parent, which can be a span of another service
      * @param self|null               $segment      The segment this span belongs to or null to create a segment
@@ -80,7 +85,8 @@ class StreamedSpan
         ?SpanId $parentSpanId = null,
         ?self $segment = null,
         ?float $startTimestamp = null,
-        ?IsolationScope $scope = null
+        ?IsolationScope $scope = null,
+        bool $active = false
     ) {
         $this->name = $name;
         $this->traceId = $traceId;
@@ -96,12 +102,24 @@ class StreamedSpan
         ]);
         $this->setAttributes($attributes);
         $this->scope = $scope;
+
+        if ($active && $scope !== null) {
+            $this->previousSpan = $scope->getStreamedSpan();
+
+            // Otherwise overlapping spans would keep all spans before them in memory
+            if ($this->previousSpan !== null) {
+                $this->previousSpan->skipEndedPreviousSpans();
+            }
+
+            $scope->setStreamedSpan($this);
+        }
     }
 
     public function __clone()
     {
         $this->attributes = clone $this->attributes;
         $this->scope = null;
+        $this->previousSpan = null;
     }
 
     public function getName(): string
@@ -235,13 +253,12 @@ class StreamedSpan
         }
 
         $this->endTimestamp = $endTimestamp ?? microtime(true);
+        $scope = $this->restoreScope();
 
-        if ($this->scope === null) {
+        if ($scope === null) {
             return;
         }
 
-        $scope = $this->scope;
-        $this->scope = null;
         $client = SentrySdk::getClient($scope);
 
         if ($client instanceof NoOpClient) {
@@ -249,5 +266,31 @@ class StreamedSpan
         }
 
         SentrySdk::getCurrentRuntimeContext()->getSpansAggregator()->add($this, $client, $scope);
+    }
+
+    /**
+     * Restores the previous active span on the owning scope when this span is
+     * still active, skipping any earlier spans that have already ended.
+     */
+    protected function restoreScope(): ?IsolationScope
+    {
+        $scope = $this->scope;
+        $this->scope = null;
+
+        if ($scope !== null && $scope->getStreamedSpan() === $this) {
+            $this->skipEndedPreviousSpans();
+            $scope->setStreamedSpan($this->previousSpan);
+            $this->previousSpan = null;
+        }
+
+        return $scope;
+    }
+
+    private function skipEndedPreviousSpans(): void
+    {
+        // The scope is removed when a span ends
+        while ($this->previousSpan !== null && $this->previousSpan->scope === null) {
+            $this->previousSpan = $this->previousSpan->previousSpan;
+        }
     }
 }

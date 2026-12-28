@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Sentry\Tracing;
 
 use Sentry\Attributes\AttributeBag;
+use Sentry\State\IsolationScope;
 
 /**
  * This class is a streamed span that records no data and is never sent. It is
@@ -15,9 +16,9 @@ final class NoOpStreamedSpan extends StreamedSpan
     /**
      * @internal
      */
-    public function __construct()
+    public function __construct(?IsolationScope $scope = null)
     {
-        parent::__construct('', new TraceId('00000000000000000000000000000000'));
+        parent::__construct('', new TraceId('00000000000000000000000000000000'), [], null, null, null, $scope, $scope !== null);
     }
 
     public function setName(string $name): StreamedSpan
@@ -57,5 +58,6 @@ final class NoOpStreamedSpan extends StreamedSpan
 
     public function end(?float $endTimestamp = null): void
     {
+        $this->restoreScope();
     }
 }
