@@ -573,6 +573,32 @@ final class ScopeTest extends TestCase
         $this->assertEquals(UserDataBag::createFromUserIdentifier('isolation_id'), $globalScope->merge($isolationScope)->getUser());
     }
 
+    public function testGetMergedUserMatchesTheUserOfTheMergedScopes(): void
+    {
+        $resolver = static function (): UserDataBag {
+            return UserDataBag::createFromArray(['id' => 'resolved_id', 'ip_address' => '127.0.0.1']);
+        };
+
+        foreach ([[null, null], ['global', null], [null, 'isolation'], ['global', 'isolation']] as [$globalName, $isolationName]) {
+            foreach ([[false, false], [true, false], [false, true]] as [$globalResolver, $isolationResolver]) {
+                $globalScope = new GlobalScope();
+                $isolationScope = new IsolationScope();
+
+                foreach ([[$globalScope, $globalName, $globalResolver], [$isolationScope, $isolationName, $isolationResolver]] as [$scope, $name, $hasResolver]) {
+                    if ($name !== null) {
+                        $scope->setUser(['username' => $name]);
+                    }
+
+                    if ($hasResolver) {
+                        $scope->setUserResolver($resolver);
+                    }
+                }
+
+                $this->assertEquals($globalScope->merge($isolationScope)->getUser(), $globalScope->getMergedUser($isolationScope));
+            }
+        }
+    }
+
     public function testRemoveUser(): void
     {
         $scope = new IsolationScope();

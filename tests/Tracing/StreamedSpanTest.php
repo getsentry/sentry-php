@@ -76,6 +76,16 @@ final class StreamedSpanTest extends TestCase
         ], $span->getAttributes()->toSimpleArray());
     }
 
+    public function testCloneDoesNotShareAttributes(): void
+    {
+        $span = new StreamedSpan('job', TraceId::generate(), ['foo' => 'bar']);
+        $clone = clone $span;
+        $clone->setAttribute('foo', 'baz');
+
+        $this->assertSame('bar', $span->getAttributes()->toSimpleArray()['foo']);
+        $this->assertSame('baz', $clone->getAttributes()->toSimpleArray()['foo']);
+    }
+
     public function testStartAttributesOverrideDefaults(): void
     {
         $span = new StreamedSpan('SELECT', TraceId::generate(), ['sentry.origin' => 'auto.db', 'sentry.op' => 'db']);
