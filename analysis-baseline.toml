@@ -211,12 +211,6 @@ message = "Redundant `!==` comparison: left-hand side is always not identical to
 count = 1
 
 [[issues]]
-file = "src/Integration/TransactionIntegration.php"
-code = "redundant-type-comparison"
-message = "Redundant condition: variable `$_SERVER['REQUEST_URI']` (type `non-empty-string`) is already known to be `string`."
-count = 1
-
-[[issues]]
 file = "src/Logger/DebugLogger.php"
 code = "mixed-argument"
 message = "Invalid argument type for argument #2 of `sprintf`: expected `Stringable|null|scalar`, but found `mixed`."
