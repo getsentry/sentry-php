@@ -1003,14 +1003,19 @@ final class ContinuousProfilerTest extends TestCase
      */
     public function testStopDiscardsProfileChunkWithOnlyIdleSamples(): void
     {
-        $this->bindClient([
-            'profile_session_sample_rate' => 1.0,
-            'send_client_reports' => true,
-        ]);
-
-        $profiler = new ContinuousProfiler();
+        // Excimer can take a sample at any moment while the profiler runs. Such a sample is flushed at once and
+        // discarded, as no client is bound yet, so only the idle sample added by the pause is left
+        $profiler = new ContinuousProfiler(1);
         $profiler->start();
         $profiler->pause();
+
+        $profiler->onClientBound($this->bindClient([
+            'profile_session_sample_rate' => 1.0,
+            'send_client_reports' => true,
+        ]));
+
+        $this->assertTrue($profiler->isPaused());
+
         $profiler->stop();
 
         $this->assertSame([], StubTransport::$events);
