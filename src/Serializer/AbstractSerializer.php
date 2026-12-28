@@ -393,7 +393,7 @@ abstract class AbstractSerializer
         $className = \get_class($date);
 
         $timezone = $date->getTimezone();
-        if ($timezone && $timezone->getName() !== 'UTC') {
+        if ($timezone instanceof \DateTimeZone && $timezone->getName() !== 'UTC') {
             $formatted .= ' ' . $date->format('eP');
         }
 

@@ -812,12 +812,6 @@ count = 1
 
 [[issues]]
 file = "src/Serializer/AbstractSerializer.php"
-code = "invalid-operand"
-message = "Left operand in `&&` operation is an `object`."
-count = 1
-
-[[issues]]
-file = "src/Serializer/AbstractSerializer.php"
 code = "mixed-argument"
 message = "Invalid argument type for argument #1 of `method_exists`: expected `object|string`, but found `nonnull`."
 count = 1
