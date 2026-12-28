@@ -11,6 +11,7 @@ use Sentry\ClientReport\ClientReportAggregator;
 use Sentry\ClientReport\Reason;
 use Sentry\Event;
 use Sentry\EventId;
+use Sentry\NoOpClient;
 use Sentry\SentrySdk;
 use Sentry\State\IsolationScope;
 use Sentry\State\Scope;
@@ -46,6 +47,11 @@ final class LogsAggregator
 
         $isolationScope = SentrySdk::getIsolationScope();
         $client = SentrySdk::getClient($isolationScope);
+
+        if ($client instanceof NoOpClient) {
+            return;
+        }
+
         $globalScope = SentrySdk::getGlobalScope();
         $scope = $globalScope->merge($isolationScope);
 
