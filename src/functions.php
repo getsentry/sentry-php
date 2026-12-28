@@ -87,6 +87,7 @@ use Sentry\Transport\TransportInterface;
  *     sample_rate?: float|int,
  *     send_client_reports?: bool,
  *     server_name?: string,
+ *     span_flush_threshold?: int,
  *     spotlight?: bool|string|null,
  *     strict_trace_continuation?: bool,
  *     tags?: array<string, string>,

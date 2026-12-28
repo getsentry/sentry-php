@@ -159,6 +159,29 @@ final class Options
     }
 
     /**
+     * Gets the number of buffered spans of a trace that trigger an immediate flush.
+     */
+    public function getSpanFlushThreshold(): int
+    {
+        /**
+         * @var int $spanFlushThreshold
+         */
+        $spanFlushThreshold = $this->options['span_flush_threshold'];
+
+        return $spanFlushThreshold;
+    }
+
+    /**
+     * Sets the number of buffered spans of a trace that trigger an immediate flush.
+     * No spans are dropped when it is reached. It only has an effect if the
+     * `trace_lifecycle` option is set to `stream`.
+     */
+    public function setSpanFlushThreshold(int $spanFlushThreshold): self
+    {
+        return $this->updateOptions(['span_flush_threshold' => $spanFlushThreshold]);
+    }
+
+    /**
      * Sets the sampling factor to apply to transactions. A value of 0 will deny
      * sending any transactions, and a value of 1 will send 100% of transactions.
      *
@@ -1240,6 +1263,7 @@ final class Options
         $resolver->setAllowedTypes('sample_rate', ['int', 'float']);
         $resolver->setAllowedTypes('log_flush_threshold', ['null', 'int']);
         $resolver->setAllowedTypes('metric_flush_threshold', ['null', 'int']);
+        $resolver->setAllowedTypes('span_flush_threshold', 'int');
         $resolver->setAllowedTypes('traces_sample_rate', ['null', 'int', 'float']);
         $resolver->setAllowedTypes('traces_sampler', ['null', 'callable']);
         $resolver->setAllowedTypes('trace_lifecycle', 'string');
@@ -1303,6 +1327,7 @@ final class Options
         $resolver->setAllowedValues('max_breadth', \Closure::fromCallable([$this, 'validateMaxBreadthOption']));
         $resolver->setAllowedValues('log_flush_threshold', \Closure::fromCallable([$this, 'validateLogFlushThresholdOption']));
         $resolver->setAllowedValues('metric_flush_threshold', \Closure::fromCallable([$this, 'validateMetricFlushThresholdOption']));
+        $resolver->setAllowedValues('span_flush_threshold', \Closure::fromCallable([$this, 'validateSpanFlushThresholdOption']));
 
         $resolver->setNormalizer('dsn', \Closure::fromCallable([$this, 'normalizeDsnOption']));
         $resolver->setNormalizer('data_collection', \Closure::fromCallable([$this, 'normalizeDataCollectionOption']));
@@ -1328,6 +1353,7 @@ final class Options
             'sample_rate' => 1,
             'log_flush_threshold' => null,
             'metric_flush_threshold' => null,
+            'span_flush_threshold' => 1000,
             'traces_sample_rate' => null,
             'traces_sampler' => null,
             'trace_lifecycle' => 'static',
@@ -1621,6 +1647,16 @@ final class Options
     private function validateMetricFlushThresholdOption(?int $metricFlushThreshold): bool
     {
         return $metricFlushThreshold === null || $metricFlushThreshold > 0;
+    }
+
+    /**
+     * Validates that the value passed to the "span_flush_threshold" option is valid.
+     *
+     * @param int $spanFlushThreshold The value to validate
+     */
+    private function validateSpanFlushThresholdOption(int $spanFlushThreshold): bool
+    {
+        return $spanFlushThreshold > 0;
     }
 
     /**
