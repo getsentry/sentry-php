@@ -255,9 +255,11 @@ final class DataCollectionOptions
         $resolver->setAllowedValues('http_headers.response', $isValidKeyValueCollection);
         $resolver->setAllowedValues('url_query_params', $isValidKeyValueCollection);
         $resolver->setAllowedValues('stack_frame_variables', $isValidKeyValueCollection);
-        $resolver->setAllowedValues('http_bodies', static function (array $value): bool {
+        /** @param array<string|HttpMessageType> $value */
+        $isValidHttpBodies = static function (array $value): bool {
             return array_diff($value, HttpMessageType::TYPES) === [];
-        });
+        };
+        $resolver->setAllowedValues('http_bodies', $isValidHttpBodies);
         $resolver->setAllowedValues('frame_context_lines', static function (int $value): bool {
             return $value >= 0;
         });
