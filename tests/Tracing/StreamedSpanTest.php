@@ -1,0 +1,144 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Sentry\Tests\Tracing;
+
+use PHPUnit\Framework\TestCase;
+use Sentry\Tests\TestUtil\ClockMock;
+use Sentry\Tracing\SpanId;
+use Sentry\Tracing\StreamedSpan;
+use Sentry\Tracing\StreamedSpanStatus;
+use Sentry\Tracing\TraceId;
+
+/**
+ * @group time-sensitive
+ */
+final class StreamedSpanTest extends TestCase
+{
+    public function testSegmentDefaults(): void
+    {
+        ClockMock::withClockMock(1598660006);
+
+        $traceId = TraceId::generate();
+        $span = new StreamedSpan('GET /users', $traceId);
+
+        $this->assertSame('GET /users', $span->getName());
+        $this->assertSame($traceId, $span->getTraceId());
+        $this->assertNull($span->getParentSpanId());
+        $this->assertTrue($span->isSegment());
+        $this->assertSame($span, $span->getSegment());
+        $this->assertSame(StreamedSpanStatus::ok(), $span->getStatus());
+        $this->assertSame(1598660006.0, $span->getStartTimestamp());
+        $this->assertNull($span->getEndTimestamp());
+        $this->assertSame([
+            'sentry.origin' => 'manual',
+            'sentry.trace_lifecycle' => 'stream',
+        ], $span->getAttributes()->toSimpleArray());
+    }
+
+    public function testSegmentWithRemoteParent(): void
+    {
+        $parentSpanId = SpanId::generate();
+        $span = new StreamedSpan('GET /users', TraceId::generate(), [], $parentSpanId);
+
+        $this->assertSame($parentSpanId, $span->getParentSpanId());
+        $this->assertTrue($span->isSegment());
+    }
+
+    public function testChildReferencesSegment(): void
+    {
+        $segment = new StreamedSpan('GET /users', TraceId::generate());
+        $child = new StreamedSpan('SELECT', $segment->getTraceId(), [], $segment->getSpanId(), $segment);
+
+        $this->assertFalse($child->isSegment());
+        $this->assertSame($segment, $child->getSegment());
+        $this->assertFalse($child->getSpanId()->isEqualTo($segment->getSpanId()));
+    }
+
+    public function testSettersChangeSpan(): void
+    {
+        $span = new StreamedSpan('raw', TraceId::generate());
+        $result = $span->setName('GET /users')
+            ->setStatus(StreamedSpanStatus::error())
+            ->setAttribute('foo', 'bar')
+            ->setAttributes(['foo' => 'baz', 'count' => 2, 'removed' => true])
+            ->removeAttribute('removed');
+
+        $this->assertSame($span, $result);
+        $this->assertSame('GET /users', $span->getName());
+        $this->assertSame(StreamedSpanStatus::error(), $span->getStatus());
+        $this->assertSame([
+            'sentry.origin' => 'manual',
+            'sentry.trace_lifecycle' => 'stream',
+            'foo' => 'baz',
+            'count' => 2,
+        ], $span->getAttributes()->toSimpleArray());
+    }
+
+    public function testStartAttributesOverrideDefaults(): void
+    {
+        $span = new StreamedSpan('SELECT', TraceId::generate(), ['sentry.origin' => 'auto.db', 'sentry.op' => 'db']);
+
+        $this->assertSame([
+            'sentry.origin' => 'auto.db',
+            'sentry.trace_lifecycle' => 'stream',
+            'sentry.op' => 'db',
+        ], $span->getAttributes()->toSimpleArray());
+    }
+
+    public function testAttributesWithNonStringKeysAreIgnored(): void
+    {
+        $span = new StreamedSpan('job', TraceId::generate(), ['foo', 'bar' => 'baz']);
+        $span->setAttributes(['qux', '404' => true]);
+
+        $this->assertSame([
+            'sentry.origin' => 'manual',
+            'sentry.trace_lifecycle' => 'stream',
+            'bar' => 'baz',
+        ], $span->getAttributes()->toSimpleArray());
+    }
+
+    public function testEndUsesCurrentTime(): void
+    {
+        ClockMock::withClockMock(1598660006);
+        $span = new StreamedSpan('job', TraceId::generate());
+
+        ClockMock::withClockMock(1598660010);
+        $span->end();
+
+        $this->assertSame(1598660006.0, $span->getStartTimestamp());
+        $this->assertSame(1598660010.0, $span->getEndTimestamp());
+    }
+
+    public function testCustomTimestamps(): void
+    {
+        $span = new StreamedSpan('SELECT', TraceId::generate(), [], null, null, 1598660001.5);
+        $span->end(1598660002.5);
+
+        $this->assertSame(1598660001.5, $span->getStartTimestamp());
+        $this->assertSame(1598660002.5, $span->getEndTimestamp());
+    }
+
+    public function testEndingAgainKeepsFirstEndTimestamp(): void
+    {
+        $span = new StreamedSpan('job', TraceId::generate());
+        $span->end(1598660002.5);
+        $span->end(1598660009.5);
+        $span->end();
+
+        $this->assertSame(1598660002.5, $span->getEndTimestamp());
+    }
+
+    public function testSegmentDoesNotReferenceItself(): void
+    {
+        gc_collect_cycles();
+
+        $span = new StreamedSpan('job', TraceId::generate());
+        $span->end();
+        unset($span);
+
+        // A cycle would only be freed by the garbage collector, which long-running workers rarely trigger
+        $this->assertSame(0, gc_collect_cycles());
+    }
+}
