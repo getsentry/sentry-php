@@ -392,7 +392,7 @@ class Client implements ClientInterface
 
         return \sprintf(
             '%s%s [%s]',
-            $level !== null ? $level . ' ' : '',
+            $level !== null ? (string) $level . ' ' : '',
             (string) $event->getType(),
             (string) $event->getId()
         );
