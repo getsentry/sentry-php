@@ -22,7 +22,7 @@ final class LogsTest extends TestCase
 {
     public function testLogSent(): void
     {
-        $this->assertEvent(function (Event $event) {
+        $this->assertEvent(function (Event $event): void {
             $this->assertCount(1, $event->getLogs());
 
             $logItem = $event->getLogs()[0];
@@ -39,7 +39,7 @@ final class LogsTest extends TestCase
     public function testLogNotSentWithBeforeSendLogOption(): void
     {
         $this->assertEvent(
-            function (Event $event) {
+            function (Event $event): void {
                 $this->assertCount(1, $event->getLogs());
 
                 $logItem = $event->getLogs()[0];
@@ -68,7 +68,7 @@ final class LogsTest extends TestCase
 
     public function testLogWithTemplate(): void
     {
-        $this->assertEvent(function (Event $event) {
+        $this->assertEvent(function (Event $event): void {
             $this->assertCount(1, $event->getLogs());
 
             $logItem = $event->getLogs()[0];
@@ -84,7 +84,7 @@ final class LogsTest extends TestCase
 
     public function testLogWithNestedAttributes(): void
     {
-        $this->assertEvent(function (Event $event) {
+        $this->assertEvent(function (Event $event): void {
             $this->assertCount(1, $event->getLogs());
 
             $logItem = $event->getLogs()[0];
@@ -117,7 +117,7 @@ final class LogsTest extends TestCase
      */
     public function testLoggerSetsCorrectLevel(LogLevel $level): void
     {
-        $this->assertEvent(function (Event $event) use ($level) {
+        $this->assertEvent(function (Event $event) use ($level): void {
             $this->assertCount(1, $event->getLogs());
 
             $this->assertEquals($level, $event->getLogs()[0]->getLevel());

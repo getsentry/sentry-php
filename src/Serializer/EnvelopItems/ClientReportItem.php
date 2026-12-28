@@ -17,7 +17,7 @@ class ClientReportItem implements EnvelopeItemInterface
         $headers = ['type' => 'client_report'];
         $body = [
             'timestamp' => $event->getTimestamp(),
-            'discarded_events' => array_map(static function (DiscardedEvent $report) {
+            'discarded_events' => array_map(static function (DiscardedEvent $report): array {
                 return [
                     'category' => $report->getCategory(),
                     'reason' => $report->getReason(),

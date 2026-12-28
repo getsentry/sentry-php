@@ -341,7 +341,7 @@ final class MetricsTest extends TestCase
     public function testBeforeSendMetricAltersContent(): void
     {
         SentrySdk::init(new Client(new Options([
-            'before_send_metric' => static function (Metric $metric) {
+            'before_send_metric' => static function (Metric $metric): Metric {
                 $metric->setValue(99999);
 
                 return $metric;
