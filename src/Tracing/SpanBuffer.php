@@ -8,6 +8,7 @@ use Sentry\Attributes\AttributeBag;
 use Sentry\Client;
 use Sentry\ClientInterface;
 use Sentry\Event;
+use Sentry\Integration\EnvironmentIntegration;
 
 /**
  * This class holds the ended spans of one client and trace until they are sent.
@@ -59,6 +60,12 @@ final class SpanBuffer implements \Countable
     public function applyClientAttributes(StreamedSpan $span): void
     {
         $span->getAttributes()->addMissing($this->clientAttributes);
+
+        $integration = $span->isSegment() ? $this->client->getIntegration(EnvironmentIntegration::class) : null;
+
+        if ($integration !== null) {
+            $span->getAttributes()->addMissing($integration->getSegmentAttributes());
+        }
     }
 
     public function add(StreamedSpan $span): void
@@ -103,6 +110,13 @@ final class SpanBuffer implements \Countable
             $attributes['sentry.sdk.version'] = $client->getSdkVersion();
         }
 
-        return AttributeBag::fromNonEmpty($attributes);
+        $bag = AttributeBag::fromNonEmpty($attributes);
+        $integration = $client->getIntegration(EnvironmentIntegration::class);
+
+        if ($integration !== null) {
+            $bag->addMissing($integration->getSpanAttributes());
+        }
+
+        return $bag;
     }
 }

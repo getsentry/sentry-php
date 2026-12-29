@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Sentry\Integration;
 
+use Sentry\Attributes\AttributeBag;
 use Sentry\Context\OsContext;
 use Sentry\Context\RuntimeContext;
 use Sentry\Event;
@@ -32,6 +33,39 @@ final class EnvironmentIntegration implements IntegrationInterface
 
             return $event;
         });
+    }
+
+    /**
+     * Gets the attributes that are added to every streamed span.
+     *
+     * @internal
+     */
+    public function getSpanAttributes(): AttributeBag
+    {
+        return AttributeBag::fromNonEmpty([
+            'process.runtime.name' => 'php',
+            'process.runtime.version' => PHPVersion::parseVersion(),
+            'runtime.sapi' => \PHP_SAPI,
+            'os.name' => \function_exists('php_uname') ? php_uname('s') : null,
+        ]);
+    }
+
+    /**
+     * Gets the attributes that are only added to streamed service spans.
+     *
+     * @internal
+     */
+    public function getSegmentAttributes(): AttributeBag
+    {
+        if (!\function_exists('php_uname')) {
+            return new AttributeBag();
+        }
+
+        return AttributeBag::fromNonEmpty([
+            'os.version' => php_uname('r'),
+            'os.build_id' => php_uname('v'),
+            'os.kernel_version' => php_uname('a'),
+        ]);
     }
 
     private function updateRuntimeContext(?RuntimeContext $runtimeContext): RuntimeContext

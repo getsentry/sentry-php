@@ -8,6 +8,8 @@ use PHPUnit\Framework\TestCase;
 use Sentry\Client;
 use Sentry\ClientInterface;
 use Sentry\Event;
+use Sentry\Integration\EnvironmentIntegration;
+use Sentry\Integration\IntegrationInterface;
 use Sentry\Options;
 use Sentry\SentrySdk;
 use Sentry\Serializer\PayloadSerializer;
@@ -23,6 +25,7 @@ use Sentry\Tracing\StreamedSpan;
 use Sentry\Tracing\StreamedSpanStatus;
 use Sentry\Tracing\TraceId;
 use Sentry\UserDataBag;
+use Sentry\Util\PHPVersion;
 
 final class SpansAggregatorTest extends TestCase
 {
@@ -193,17 +196,94 @@ final class SpansAggregatorTest extends TestCase
             'sentry.release' => '1.0.0',
             'sentry.environment' => 'test',
             'server.address' => 'web-1',
+            'process.runtime.name' => 'php',
+            'process.runtime.version' => PHPVersion::parseVersion(),
+            'runtime.sapi' => \PHP_SAPI,
+            'os.name' => php_uname('s'),
             'user.id' => '42',
             'user.email' => 'foo@example.com',
             'user.name' => 'foo',
             'user.ip_address' => '127.0.0.1',
+        ];
+        $expectedSegmentAttributes = [
+            'sentry.segment.name.source' => 'custom',
+            'os.version' => php_uname('r'),
+            'os.build_id' => php_uname('v'),
+            'os.kernel_version' => php_uname('a'),
         ];
 
         $this->assertCount(2, $spans);
         $this->assertSame('SELECT', $spans[0]->getName());
         $this->assertEquals($expectedAttributes, $spans[0]->getAttributes()->toSimpleArray());
         $this->assertSame('GET /users/{id}', $spans[1]->getName());
-        $this->assertEquals($expectedAttributes + ['sentry.segment.name.source' => 'custom'], $spans[1]->getAttributes()->toSimpleArray());
+        $this->assertEquals($expectedAttributes + $expectedSegmentAttributes, $spans[1]->getAttributes()->toSimpleArray());
+    }
+
+    /**
+     * @dataProvider disabledEnvironmentIntegrationDataProvider
+     *
+     * @param array<string, mixed> $options
+     */
+    public function testAddOmitsRuntimeAndOsAttributesWhenEnvironmentIntegrationIsDisabled(array $options): void
+    {
+        $client = new Client(new Options($options), StubTransport::getInstance());
+
+        $segment = new StreamedSpan('GET /users', TraceId::generate());
+        $child = new StreamedSpan('SELECT', $segment->getTraceId(), [], $segment->getSpanId(), $segment);
+
+        $child->end();
+        $this->aggregator->add($child, $client);
+        $segment->end();
+        $this->aggregator->add($segment, $client);
+
+        $this->assertCount(1, StubTransport::$events);
+
+        $spans = StubTransport::$events[0]->getStreamedSpans();
+        $this->assertCount(2, $spans);
+
+        foreach ($spans as $sentSpan) {
+            $attributes = $sentSpan->getAttributes()->toSimpleArray();
+
+            foreach (['process.runtime.name', 'process.runtime.version', 'runtime.sapi', 'os.name', 'os.version', 'os.build_id', 'os.kernel_version'] as $key) {
+                $this->assertArrayNotHasKey($key, $attributes);
+            }
+        }
+    }
+
+    public static function disabledEnvironmentIntegrationDataProvider(): iterable
+    {
+        yield 'default integrations disabled' => [
+            ['default_integrations' => false],
+        ];
+
+        yield 'EnvironmentIntegration removed via callback' => [
+            [
+                'integrations' => static function (array $integrations): array {
+                    return array_values(array_filter($integrations, static function (IntegrationInterface $integration): bool {
+                        return !$integration instanceof EnvironmentIntegration;
+                    }));
+                },
+            ],
+        ];
+    }
+
+    public function testAddKeepsExplicitRuntimeAndOsAttributes(): void
+    {
+        $attributes = [
+            'process.runtime.name' => 'custom-php',
+            'os.name' => 'CustomOS',
+            'os.build_id' => 'custom-build',
+        ];
+        $segment = new StreamedSpan('GET /users', TraceId::generate(), $attributes);
+
+        $segment->end();
+        $this->aggregator->add($segment, $this->client);
+
+        $sentAttributes = StubTransport::$events[0]->getStreamedSpans()[0]->getAttributes()->toSimpleArray();
+
+        $this->assertSame($attributes, array_intersect_key($sentAttributes, $attributes));
+        $this->assertSame(PHPVersion::parseVersion(), $sentAttributes['process.runtime.version']);
+        $this->assertSame(php_uname('r'), $sentAttributes['os.version']);
     }
 
     public function testAddKeepsExplicitAttributesAndOmitsEmptyOnes(): void
