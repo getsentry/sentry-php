@@ -7,6 +7,8 @@ namespace Sentry\Tracing;
 use Sentry\Attributes\AttributeBag;
 use Sentry\NoOpClient;
 use Sentry\Options;
+use Sentry\Profiling\ProfileChunk;
+use Sentry\Profiling\Profiles;
 use Sentry\SentrySdk;
 use Sentry\State\IsolationScope;
 
@@ -122,6 +124,7 @@ class StreamedSpan
             'sentry.trace_lifecycle' => 'stream',
         ]);
         $this->setAttributes($attributes);
+        $this->linkToProfiler();
         $this->scope = $scope;
 
         if ($active && $scope !== null) {
@@ -263,6 +266,22 @@ class StreamedSpan
     }
 
     /**
+     * Links the span to the continuous profiler if it is running. Attributes that were set explicitly are kept.
+     *
+     * @internal
+     */
+    public function linkToProfiler(): void
+    {
+        $profilerId = Profiles::getInstance()->continuousProfiler()->getProfilerId();
+
+        if ($profilerId !== null) {
+            $this->attributes->setMissing('thread.id', ProfileChunk::THREAD_ID);
+            $this->attributes->setMissing('thread.name', ProfileChunk::THREAD_NAME);
+            $this->attributes->setMissing('sentry.profiler_id', $profilerId);
+        }
+    }
+
+    /**
      * Copies only the name and attributes from another span, keeping IDs,
      * segment, status, and timestamps intact.
      *
@@ -401,6 +420,10 @@ class StreamedSpan
 
         if ($scope === null) {
             return;
+        }
+
+        if ($this->isSegment()) {
+            Profiles::getInstance()->continuousProfiler()->stopForRootSpan((string) $this->spanId);
         }
 
         $client = SentrySdk::getClient($scope);

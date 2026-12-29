@@ -37,6 +37,7 @@ use Sentry\Tracing\Span;
 use Sentry\Tracing\SpanContext;
 use Sentry\Tracing\SpanId;
 use Sentry\Tracing\SpanStatus;
+use Sentry\Tracing\StreamedSpan;
 use Sentry\Tracing\TraceId;
 use Sentry\Tracing\Transaction;
 use Sentry\Tracing\TransactionContext;
@@ -2657,6 +2658,206 @@ final class FunctionsTest extends TestCase
     {
         yield 'sampler' => ['profiles_sampler'];
         yield 'factory' => ['profiler_factory'];
+    }
+
+    /**
+     * @requires extension excimer
+     */
+    public function testStartSpanProfilesSampledTracesInTraceLifecycle(): void
+    {
+        StubTransport::$events = [];
+
+        $seenProfilerIds = [];
+        SentrySdk::init(new Client(new Options([
+            'trace_lifecycle' => 'stream',
+            'traces_sample_rate' => 1.0,
+            'profile_lifecycle' => 'trace',
+            'profile_session_sample_rate' => 1.0,
+            'before_send_span' => static function (StreamedSpan $span) use (&$seenProfilerIds): StreamedSpan {
+                $profilerId = $span->getAttributes()->get('sentry.profiler_id');
+                $seenProfilerIds[$span->getName()] = $profilerId !== null ? $profilerId->getValue() : null;
+
+                return $span;
+            },
+        ]), StubTransport::getInstance()));
+
+        $profiler = Profiles::getInstance()->continuousProfiler();
+
+        $serviceSpan = startSpan('GET /users');
+
+        $this->assertTrue($profiler->isRunning());
+
+        $profilerId = $profiler->getProfilerId();
+        $this->assertNotNull($profilerId);
+
+        $childSpan = startSpan('SELECT 1');
+
+        self::busyWait(0.05);
+
+        $childSpan->end();
+
+        $this->assertTrue($profiler->isRunning());
+
+        $serviceSpan->end();
+
+        $this->assertFalse($profiler->isRunning());
+        $this->assertCount(2, StubTransport::$events);
+
+        [$chunkEvent, $spansEvent] = StubTransport::$events;
+
+        $this->assertSame(EventType::profileChunk(), $chunkEvent->getType());
+        $this->assertNotNull($chunkEvent->getProfileChunk());
+        $this->assertSame($profilerId, $chunkEvent->getProfileChunk()->getProfilerId());
+
+        $this->assertSame(EventType::spans(), $spansEvent->getType());
+        $spans = $spansEvent->getStreamedSpans();
+        $this->assertCount(2, $spans);
+
+        foreach ($spans as $span) {
+            $attributes = $span->getAttributes()->toSimpleArray();
+            $this->assertSame($profilerId, $attributes['sentry.profiler_id']);
+            $this->assertSame('0', $attributes['thread.id']);
+            $this->assertSame('main', $attributes['thread.name']);
+        }
+
+        $this->assertSame([
+            'SELECT 1' => $profilerId,
+            'GET /users' => $profilerId,
+        ], $seenProfilerIds);
+    }
+
+    /**
+     * @requires extension excimer
+     */
+    public function testContinuousProfilerRunsUntilTheLastSampledServiceSpanIsEnded(): void
+    {
+        StubTransport::$events = [];
+
+        SentrySdk::init(new Client(new Options([
+            'trace_lifecycle' => 'stream',
+            'traces_sample_rate' => 1.0,
+            'profile_lifecycle' => 'trace',
+            'profile_session_sample_rate' => 1.0,
+        ]), StubTransport::getInstance()));
+
+        $profiler = Profiles::getInstance()->continuousProfiler();
+
+        $firstServiceSpan = startSpan('first');
+        $secondServiceSpan = startSpan('second', [], null);
+
+        $profilerId = $profiler->getProfilerId();
+        $this->assertNotNull($profilerId);
+
+        self::busyWait(0.05);
+        $firstEndTimestamp = microtime(true);
+
+        $firstServiceSpan->end();
+        // Ending a service span again must not release another active root span
+        $firstServiceSpan->end();
+
+        $this->assertTrue($profiler->isRunning());
+        $this->assertSame($profilerId, $profiler->getProfilerId());
+
+        $childSpan = startSpan('second.child');
+        $childSpan->end();
+
+        self::busyWait(0.05);
+
+        $secondServiceSpan->end();
+
+        $this->assertFalse($profiler->isRunning());
+
+        $chunkEvents = array_values(array_filter(StubTransport::$events, static function (Event $event): bool {
+            return $event->getProfileChunk() !== null;
+        }));
+
+        $this->assertCount(1, $chunkEvents);
+        $this->assertSame($profilerId, $chunkEvents[0]->getProfileChunk()->getProfilerId());
+
+        $payload = $chunkEvents[0]->getProfileChunk()->getFormattedData($chunkEvents[0]);
+        $this->assertNotNull($payload);
+        $this->assertLessThan($firstEndTimestamp, $payload['profile']['samples'][0]['timestamp']);
+
+        $spansByName = [];
+        foreach (StubTransport::$events as $event) {
+            if ($event->getType() === EventType::spans()) {
+                foreach ($event->getStreamedSpans() as $span) {
+                    $spansByName[$span->getName()] = $span;
+                }
+            }
+        }
+
+        $this->assertSame(['first', 'second.child', 'second'], array_keys($spansByName));
+        foreach ($spansByName as $span) {
+            $attributes = $span->getAttributes()->toSimpleArray();
+            $this->assertSame($profilerId, $attributes['sentry.profiler_id']);
+            $this->assertSame('0', $attributes['thread.id']);
+            $this->assertSame('main', $attributes['thread.name']);
+        }
+    }
+
+    /**
+     * @requires extension excimer
+     */
+    public function testStartSpanLinksManualContinuousProfilerWithoutStoppingIt(): void
+    {
+        StubTransport::$events = [];
+
+        SentrySdk::init(new Client(new Options([
+            'trace_lifecycle' => 'stream',
+            'traces_sample_rate' => 1.0,
+            'profile_lifecycle' => 'manual',
+            'profile_session_sample_rate' => 1.0,
+        ]), StubTransport::getInstance()));
+
+        $profiler = Profiles::getInstance()->continuousProfiler();
+
+        profiler()->start();
+        $profilerId = $profiler->getProfilerId();
+        $this->assertNotNull($profilerId);
+
+        $serviceSpan = startSpan('GET /users');
+        $childSpan = startSpan('SELECT 1');
+
+        self::busyWait(0.05);
+
+        $childSpan->end();
+        $serviceSpan->end();
+
+        $this->assertTrue($profiler->isRunning());
+        $this->assertSame($profilerId, $profiler->getProfilerId());
+
+        profiler()->stop();
+
+        $this->assertFalse($profiler->isRunning());
+
+        $afterStopSpan = startSpan('after-stop');
+        $afterStopSpan->end();
+
+        $this->assertFalse($profiler->isRunning());
+
+        $spansEvents = array_values(array_filter(StubTransport::$events, static function (Event $event): bool {
+            return $event->getType() === EventType::spans();
+        }));
+        $chunkEvents = array_values(array_filter(StubTransport::$events, static function (Event $event): bool {
+            return $event->getProfileChunk() !== null;
+        }));
+
+        $this->assertCount(1, $chunkEvents);
+        $this->assertSame($profilerId, $chunkEvents[0]->getProfileChunk()->getProfilerId());
+        $this->assertCount(2, $spansEvents);
+
+        foreach ($spansEvents[0]->getStreamedSpans() as $span) {
+            $attributes = $span->getAttributes()->toSimpleArray();
+            $this->assertSame($profilerId, $attributes['sentry.profiler_id']);
+            $this->assertSame('0', $attributes['thread.id']);
+            $this->assertSame('main', $attributes['thread.name']);
+        }
+
+        $afterStopAttributes = $spansEvents[1]->getStreamedSpans()[0]->getAttributes()->toSimpleArray();
+        $this->assertArrayNotHasKey('sentry.profiler_id', $afterStopAttributes);
+        $this->assertArrayNotHasKey('thread.id', $afterStopAttributes);
+        $this->assertArrayNotHasKey('thread.name', $afterStopAttributes);
     }
 
     private static function initWithProfileLifecycleTrace(): void
