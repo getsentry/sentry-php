@@ -91,22 +91,13 @@ final class RequestIntegration implements IntegrationInterface
         }
 
         $uri = $request->getUri();
-        $attributes = [
+
+        return AttributeBag::fromNonEmpty([
             'http.request.method' => $request->getMethod(),
             'url.full' => HttpUrlCollector::collect($options, $uri),
             'url.query' => HttpUrlCollector::collectQueryString($options, $uri->getQuery()),
             'client.address' => self::getIpAddress($options, $request),
-        ];
-
-        // Streamed spans need the headers as lists, HttpSpanDataCollector joins their values
-        $headers = HttpHeaderCollector::collect($options, HttpMessageType::incomingRequest(), $request->getHeaders());
-        foreach ($headers ?? [] as $name => $values) {
-            if (implode('', $values) !== '') {
-                $attributes['http.request.header.' . strtolower((string) $name)] = array_values($values);
-            }
-        }
-
-        return AttributeBag::fromNonEmpty($attributes + HttpSpanDataCollector::collectServerRequest($options, $request));
+        ] + HttpSpanDataCollector::collectServerRequestWithHeaderLists($options, $request));
     }
 
     /**

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Sentry\DataCollection;
 
+use Psr\Http\Message\MessageInterface;
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
@@ -51,6 +52,33 @@ final class HttpSpanDataCollector
         return self::formatHeaders($type, HttpHeaderCollector::collect($options, $type, $response->getHeaders()))
             + self::collectCookieHeaders($options, $type, $response->getHeader('Set-Cookie'))
             + self::formatBody($type, HttpBodyCollector::collectPsr7Message($options, $type, $response));
+    }
+
+    /**
+     * Same as {@see collectServerRequest()}, but with the headers as lists, as required for streamed spans.
+     *
+     * @return array<string, mixed>
+     */
+    public static function collectServerRequestWithHeaderLists(Options $options, ServerRequestInterface $request): array
+    {
+        $type = HttpMessageType::incomingRequest();
+
+        return self::formatHeaderLists($type, HttpHeaderCollector::collect($options, $type, $request->getHeaders()))
+            + self::collectServerRequestCookies($options, $request)
+            + self::formatBody($type, HttpBodyCollector::collectServerRequest($options, $request));
+    }
+
+    /**
+     * Same as {@see collectPsr7Request()} and {@see collectPsr7Response()}, but with the headers as lists,
+     * as required for streamed spans.
+     *
+     * @return array<string, mixed>
+     */
+    public static function collectPsr7MessageWithHeaderLists(Options $options, HttpMessageType $type, MessageInterface $message): array
+    {
+        return self::formatHeaderLists($type, HttpHeaderCollector::collect($options, $type, $message->getHeaders()))
+            + self::collectCookieHeaders($options, $type, $message->getHeader($type->isRequest() ? 'Cookie' : 'Set-Cookie'))
+            + self::formatBody($type, HttpBodyCollector::collectPsr7Message($options, $type, $message));
     }
 
     /**
@@ -115,6 +143,25 @@ final class HttpSpanDataCollector
 
         foreach ($headers ?? [] as $name => $values) {
             $data[self::getPrefix($type) . '.header.' . strtolower((string) $name)] = implode(', ', $values);
+        }
+
+        return $data;
+    }
+
+    /**
+     * @param array<array-key, string[]>|null $headers
+     *
+     * @return array<string, list<string>>
+     */
+    private static function formatHeaderLists(HttpMessageType $type, ?array $headers): array
+    {
+        $data = [];
+
+        foreach ($headers ?? [] as $name => $values) {
+            // Empty attributes must not be sent
+            if (implode('', $values) !== '') {
+                $data[self::getPrefix($type) . '.header.' . strtolower((string) $name)] = array_values($values);
+            }
         }
 
         return $data;
