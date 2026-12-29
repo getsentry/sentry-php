@@ -598,20 +598,60 @@ final class RequestIntegrationTest extends TestCase
         yield 'IP address' => [
             [],
             ['REMOTE_ADDR' => '127.0.0.1'],
-            ['user_agent.original' => 'Mozilla/5.0', 'user.ip_address' => '127.0.0.1'],
+            [
+                'user_agent.original' => 'Mozilla/5.0',
+                'user.ip_address' => '127.0.0.1',
+                'sentry.is_localhost' => true,
+            ],
         ];
 
         yield 'empty IP address' => [
             [],
             ['REMOTE_ADDR' => ''],
-            ['user_agent.original' => 'Mozilla/5.0'],
+            [
+                'user_agent.original' => 'Mozilla/5.0',
+                'sentry.is_localhost' => false,
+            ],
         ];
 
         yield 'without user info and headers' => [
             ['user_info' => false, 'http_headers' => ['request' => ['mode' => 'off']]],
             ['REMOTE_ADDR' => '127.0.0.1'],
-            ['user_agent.original' => 'Mozilla/5.0'],
+            [
+                'user_agent.original' => 'Mozilla/5.0',
+                'sentry.is_localhost' => true,
+            ],
         ];
+    }
+
+    /**
+     * @dataProvider localhostSpanAttributeDataProvider
+     *
+     * @param array<string, string> $headers
+     */
+    public function testIsLocalhostSpanAttribute(array $headers, string $remoteAddress, bool $expected): void
+    {
+        $request = new ServerRequest('GET', '/users', $headers, null, '1.1', ['REMOTE_ADDR' => $remoteAddress]);
+        $integration = new RequestIntegration($this->createRequestFetcher($request));
+        $attributes = $integration->getSpanAttributes(new Options())->toSimpleArray();
+
+        $this->assertSame($expected, $attributes['sentry.is_localhost']);
+    }
+
+    public static function localhostSpanAttributeDataProvider(): iterable
+    {
+        yield 'localhost with port' => [['Host' => 'localhost:8000'], '172.17.0.1', true];
+        yield 'localhost subdomain' => [['Host' => 'api.localhost'], '172.17.0.1', true];
+        yield 'IPv4 loopback host' => [['Host' => '127.0.0.1:8000'], '172.17.0.1', true];
+        yield 'IPv6 loopback host' => [['Host' => '[::1]:8000'], '172.17.0.1', true];
+        yield 'local domain' => [['Host' => 'myapp.test'], '127.0.0.1', true];
+        yield 'local domain over IPv6' => [['Host' => 'myapp.test'], '::1', true];
+        yield 'public host' => [['Host' => 'example.com'], '203.0.113.5', false];
+        yield 'public host starting with localhost' => [['Host' => 'localhost.example.com'], '203.0.113.5', false];
+        yield 'public host ending with localhost' => [['Host' => 'mylocalhost'], '203.0.113.5', false];
+        yield 'local proxy' => [['Host' => '127.0.0.1:8000', 'X-Forwarded-Host' => 'example.com, proxy.internal', 'X-Forwarded-For' => '203.0.113.5, 10.0.0.1'], '127.0.0.1', false];
+        yield 'local proxy with X-Real-IP' => [['Host' => 'example.com', 'X-Real-IP' => '203.0.113.5'], '127.0.0.1', false];
+        yield 'no host' => [[], '203.0.113.5', false];
     }
 
     /**

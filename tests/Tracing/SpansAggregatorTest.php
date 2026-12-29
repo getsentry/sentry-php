@@ -312,6 +312,7 @@ final class SpansAggregatorTest extends TestCase
         foreach ([$sentChild, $sentSegment] as $span) {
             $this->assertSame(['type' => 'string', 'value' => 'Mozilla/5.0'], $span['attributes']['user_agent.original']);
             $this->assertSame(['type' => 'string', 'value' => '127.0.0.1'], $span['attributes']['user.ip_address']);
+            $this->assertSame(['type' => 'boolean', 'value' => true], $span['attributes']['sentry.is_localhost']);
         }
 
         $this->assertSame(['type' => 'string', 'value' => 'GET'], $sentSegment['attributes']['http.request.method']);
@@ -349,6 +350,7 @@ final class SpansAggregatorTest extends TestCase
             'url.full' => 'https://manual.example/users',
             'client.address' => '10.0.0.2',
             'http.request.header.host' => 'manual.example',
+            'sentry.is_localhost' => false,
         ]);
         $segment->end();
         $this->aggregator->add($segment, $client);
@@ -360,6 +362,7 @@ final class SpansAggregatorTest extends TestCase
         $this->assertSame('10.0.0.1', $attributes['user.ip_address']);
         $this->assertSame('10.0.0.2', $attributes['client.address']);
         $this->assertSame('manual.example', $attributes['http.request.header.host']);
+        $this->assertFalse($attributes['sentry.is_localhost']);
         $this->assertSame('q=1', $attributes['url.query']);
         $this->assertSame('AutomaticAgent/1.0', $attributes['user_agent.original']);
         $this->assertSame(['theme=dark'], $attributes['http.request.header.cookie']);
