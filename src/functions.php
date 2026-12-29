@@ -36,6 +36,7 @@ use Sentry\Transport\TransportInterface;
  *     before_send_check_in?: callable,
  *     before_send_log?: callable,
  *     before_send_metric?: callable,
+ *     before_send_span?: callable|null,
  *     before_send_transaction?: callable,
  *     capture_silenced_errors?: bool,
  *     class_serializers?: array<string, callable>,

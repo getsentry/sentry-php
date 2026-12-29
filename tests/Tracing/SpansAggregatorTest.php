@@ -11,16 +11,23 @@ use Sentry\Event;
 use Sentry\Options;
 use Sentry\SentrySdk;
 use Sentry\Serializer\PayloadSerializer;
+use Sentry\Tests\ClientReport\ClientReportAssertions;
+use Sentry\Tests\StubLogger;
 use Sentry\Tests\StubTransport;
 use Sentry\Tracing\DynamicSamplingContext;
+use Sentry\Tracing\NoOpStreamedSpan;
 use Sentry\Tracing\SpanId;
 use Sentry\Tracing\SpansAggregator;
+use Sentry\Tracing\SpanSampler;
 use Sentry\Tracing\StreamedSpan;
+use Sentry\Tracing\StreamedSpanStatus;
 use Sentry\Tracing\TraceId;
 use Sentry\UserDataBag;
 
 final class SpansAggregatorTest extends TestCase
 {
+    use ClientReportAssertions;
+
     /**
      * @var SpansAggregator
      */
@@ -33,6 +40,7 @@ final class SpansAggregatorTest extends TestCase
 
     protected function setUp(): void
     {
+        StubLogger::$logs = [];
         StubTransport::$events = [];
 
         $this->aggregator = new SpansAggregator();
@@ -335,6 +343,264 @@ final class SpansAggregatorTest extends TestCase
             $header = json_decode(explode("\n", $envelope, 2)[0], true);
             $this->assertSame($expectedTraceHeader, $header['trace']);
         }
+    }
+
+    public function testBeforeSendSpanCanModifyNameAndAttributesIncludingCommonAttributes(): void
+    {
+        $returnedSpan = null;
+        $seenAttributes = null;
+
+        $client = new Client(new Options([
+            'release' => '1.0.0',
+            'environment' => 'test',
+            'server_name' => 'web-1',
+            'before_send_span' => static function (StreamedSpan $span) use (&$returnedSpan, &$seenAttributes): StreamedSpan {
+                $seenAttributes = $span->getAttributes()->toSimpleArray();
+                $returnedSpan = $span
+                    ->setName('GET /users/{id}')
+                    ->setAttribute('secret', '[Filtered]')
+                    ->setAttribute('added', true)
+                    ->removeAttribute('server.address')
+                    ->removeAttribute('user.email');
+
+                return $returnedSpan;
+            },
+        ]), StubTransport::getInstance());
+
+        SentrySdk::getIsolationScope()->setUser(['id' => '42', 'email' => 'secret@example.com']);
+
+        $span = new StreamedSpan('GET /users/42', TraceId::generate(), ['secret' => 'token']);
+        $span->end();
+
+        $this->aggregator->add($span, $client);
+
+        // Mutating the span after before_send_span returned must not change the sent span
+        $this->assertNotNull($returnedSpan);
+        $returnedSpan->setName('mutated-later')->setAttribute('added', false);
+
+        // Original caller span must remain untouched
+        $this->assertSame('GET /users/42', $span->getName());
+        $this->assertSame('token', $span->getAttributes()->toSimpleArray()['secret']);
+
+        // Common attributes were already present when before_send_span ran
+        $this->assertIsArray($seenAttributes);
+        $this->assertSame('1.0.0', $seenAttributes['sentry.release']);
+        $this->assertSame('web-1', $seenAttributes['server.address']);
+        $this->assertSame('secret@example.com', $seenAttributes['user.email']);
+        $this->assertSame((string) $span->getSpanId(), $seenAttributes['sentry.segment.id']);
+
+        $this->assertCount(1, StubTransport::$events);
+        $sentSpan = StubTransport::$events[0]->getStreamedSpans()[0];
+        $sentAttributes = $sentSpan->getAttributes()->toSimpleArray();
+
+        $this->assertSame('GET /users/{id}', $sentSpan->getName());
+        $this->assertSame('[Filtered]', $sentAttributes['secret']);
+        $this->assertTrue($sentAttributes['added']);
+        $this->assertSame('42', $sentAttributes['user.id']);
+        $this->assertArrayNotHasKey('server.address', $sentAttributes);
+        $this->assertArrayNotHasKey('user.email', $sentAttributes);
+    }
+
+    public function testBeforeSendSpanUsesOnlyNameAndAttributesOfReturnedSpan(): void
+    {
+        $traceId = TraceId::generate();
+        $parentSpanId = SpanId::generate();
+        $segment = new StreamedSpan('segment', $traceId, [], null, null, 1598660000.0);
+
+        $child = new StreamedSpan('original-child', $traceId, ['foo' => 'bar'], $parentSpanId, $segment, 1598660001.0);
+        $child->end(1598660002.0);
+        $segment->end(1598660003.0);
+
+        $client = new Client(new Options([
+            'before_send_span' => static function (StreamedSpan $span): StreamedSpan {
+                if ($span->getName() === 'original-child') {
+                    return $span
+                        ->setName('scrubbed-child')
+                        ->setStatus(StreamedSpanStatus::error())
+                        ->setAttribute('foo', 'scrubbed');
+                }
+
+                // Returning a completely new StreamedSpan must only apply its name and attributes
+                return (new StreamedSpan('replaced-segment', TraceId::generate(), ['only' => 'this'], SpanId::generate(), null, 1000.0))
+                    ->setStatus(StreamedSpanStatus::error());
+            },
+        ]), StubTransport::getInstance());
+
+        $this->aggregator->add($child, $client);
+        $this->aggregator->add($segment, $client);
+
+        $this->assertCount(1, StubTransport::$events);
+        [$sentChild, $sentSegment] = StubTransport::$events[0]->getStreamedSpans();
+
+        $this->assertSame('scrubbed-child', $sentChild->getName());
+        $this->assertSame('scrubbed', $sentChild->getAttributes()->toSimpleArray()['foo']);
+        $this->assertSame($traceId, $sentChild->getTraceId());
+        $this->assertSame($child->getSpanId(), $sentChild->getSpanId());
+        $this->assertSame($parentSpanId, $sentChild->getParentSpanId());
+        $this->assertSame(StreamedSpanStatus::ok(), $sentChild->getStatus());
+        $this->assertSame(1598660001.0, $sentChild->getStartTimestamp());
+        $this->assertSame(1598660002.0, $sentChild->getEndTimestamp());
+
+        $this->assertSame('replaced-segment', $sentSegment->getName());
+        $this->assertSame('this', $sentSegment->getAttributes()->toSimpleArray()['only']);
+        $this->assertSame($traceId, $sentSegment->getTraceId());
+        $this->assertSame($segment->getSpanId(), $sentSegment->getSpanId());
+        $this->assertNull($sentSegment->getParentSpanId());
+        $this->assertTrue($sentSegment->isSegment());
+        $this->assertSame(StreamedSpanStatus::ok(), $sentSegment->getStatus());
+        $this->assertSame(1598660000.0, $sentSegment->getStartTimestamp());
+        $this->assertSame(1598660003.0, $sentSegment->getEndTimestamp());
+    }
+
+    /**
+     * @dataProvider invalidBeforeSendSpanReturnDataProvider
+     *
+     * @param mixed $returnValue
+     */
+    public function testBeforeSendSpanInvalidReturnKeepsOriginalSpanAndLogsWarning($returnValue): void
+    {
+        $client = new Client(new Options([
+            'logger' => StubLogger::getInstance(),
+            'send_client_reports' => true,
+            'before_send_span' => static function (StreamedSpan $span) use ($returnValue) {
+                $span->setName('mutated-before-invalid-return')->setAttribute('foo', 'mutated');
+
+                return $returnValue;
+            },
+        ]), StubTransport::getInstance());
+
+        $span = new StreamedSpan('GET /users', TraceId::generate(), ['foo' => 'bar']);
+        $span->end();
+
+        $this->aggregator->add($span, $client);
+
+        $this->assertCount(1, StubTransport::$events);
+        $sentSpan = StubTransport::$events[0]->getStreamedSpans()[0];
+        $this->assertSame('GET /users', $sentSpan->getName());
+        $this->assertSame('bar', $sentSpan->getAttributes()->toSimpleArray()['foo']);
+        $this->assertClientReports([], $client);
+        $this->assertSame([[
+            'level' => 'warning',
+            'message' => 'The "before_send_span" callback must return a StreamedSpan instance; spans cannot be dropped here. Use "ignore_spans" instead. Keeping the original span.',
+            'context' => [],
+        ]], StubLogger::$logs);
+    }
+
+    public static function invalidBeforeSendSpanReturnDataProvider(): iterable
+    {
+        yield 'null' => [null];
+        yield 'string' => ['invalid'];
+        yield 'no-op span' => [new NoOpStreamedSpan()];
+    }
+
+    public function testBeforeSendSpanExceptionKeepsOriginalSpanAndLogsError(): void
+    {
+        $client = new Client(new Options([
+            'logger' => StubLogger::getInstance(),
+            'send_client_reports' => true,
+            'before_send_span' => static function (StreamedSpan $span): StreamedSpan {
+                $span->setName('mutated-before-throw')->setAttribute('foo', 'mutated');
+
+                throw new \RuntimeException('boom');
+            },
+        ]), StubTransport::getInstance());
+
+        $span = new StreamedSpan('GET /users', TraceId::generate(), ['foo' => 'bar']);
+        $span->end();
+
+        $this->aggregator->add($span, $client);
+
+        $this->assertCount(1, StubTransport::$events);
+        $sentSpan = StubTransport::$events[0]->getStreamedSpans()[0];
+        $this->assertSame('GET /users', $sentSpan->getName());
+        $this->assertSame('bar', $sentSpan->getAttributes()->toSimpleArray()['foo']);
+        $this->assertClientReports([], $client);
+        $this->assertSame([[
+            'level' => 'error',
+            'message' => 'The "before_send_span" callback failed with exception: "boom".',
+            'context' => [],
+        ]], StubLogger::$logs);
+    }
+
+    public function testBeforeSendSpanRethrowsCancellation(): void
+    {
+        $cancellation = new \RuntimeException('Request canceled');
+        SentrySdk::setCancellationDetector(static function (\Throwable $exception) use ($cancellation): bool {
+            return $exception === $cancellation;
+        });
+
+        $client = new Client(new Options([
+            'before_send_span' => static function () use ($cancellation): StreamedSpan {
+                throw $cancellation;
+            },
+        ]), StubTransport::getInstance());
+
+        $span = new StreamedSpan('GET /users', TraceId::generate());
+        $span->end();
+
+        try {
+            $this->aggregator->add($span, $client);
+            $this->fail('Expected the cancellation exception to propagate.');
+        } catch (\RuntimeException $exception) {
+            $this->assertSame($cancellation, $exception);
+        }
+
+        $this->assertSame([], StubTransport::$events);
+    }
+
+    public function testFlushInTheBeforeSendSpanCallbackSendsEverySpanOnce(): void
+    {
+        SentrySdk::init(new Client(new Options([
+            'trace_lifecycle' => 'stream',
+            'traces_sample_rate' => 1.0,
+            'before_send_span' => static function (StreamedSpan $span): StreamedSpan {
+                SentrySdk::flush();
+
+                return $span;
+            },
+        ]), StubTransport::getInstance()));
+
+        $segment = SpanSampler::startSpan('segment');
+        SpanSampler::startSpan('first child')->end();
+        SpanSampler::startSpan('second child')->end();
+        $segment->end();
+        SentrySdk::flush();
+
+        $names = [];
+        foreach (StubTransport::$events as $event) {
+            foreach ($event->getStreamedSpans() as $span) {
+                $names[] = $span->getName();
+            }
+        }
+
+        $this->assertSame(['first child', 'second child', 'segment'], $names);
+    }
+
+    public function testBeforeSendSpanDoesNotRunForUnsampledOrIgnoredSpans(): void
+    {
+        $calledFor = [];
+        $client = new Client(new Options([
+            'trace_lifecycle' => 'stream',
+            'traces_sample_rate' => 1.0,
+            'ignore_spans' => ['GET /health'],
+            'before_send_span' => static function (StreamedSpan $span) use (&$calledFor): StreamedSpan {
+                $calledFor[] = $span->getName();
+
+                return $span->setName('scrubbed:' . $span->getName());
+            },
+        ]), StubTransport::getInstance());
+
+        SentrySdk::init($client);
+
+        $ignored = SpanSampler::startSpan('GET /health');
+        $ignored->end();
+
+        $sampled = SpanSampler::startSpan('GET /users');
+        $sampled->end();
+
+        $this->assertSame(['GET /users'], $calledFor);
+        $this->assertCount(1, StubTransport::$events);
+        $this->assertSame('scrubbed:GET /users', StubTransport::$events[0]->getStreamedSpans()[0]->getName());
     }
 
     private function createSegment(): StreamedSpan
