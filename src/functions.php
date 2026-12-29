@@ -22,6 +22,7 @@ use Sentry\Tracing\SpanContext;
 use Sentry\Tracing\SpanSampler;
 use Sentry\Tracing\SpanStatus;
 use Sentry\Tracing\StreamedSpan;
+use Sentry\Tracing\StreamedSpanStatus;
 use Sentry\Tracing\Transaction;
 use Sentry\Tracing\TransactionContext;
 use Sentry\Transport\TransportInterface;
@@ -419,6 +420,46 @@ function startSpan(
 }
 
 /**
+ * Executes the given callable within a new active streamed span and ends the
+ * span when the callable returns or throws.
+ *
+ * The span is passed to the callable, and its status is set to `error` if the
+ * callable throws. If the `trace_lifecycle` option is not set to `stream`,
+ * tracing is disabled, or the span is not sampled, the callable still runs and
+ * receives a {@see Tracing\NoOpStreamedSpan}.
+ *
+ * @template T
+ *
+ * @param string                    $name       The name of the span
+ * @param callable(StreamedSpan): T $callback   The callable to execute
+ * @param array<string, mixed>      $attributes Initial attributes of the span
+ *
+ * @return T
+ */
+function withSpan(string $name, callable $callback, array $attributes = [])
+{
+    $scope = SentrySdk::getIsolationScope();
+    $previousSpan = $scope->getStreamedSpan();
+    $span = startSpan($name, $attributes);
+
+    try {
+        return $callback($span);
+    } catch (\Throwable $exception) {
+        $span->setStatus(StreamedSpanStatus::error());
+
+        throw $exception;
+    } finally {
+        $span->end();
+
+        // Spans that the callable left open must not become the parent of later spans.
+        // There is no active span if the callable started or continued another trace.
+        if ($scope->getStreamedSpan() !== null) {
+            $scope->setStreamedSpan($previousSpan);
+        }
+    }
+}
+
+/**
  * Returns the active streamed span on the current isolation scope, or null if
  * no streamed span is active.
  */
@@ -451,7 +492,7 @@ function trace(callable $trace, SpanContext $context)
         // If that is the case we create the child span and set it on the scope.
         // Otherwise we only execute the callable without creating a span.
         if ($options->getTraceLifecycle() === 'stream') {
-            $options->getLoggerOrNullLogger()->warning('trace() was called but the "trace_lifecycle" option is set to "stream", so no span is created. Use startSpan() instead.');
+            $options->getLoggerOrNullLogger()->warning('trace() was called but the "trace_lifecycle" option is set to "stream", so no span is created. Use withSpan() or startSpan() instead.');
         } elseif ($parentSpan !== null && $parentSpan->getSampled()) {
             $span = $parentSpan->startChild($context);
 

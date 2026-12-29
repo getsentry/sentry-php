@@ -81,7 +81,7 @@ final class SpanSamplerTest extends TestCase
         $this->assertClientReports([], $client);
         $this->assertSame([[
             'level' => 'warning',
-            'message' => 'startSpan() was called but the "trace_lifecycle" option is set to "static", so no span is created. Use startTransaction() or trace() instead.',
+            'message' => 'startSpan() or withSpan() was called but the "trace_lifecycle" option is set to "static", so no span is created. Use startTransaction() or trace() instead.',
             'context' => [],
         ]], StubLogger::$logs);
     }

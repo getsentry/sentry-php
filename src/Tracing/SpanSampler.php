@@ -52,7 +52,7 @@ final class SpanSampler
         $logger = $options->getLoggerOrNullLogger();
 
         if ($options->getTraceLifecycle() !== 'stream') {
-            $logger->warning('startSpan() was called but the "trace_lifecycle" option is set to "static", so no span is created. Use startTransaction() or trace() instead.');
+            $logger->warning('startSpan() or withSpan() was called but the "trace_lifecycle" option is set to "static", so no span is created. Use startTransaction() or trace() instead.');
 
             return new NoOpStreamedSpan();
         }
