@@ -99,7 +99,8 @@ final class LogsTest extends TestCase
             $attribute = $logItem->attributes()->get('nested.baz');
 
             $this->assertNotNull($attribute);
-            $this->assertEquals(json_encode([1, 2, 3]), $attribute->getValue());
+            $this->assertSame('array', $attribute->getType());
+            $this->assertSame([1, 2, 3], $attribute->getValue());
         });
 
         logger()->info('Some message', [], [

@@ -236,24 +236,6 @@ count = 1
 
 [[issues]]
 file = "src/Metrics/MetricsAggregator.php"
-code = "less-specific-argument"
-message = '''Argument type mismatch for argument #5 of `Sentry\Metrics\Types\CounterMetric::__construct`: expected `array<string, bool|float|int|null|string>`, but provided type `array{'sentry.environment': null|scalar, 'sentry.release'?: null|scalar, 'sentry.sdk.name'?: null|scalar, 'sentry.sdk.version'?: null|scalar, 'server.address': null|scalar, 'user.email'?: null|scalar, 'user.id'?: null|scalar, 'user.name'?: null|scalar, ...<array-key, bool|float|int|null|string>}` is less specific.'''
-count = 1
-
-[[issues]]
-file = "src/Metrics/MetricsAggregator.php"
-code = "less-specific-argument"
-message = '''Argument type mismatch for argument #5 of `Sentry\Metrics\Types\DistributionMetric::__construct`: expected `array<string, bool|float|int|null|string>`, but provided type `array{'sentry.environment': null|scalar, 'sentry.release'?: null|scalar, 'sentry.sdk.name'?: null|scalar, 'sentry.sdk.version'?: null|scalar, 'server.address': null|scalar, 'user.email'?: null|scalar, 'user.id'?: null|scalar, 'user.name'?: null|scalar, ...<array-key, bool|float|int|null|string>}` is less specific.'''
-count = 1
-
-[[issues]]
-file = "src/Metrics/MetricsAggregator.php"
-code = "less-specific-argument"
-message = '''Argument type mismatch for argument #5 of `Sentry\Metrics\Types\GaugeMetric::__construct`: expected `array<string, bool|float|int|null|string>`, but provided type `array{'sentry.environment': null|scalar, 'sentry.release'?: null|scalar, 'sentry.sdk.name'?: null|scalar, 'sentry.sdk.version'?: null|scalar, 'server.address': null|scalar, 'user.email'?: null|scalar, 'user.id'?: null|scalar, 'user.name'?: null|scalar, ...<array-key, bool|float|int|null|string>}` is less specific.'''
-count = 1
-
-[[issues]]
-file = "src/Metrics/MetricsAggregator.php"
 code = "redundant-type-comparison"
 message = "Redundant type assertion: `$value` is already `float`."
 count = 1
