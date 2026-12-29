@@ -18,12 +18,13 @@ class AttributeBag
      * Creates a bag from the given attributes, without those that are null or
      * an empty string.
      *
-     * @param array<string, bool|int|float|string|null> $attributes
+     * @param array<string, mixed> $attributes
      */
     public static function fromNonEmpty(array $attributes): self
     {
         $bag = new self();
 
+        // @mago-expect analysis:mixed-assignment
         foreach ($attributes as $key => $value) {
             if ($value !== null && $value !== '') {
                 $bag->set($key, $value);
