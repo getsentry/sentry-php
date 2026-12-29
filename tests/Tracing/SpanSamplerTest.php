@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Sentry\Tests\Tracing;
 
 use PHPUnit\Framework\TestCase;
+use Sentry\Attributes\Attribute;
 use Sentry\Client;
 use Sentry\ClientInterface;
 use Sentry\EventType;
@@ -26,6 +27,10 @@ use Sentry\Tracing\TraceId;
 use Sentry\Tracing\TransactionSource;
 use Sentry\UserDataBag;
 
+use function Sentry\continueTrace;
+use function Sentry\getBaggage;
+use function Sentry\getCurrentSpan;
+use function Sentry\getTraceparent;
 use function Sentry\withIsolationScope;
 
 final class SpanSamplerTest extends TestCase
@@ -984,5 +989,433 @@ final class SpanSamplerTest extends TestCase
             'sample_rand' => '0.5',
         ], $dsc->getEntries());
         $span->end();
+    }
+
+    /**
+     * @dataProvider ignoreSpansMatchingRulesDataProvider
+     *
+     * @param array<string|array{name?: string, attributes?: array<string, mixed>}> $ignoreSpans
+     * @param array<string, mixed>                                                  $attributes
+     */
+    public function testIgnoreSpansMatchingRules(
+        array $ignoreSpans,
+        string $name,
+        array $attributes,
+        bool $expectedIgnored
+    ): void {
+        $client = new Client(new Options([
+            'trace_lifecycle' => 'stream',
+            'traces_sample_rate' => 1.0,
+            'ignore_spans' => $ignoreSpans,
+            'send_client_reports' => true,
+        ]), StubTransport::getInstance());
+
+        SentrySdk::init($client);
+
+        $span = SpanSampler::startSpan($name, $attributes);
+
+        if ($expectedIgnored) {
+            $this->assertInstanceOf(NoOpStreamedSpan::class, $span);
+            $this->assertClientReports(['span' => ['ignored' => 1]], $client);
+        } else {
+            $this->assertNotInstanceOf(NoOpStreamedSpan::class, $span);
+            $this->assertClientReports([], $client);
+        }
+
+        $span->end();
+    }
+
+    public static function ignoreSpansMatchingRulesDataProvider(): iterable
+    {
+        yield 'exact string match' => [
+            ['GET /health'],
+            'GET /health',
+            [],
+            true,
+        ];
+
+        yield 'exact string does not match substring' => [
+            ['GET /health'],
+            'GET /healthcheck',
+            [],
+            false,
+        ];
+
+        yield 'exact string is case sensitive' => [
+            ['GET /health'],
+            'get /health',
+            [],
+            false,
+        ];
+
+        yield 'regex matches name' => [
+            ['/^GET \/api\/v\d+\/health$/'],
+            'GET /api/v2/health',
+            [],
+            true,
+        ];
+
+        yield 'case insensitive regex matches name' => [
+            ['/^get \/health$/i'],
+            'GET /health',
+            [],
+            true,
+        ];
+
+        yield 'regex does not match name' => [
+            ['/^POST \/health$/'],
+            'GET /health',
+            [],
+            false,
+        ];
+
+        yield 'single slash is treated as exact string' => [
+            ['/'],
+            '/',
+            [],
+            true,
+        ];
+
+        yield 'array rule with name only' => [
+            [['name' => '/^OPTIONS /']],
+            'OPTIONS /users',
+            [],
+            true,
+        ];
+
+        yield 'array rule with exact string attribute' => [
+            [['attributes' => ['sentry.op' => 'http.client']]],
+            'GET https://example.com',
+            ['sentry.op' => 'http.client'],
+            true,
+        ];
+
+        yield 'array rule with regex string attribute' => [
+            [['attributes' => ['db.system' => '/^(mysql|mariadb)$/']]],
+            'SELECT 1',
+            ['db.system' => 'mariadb'],
+            true,
+        ];
+
+        yield 'array rule matches Attribute object value' => [
+            [['attributes' => ['http.response.status_code' => 204]]],
+            'GET /ping',
+            ['http.response.status_code' => Attribute::fromValue(204)],
+            true,
+        ];
+
+        yield 'array rule matches boolean and integer attributes strictly' => [
+            [['attributes' => ['db.cached' => true, 'db.rows' => 0]]],
+            'SELECT 1',
+            ['db.cached' => true, 'db.rows' => 0],
+            true,
+        ];
+
+        yield 'array rule does not match loosely typed boolean vs int' => [
+            [['attributes' => ['db.cached' => true]]],
+            'SELECT 1',
+            ['db.cached' => 1],
+            false,
+        ];
+
+        yield 'array rule string pattern does not match non-string attribute' => [
+            [['attributes' => ['http.status_code' => '/^2\d\d$/']]],
+            'GET /ping',
+            ['http.status_code' => 200],
+            false,
+        ];
+
+        yield 'array rule does not match default attributes that were not passed' => [
+            [['attributes' => ['sentry.origin' => 'manual']]],
+            'job',
+            [],
+            false,
+        ];
+
+        yield 'array rule requires all specified attributes to match' => [
+            [['attributes' => ['sentry.op' => 'db', 'db.system' => 'redis']]],
+            'GET key',
+            ['sentry.op' => 'db', 'db.system' => 'mysql'],
+            false,
+        ];
+
+        yield 'array rule fails when required attribute is missing' => [
+            [['attributes' => ['db.system' => 'redis']]],
+            'GET key',
+            ['sentry.op' => 'db'],
+            false,
+        ];
+
+        yield 'array rule with name and attributes requires both to match' => [
+            [['name' => '/^SELECT /i', 'attributes' => ['db.system' => 'mysql']]],
+            'SELECT 1',
+            ['db.system' => 'mysql'],
+            true,
+        ];
+
+        yield 'array rule with name and attributes does not match when only name matches' => [
+            [['name' => '/^SELECT /i', 'attributes' => ['db.system' => 'mysql']]],
+            'SELECT 1',
+            ['db.system' => 'postgres'],
+            false,
+        ];
+
+        yield 'array rule with name and attributes does not match when only attributes match' => [
+            [['name' => '/^SELECT /i', 'attributes' => ['db.system' => 'mysql']]],
+            'INSERT INTO users',
+            ['db.system' => 'mysql'],
+            false,
+        ];
+
+        yield 'multiple rules match when later rule matches' => [
+            ['GET /metrics', ['attributes' => ['sentry.op' => 'healthcheck']]],
+            'ping',
+            ['sentry.op' => 'healthcheck'],
+            true,
+        ];
+    }
+
+    public function testInvalidIgnoreSpansRegexLogsWarningAndContinuesMatching(): void
+    {
+        $client = new Client(new Options([
+            'default_integrations' => false,
+            'logger' => StubLogger::getInstance(),
+            'trace_lifecycle' => 'stream',
+            'traces_sample_rate' => 1.0,
+            'ignore_spans' => [
+                '/[invalid/',
+                ['attributes' => ['db.system' => '/[bad-attr/']],
+                'GET /health',
+            ],
+        ]), StubTransport::getInstance());
+
+        SentrySdk::init($client);
+        StubLogger::$logs = [];
+
+        $kept = SpanSampler::startSpan('GET /users', ['db.system' => 'mysql']);
+        $this->assertNotInstanceOf(NoOpStreamedSpan::class, $kept);
+        $kept->end();
+
+        $this->assertContains([
+            'level' => 'warning',
+            'message' => 'Invalid regex pattern in ignore_spans: "/[invalid/".',
+            'context' => [],
+        ], StubLogger::$logs);
+        $this->assertContains([
+            'level' => 'warning',
+            'message' => 'Invalid regex pattern in ignore_spans: "/[bad-attr/".',
+            'context' => [],
+        ], StubLogger::$logs);
+
+        $ignored = SpanSampler::startSpan('GET /health', ['db.system' => 'mysql']);
+        $this->assertInstanceOf(NoOpStreamedSpan::class, $ignored);
+        $ignored->end();
+    }
+
+    public function testIgnoredServiceSpanSuppressesDescendantsSkipsSamplerAndKeepsTraceHeadersValid(): void
+    {
+        $samplerCalls = 0;
+        $client = new Client(new Options([
+            'dsn' => 'http://public@example.com/1',
+            'release' => '1.0.0',
+            'environment' => 'test',
+            'trace_lifecycle' => 'stream',
+            'send_client_reports' => true,
+            'ignore_spans' => ['GET /health'],
+            'traces_sampler' => static function () use (&$samplerCalls): float {
+                ++$samplerCalls;
+
+                return 1.0;
+            },
+        ]), StubTransport::getInstance());
+
+        SentrySdk::init($client);
+
+        $propagationContext = SentrySdk::getIsolationScope()->getPropagationContext();
+        $propagationContext->setTraceId(new TraceId('566e3688a61d4bc888951642d6f14a19'));
+        $propagationContext->setSpanId(new SpanId('1111111111111111'));
+        $propagationContext->setSampleRand(0.25);
+
+        $segment = SpanSampler::startSpan('GET /health');
+        $this->assertInstanceOf(NoOpStreamedSpan::class, $segment);
+        $this->assertSame($segment, getCurrentSpan());
+        $this->assertSame('GET /health', $segment->getName());
+        $this->assertSame(0, $samplerCalls);
+
+        $child = SpanSampler::startSpan('SELECT 1');
+        $this->assertInstanceOf(NoOpStreamedSpan::class, $child);
+        $this->assertSame($child, getCurrentSpan());
+        $this->assertSame(0, $samplerCalls);
+
+        $explicitGrandchild = SpanSampler::startSpan('redis.get', [], $child, false);
+        $this->assertInstanceOf(NoOpStreamedSpan::class, $explicitGrandchild);
+
+        $this->assertSame('566e3688a61d4bc888951642d6f14a19-1111111111111111-0', getTraceparent());
+        $this->assertSame([
+            'trace_id' => '566e3688a61d4bc888951642d6f14a19',
+            'public_key' => 'public',
+            'release' => '1.0.0',
+            'environment' => 'test',
+            'sampled' => 'false',
+            'sample_rand' => '0.25',
+        ], DynamicSamplingContext::fromHeader(getBaggage())->getEntries());
+
+        $explicitGrandchild->end();
+        $child->end();
+        $this->assertSame($segment, getCurrentSpan());
+
+        $segment->end();
+        $this->assertNull(getCurrentSpan());
+        $this->assertSame([], StubTransport::$events);
+        $this->assertClientReports(['span' => ['ignored' => 3]], $client);
+
+        // Once the ignored service span ends, a subsequent non-ignored service span is sampled normally
+        $next = SpanSampler::startSpan('GET /users');
+        $this->assertNotInstanceOf(NoOpStreamedSpan::class, $next);
+        $this->assertSame(1, $samplerCalls);
+        $next->end();
+        $this->assertCount(1, StubTransport::$events);
+    }
+
+    public function testIgnoredServiceSpanPreservesUpstreamDynamicSamplingContext(): void
+    {
+        $client = new Client(new Options([
+            'dsn' => 'http://public@example.com/1',
+            'trace_lifecycle' => 'stream',
+            'traces_sample_rate' => 1.0,
+            'ignore_spans' => ['GET /health'],
+        ]), StubTransport::getInstance());
+
+        SentrySdk::init($client);
+        continueTrace(
+            '566e3688a61d4bc888951642d6f14a19-566e3688a61d4bc8-1',
+            'sentry-trace_id=566e3688a61d4bc888951642d6f14a19,sentry-public_key=upstream,sentry-sample_rate=0.5,sentry-sample_rand=0.1'
+        );
+
+        $segment = SpanSampler::startSpan('GET /health');
+        $this->assertInstanceOf(NoOpStreamedSpan::class, $segment);
+        $this->assertSame([
+            'trace_id' => '566e3688a61d4bc888951642d6f14a19',
+            'public_key' => 'upstream',
+            'sample_rate' => '0.5',
+            'sample_rand' => '0.1',
+        ], DynamicSamplingContext::fromHeader(getBaggage())->getEntries());
+        $segment->end();
+    }
+
+    public function testIgnoredChildSpanReparentsImplicitAndExplicitDescendantsToNearestRecordedAncestor(): void
+    {
+        $client = new Client(new Options([
+            'trace_lifecycle' => 'stream',
+            'traces_sample_rate' => 1.0,
+            'send_client_reports' => true,
+            'ignore_spans' => ['/^middleware/'],
+        ]), StubTransport::getInstance());
+
+        SentrySdk::init($client);
+
+        $segment = SpanSampler::startSpan('GET /users');
+
+        // Implicit nesting: ignored child must not replace active span or alter outgoing traceparent
+        $ignoredImplicit = SpanSampler::startSpan('middleware.auth');
+        $this->assertInstanceOf(NoOpStreamedSpan::class, $ignoredImplicit);
+        $this->assertSame($segment, getCurrentSpan());
+        $this->assertSame($segment->toTraceparent(), getTraceparent());
+
+        $implicitGrandchild = SpanSampler::startSpan('SELECT 1');
+        $this->assertNotInstanceOf(NoOpStreamedSpan::class, $implicitGrandchild);
+        $this->assertSame($segment->getSpanId(), $implicitGrandchild->getParentSpanId());
+        $this->assertSame($segment, $implicitGrandchild->getSegment());
+        $this->assertSame($implicitGrandchild, getCurrentSpan());
+
+        // Ending the ignored child out of order must not disturb the active grandchild
+        $ignoredImplicit->end();
+        $this->assertSame($implicitGrandchild, getCurrentSpan());
+
+        // Explicit nesting under a non-active recorded span through chained ignored spans
+        $inactiveBranch = SpanSampler::startSpan('branch-b', [], $segment, false);
+        $ignoredExplicit1 = SpanSampler::startSpan('middleware.one', [], $inactiveBranch);
+        $ignoredExplicit2 = SpanSampler::startSpan('middleware.two', [], $ignoredExplicit1);
+        $explicitLeaf = SpanSampler::startSpan('SELECT 2', [], $ignoredExplicit2, false);
+
+        $this->assertInstanceOf(NoOpStreamedSpan::class, $ignoredExplicit1);
+        $this->assertInstanceOf(NoOpStreamedSpan::class, $ignoredExplicit2);
+        $this->assertNotInstanceOf(NoOpStreamedSpan::class, $explicitLeaf);
+        // Must attach to $inactiveBranch (nearest recorded ancestor), NOT $implicitGrandchild (active span)
+        $this->assertSame($inactiveBranch->getSpanId(), $explicitLeaf->getParentSpanId());
+        $this->assertSame($segment, $explicitLeaf->getSegment());
+        $this->assertSame($implicitGrandchild, getCurrentSpan());
+
+        $explicitLeaf->end();
+        $ignoredExplicit2->end();
+        $ignoredExplicit1->end();
+        $inactiveBranch->end();
+        $implicitGrandchild->end();
+        $segment->end();
+
+        $this->assertNull(getCurrentSpan());
+        $this->assertClientReports(['span' => ['ignored' => 3]], $client);
+        $this->assertCount(1, StubTransport::$events);
+
+        $sentSpanIds = array_map(static function ($span): SpanId {
+            return $span->getSpanId();
+        }, StubTransport::$events[0]->getStreamedSpans());
+
+        $this->assertSame([
+            $explicitLeaf->getSpanId(),
+            $inactiveBranch->getSpanId(),
+            $implicitGrandchild->getSpanId(),
+            $segment->getSpanId(),
+        ], $sentSpanIds);
+    }
+
+    public function testChildOfUnsampledServiceSpanMatchingIgnoreSpansKeepsSampleRateReason(): void
+    {
+        $client = new Client(new Options([
+            'trace_lifecycle' => 'stream',
+            'traces_sample_rate' => 0.0,
+            'send_client_reports' => true,
+            'ignore_spans' => ['middleware'],
+        ]), StubTransport::getInstance());
+
+        SentrySdk::init($client);
+
+        $segment = SpanSampler::startSpan('GET /users');
+        $child = SpanSampler::startSpan('middleware');
+
+        $this->assertInstanceOf(NoOpStreamedSpan::class, $segment);
+        $this->assertInstanceOf(NoOpStreamedSpan::class, $child);
+        $this->assertClientReports(['span' => ['sample_rate' => 2]], $client);
+
+        $child->end();
+        $segment->end();
+    }
+
+    public function testIgnoredSpansDoNotCreateReferenceCycles(): void
+    {
+        SentrySdk::init(new Client(new Options([
+            'trace_lifecycle' => 'stream',
+            'traces_sample_rate' => 1.0,
+            'ignore_spans' => ['GET /health', 'middleware'],
+        ]), StubTransport::getInstance()));
+
+        gc_collect_cycles();
+
+        $ignoredService = SpanSampler::startSpan('GET /health');
+        $suppressedChild = SpanSampler::startSpan('SELECT 1');
+        $suppressedChild->end();
+        $ignoredService->end();
+
+        $segment = SpanSampler::startSpan('GET /users');
+        $ignoredChild = SpanSampler::startSpan('middleware');
+        $grandchild = SpanSampler::startSpan('SELECT 2', [], $ignoredChild);
+        $grandchild->end();
+        $ignoredChild->end();
+        $segment->end();
+
+        unset($ignoredService, $suppressedChild, $segment, $ignoredChild, $grandchild);
+        StubTransport::$events = [];
+
+        $this->assertSame(0, gc_collect_cycles());
     }
 }

@@ -68,6 +68,7 @@ use Sentry\Transport\TransportInterface;
  *     http_ssl_verify_peer?: bool,
  *     http_timeout?: int|float,
  *     ignore_exceptions?: array<string>,
+ *     ignore_spans?: array<string|array{name?: string, attributes?: array<string, mixed>}>,
  *     ignore_transactions?: array<string>,
  *     in_app_exclude?: array<string>,
  *     in_app_include?: array<string>,

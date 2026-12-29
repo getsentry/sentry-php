@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Sentry\Tests\Tracing;
 
 use PHPUnit\Framework\TestCase;
+use Sentry\ClientReport\Reason;
 use Sentry\State\IsolationScope;
 use Sentry\Tracing\NoOpStreamedSpan;
 use Sentry\Tracing\PropagationContext;
@@ -98,6 +99,24 @@ final class NoOpStreamedSpanTest extends TestCase
 
         $this->assertSame($span, $span->setFlag('feature', true));
         $this->assertSame([], $span->getAttributes()->all());
+    }
+
+    public function testDropReasonAndRecordedParent(): void
+    {
+        $defaultNoOp = new NoOpStreamedSpan();
+        $this->assertSame(Reason::sampleRate(), $defaultNoOp->getDropReason());
+        $this->assertNull($defaultNoOp->getRecordedParent());
+
+        $ignoredSegment = new NoOpStreamedSpan(null, null, null, 'GET /health', Reason::ignored());
+        $ignoredChildOfSegment = new NoOpStreamedSpan(null, $ignoredSegment);
+
+        $this->assertSame(Reason::ignored(), $ignoredSegment->getDropReason());
+        $this->assertSame(Reason::ignored(), $ignoredChildOfSegment->getDropReason());
+
+        $recorded = new StreamedSpan('GET /users', TraceId::generate());
+        $ignoredChild = new NoOpStreamedSpan(null, null, null, 'middleware', null, $recorded);
+
+        $this->assertSame($recorded, $ignoredChild->getRecordedParent());
     }
 
     public function testActiveNoOpSpanRestoresPreviousSpanOnEnd(): void

@@ -289,6 +289,13 @@ final class OptionsTest extends TestCase
         ];
 
         yield [
+            'ignore_spans',
+            ['GET /health', ['name' => '/^SELECT /', 'attributes' => ['db.system' => 'mysql']]],
+            'getIgnoreSpans',
+            'setIgnoreSpans',
+        ];
+
+        yield [
             'ignore_transactions',
             ['foo', 'bar'],
             'getIgnoreTransactions',
@@ -619,6 +626,7 @@ final class OptionsTest extends TestCase
             'org_id' => null,
             'server_name' => gethostname(),
             'ignore_exceptions' => [],
+            'ignore_spans' => [],
             'ignore_transactions' => [],
             'trace_ignore_status_codes' => [301, [305, 399], [401, 404]],
             'before_send' => \Closure::class,
@@ -988,6 +996,85 @@ final class OptionsTest extends TestCase
         yield 'Range with string keys' => [
             [['min' => 500, 'max' => 599]],
             $default,
+        ];
+    }
+
+    /**
+     * @dataProvider ignoreSpansOptionValidatesInputValueDataProvider
+     *
+     * @param mixed                                                                 $value
+     * @param array<string|array{name?: string, attributes?: array<string, mixed>}> $expectedValue
+     */
+    public function testIgnoreSpansOptionValidatesInputValue($value, array $expectedValue): void
+    {
+        $options = new Options(['ignore_spans' => $value]);
+
+        $this->assertSame($expectedValue, $options->getIgnoreSpans());
+    }
+
+    public static function ignoreSpansOptionValidatesInputValueDataProvider(): \Generator
+    {
+        yield 'String patterns' => [
+            ['GET /health', '/^OPTIONS /i'],
+            ['GET /health', '/^OPTIONS /i'],
+        ];
+
+        yield 'Name and attribute rules' => [
+            [
+                ['name' => 'GET /health'],
+                ['attributes' => ['sentry.op' => 'db.sql.query', 'db.cached' => true]],
+                ['name' => '/^SELECT /i', 'attributes' => ['db.system' => 'mysql']],
+            ],
+            [
+                ['name' => 'GET /health'],
+                ['attributes' => ['sentry.op' => 'db.sql.query', 'db.cached' => true]],
+                ['name' => '/^SELECT /i', 'attributes' => ['db.system' => 'mysql']],
+            ],
+        ];
+
+        yield 'Non-array value' => [
+            'GET /health',
+            [],
+        ];
+
+        yield 'Non-string and non-array entry' => [
+            [123],
+            [],
+        ];
+
+        yield 'Empty array rule' => [
+            [[]],
+            [],
+        ];
+
+        yield 'Unknown rule key' => [
+            [['op' => 'http.client']],
+            [],
+        ];
+
+        yield 'Non-string name' => [
+            [['name' => 123]],
+            [],
+        ];
+
+        yield 'Empty attributes array' => [
+            [['attributes' => []]],
+            [],
+        ];
+
+        yield 'Non-array attributes' => [
+            [['attributes' => 'db.system']],
+            [],
+        ];
+
+        yield 'Non-string attribute key' => [
+            [['attributes' => ['mysql']]],
+            [],
+        ];
+
+        yield 'Associative rule instead of list of rules' => [
+            ['name' => 'GET /health'],
+            [],
         ];
     }
 
