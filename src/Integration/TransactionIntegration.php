@@ -10,8 +10,8 @@ use Sentry\SentrySdk;
 
 /**
  * This integration sets the `transaction` attribute of the event to the value
- * found in the raw event payload, to the name of the active transaction or to
- * the path of the current request if present.
+ * found in the raw event payload, to the name of the active transaction or
+ * service span, or to the path of the current request if present.
  *
  * @author Stefano Arlandini <sarlandini@alice.it>
  */
@@ -23,7 +23,8 @@ final class TransactionIntegration implements IntegrationInterface
     public function setupOnce(): void
     {
         SentrySdk::getGlobalScope()->addEventProcessor(static function (Event $event, EventHint $hint): Event {
-            $integration = SentrySdk::getClient()->getIntegration(self::class);
+            $client = SentrySdk::getClient();
+            $integration = $client->getIntegration(self::class);
 
             if ($integration === null) {
                 return $event;
@@ -33,15 +34,31 @@ final class TransactionIntegration implements IntegrationInterface
                 return $event;
             }
 
-            $transaction = SentrySdk::getIsolationScope()->getTransaction();
-
             if (isset($hint->extra['transaction']) && \is_string($hint->extra['transaction'])) {
                 $event->setTransaction($hint->extra['transaction']);
-            } elseif ($transaction !== null) {
-                $event->setTransaction($transaction->getName());
-            } else {
-                $event->setTransaction(self::getRequestPath());
+
+                return $event;
             }
+
+            $scope = SentrySdk::getIsolationScope();
+            $streamedSpan = $scope->getStreamedSpan();
+            $transaction = $scope->getTransaction();
+            $transactionName = null;
+
+            if ($streamedSpan !== null || $transaction !== null) {
+                if ($client->getOptions()->getTraceLifecycle() === 'stream') {
+                    if ($streamedSpan !== null) {
+                        $segmentName = $streamedSpan->getSegment()->getName();
+                        if ($segmentName !== '') {
+                            $transactionName = $segmentName;
+                        }
+                    }
+                } elseif ($transaction !== null) {
+                    $transactionName = $transaction->getName();
+                }
+            }
+
+            $event->setTransaction($transactionName ?? self::getRequestPath());
 
             return $event;
         });

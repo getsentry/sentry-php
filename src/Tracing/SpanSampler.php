@@ -101,7 +101,7 @@ final class SpanSampler
         if (!$sampled) {
             ClientReportAggregator::getInstance()->add(DataCategory::span(), Reason::sampleRate(), 1, $client);
 
-            return (new NoOpStreamedSpan($active ? $scope : null, null, $propagationContext))
+            return (new NoOpStreamedSpan($active ? $scope : null, null, $propagationContext, $name))
                 ->setSamplingMetadata($sampleRate, $sampleRand, $dynamicSamplingContext);
         }
 

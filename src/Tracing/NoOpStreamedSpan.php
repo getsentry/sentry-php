@@ -11,6 +11,7 @@ use Sentry\State\IsolationScope;
 /**
  * This class is a streamed span that records no data and is never sent. It is
  * used when a span should not be recorded, e.g. because its trace is unsampled.
+ * It only keeps its name, which is used as the transaction name of errors.
  */
 final class NoOpStreamedSpan extends StreamedSpan
 {
@@ -25,15 +26,11 @@ final class NoOpStreamedSpan extends StreamedSpan
     public function __construct(
         ?IsolationScope $scope = null,
         ?self $segment = null,
-        ?PropagationContext $propagationContext = null
+        ?PropagationContext $propagationContext = null,
+        string $name = ''
     ) {
-        parent::__construct('', new TraceId('00000000000000000000000000000000'), [], null, $segment, null, $scope, $scope !== null);
+        parent::__construct($name, new TraceId('00000000000000000000000000000000'), [], null, $segment, null, $scope, $scope !== null);
         $this->propagationContext = $propagationContext;
-    }
-
-    public function setName(string $name): StreamedSpan
-    {
-        return $this;
     }
 
     public function getSpanId(): SpanId
@@ -66,11 +63,31 @@ final class NoOpStreamedSpan extends StreamedSpan
         return $this;
     }
 
-    public function toTraceparent(?IsolationScope $scope = null): string
+    public function setFlag(string $key, bool $result): StreamedSpan
+    {
+        return $this;
+    }
+
+    /**
+     * Returns the propagation context captured by this no-op span's segment, if any.
+     *
+     * @internal
+     */
+    public function getPropagationContext(): ?PropagationContext
     {
         $segment = $this->getSegment();
-        $propagationContext = $segment instanceof self ? $segment->propagationContext : null;
-        $propagationContext = $propagationContext ?? ($scope !== null ? $scope->getPropagationContext() : null);
+
+        return $segment instanceof self ? $segment->propagationContext : null;
+    }
+
+    public function getTraceContext(): array
+    {
+        return ($this->getPropagationContext() ?? PropagationContext::fromDefaults())->getTraceContext();
+    }
+
+    public function toTraceparent(?IsolationScope $scope = null): string
+    {
+        $propagationContext = $this->getPropagationContext() ?? ($scope !== null ? $scope->getPropagationContext() : null);
 
         if ($propagationContext === null) {
             return '';

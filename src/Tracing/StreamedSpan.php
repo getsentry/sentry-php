@@ -88,6 +88,11 @@ class StreamedSpan
     protected $sampleRand;
 
     /**
+     * @var array<string, true>
+     */
+    private $flags = [];
+
+    /**
      * @param array<array-key, mixed> $attributes
      * @param SpanId|null             $parentSpanId The parent, which can be a span of another service
      * @param self|null               $segment      The segment this span belongs to or null to create a segment
@@ -255,6 +260,62 @@ class StreamedSpan
         $this->attributes->forget($key);
 
         return $this;
+    }
+
+    /**
+     * Records a feature flag evaluation as a span attribute, up to {@see Span::MAX_FLAGS} unique flags.
+     *
+     * @internal
+     *
+     * @return $this
+     */
+    public function setFlag(string $key, bool $result): self
+    {
+        if (isset($this->flags[$key]) || \count($this->flags) < Span::MAX_FLAGS) {
+            $this->flags[$key] = true;
+            $this->attributes->set("flag.evaluation.{$key}", $result);
+        }
+
+        return $this;
+    }
+
+    /**
+     * Gets the data in a format suitable for storage in the "trace" context.
+     *
+     * @internal
+     *
+     * @return array{
+     *     trace_id: string,
+     *     span_id: string,
+     *     parent_span_id?: string,
+     *     op?: string,
+     *     origin?: string
+     * }
+     */
+    public function getTraceContext(): array
+    {
+        $result = [
+            'trace_id' => (string) $this->traceId,
+            'span_id' => (string) $this->spanId,
+        ];
+
+        if ($this->parentSpanId !== null) {
+            $result['parent_span_id'] = (string) $this->parentSpanId;
+        }
+
+        $op = $this->attributes->get('sentry.op');
+        $opValue = $op !== null ? $op->getValue() : null;
+        if (\is_string($opValue) && $opValue !== '') {
+            $result['op'] = $opValue;
+        }
+
+        $origin = $this->attributes->get('sentry.origin');
+        $originValue = $origin !== null ? $origin->getValue() : null;
+        if (\is_string($originValue) && $originValue !== '') {
+            $result['origin'] = $originValue;
+        }
+
+        return $result;
     }
 
     /**

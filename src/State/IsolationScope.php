@@ -102,8 +102,9 @@ class IsolationScope extends MutableScope
 
         $this->scopeData->addFeatureFlag($key, $result);
 
-        if ($this->span !== null) {
-            $this->span->setFlag($key, $result);
+        $span = $this->getActiveSpan();
+        if ($span !== null) {
+            $span->setFlag($key, $result);
         }
 
         return $this;
@@ -184,7 +185,7 @@ class IsolationScope extends MutableScope
 
     public function hasExternalPropagationContext(): bool
     {
-        return $this->span === null && self::getExternalPropagationContext() !== null;
+        return $this->getActiveSpan() === null && self::getExternalPropagationContext() !== null;
     }
 
     public function getPropagationContext(): PropagationContext
@@ -214,10 +215,25 @@ class IsolationScope extends MutableScope
      */
     public function getTraceContext(): array
     {
-        if ($this->span !== null) {
-            return $this->span->getTraceContext();
+        $span = $this->getActiveSpan();
+        if ($span !== null) {
+            return $span->getTraceContext();
         }
 
         return self::getExternalPropagationContext() ?? $this->scopeData->getPropagationContext()->getTraceContext();
+    }
+
+    /**
+     * Returns the active span of the API that is used with the current trace lifecycle.
+     *
+     * @return Span|StreamedSpan|null
+     */
+    private function getActiveSpan()
+    {
+        if ($this->span === null && $this->streamedSpan === null) {
+            return null;
+        }
+
+        return SentrySdk::getClient($this)->getOptions()->getTraceLifecycle() === 'stream' ? $this->streamedSpan : $this->span;
     }
 }

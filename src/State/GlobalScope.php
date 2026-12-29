@@ -17,7 +17,7 @@ class GlobalScope extends MutableScope
      */
     public function merge(IsolationScope $scope): MergedScope
     {
-        return new MergedScope($this->scopeData->merge($scope->scopeData), $scope->getSpan());
+        return new MergedScope($this->scopeData->merge($scope->scopeData), $scope->getSpan(), $scope->getStreamedSpan());
     }
 
     /**

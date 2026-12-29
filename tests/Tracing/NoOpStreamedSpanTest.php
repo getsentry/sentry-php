@@ -27,10 +27,17 @@ final class NoOpStreamedSpanTest extends TestCase
         $span->end();
 
         $this->assertSame($span, $result);
-        $this->assertSame('', $span->getName());
         $this->assertSame(StreamedSpanStatus::ok(), $span->getStatus());
         $this->assertSame([], $span->getAttributes()->all());
         $this->assertNull($span->getEndTimestamp());
+    }
+
+    public function testKeepsItsName(): void
+    {
+        $span = new NoOpStreamedSpan(null, null, null, '/users/1');
+
+        $this->assertSame('/users/1', $span->getName());
+        $this->assertSame('GET /users/{id}', $span->setName('GET /users/{id}')->getName());
     }
 
     public function testUsesPlaceholderIds(): void
@@ -59,6 +66,38 @@ final class NoOpStreamedSpanTest extends TestCase
 
         $this->assertSame('566e3688a61d4bc888951642d6f14a19-566e3688a61d4bc8-0', $detached->toTraceparent($scope));
         $this->assertSame('', $detached->toTraceparent());
+    }
+
+    public function testGetTraceContextUsesPropagationContextInsteadOfPlaceholderIds(): void
+    {
+        $segmentContext = PropagationContext::fromDefaults();
+        $segmentContext->setTraceId(new TraceId('566e3688a61d4bc888951642d6f14a19'));
+        $segmentContext->setSpanId(new SpanId('566e3688a61d4bc8'));
+        $segmentContext->setParentSpanId(new SpanId('1111111111111111'));
+
+        $segment = new NoOpStreamedSpan(null, null, $segmentContext);
+        $child = new NoOpStreamedSpan(null, $segment);
+        $detached = new NoOpStreamedSpan();
+
+        $expectedSegmentTraceContext = [
+            'trace_id' => '566e3688a61d4bc888951642d6f14a19',
+            'span_id' => '566e3688a61d4bc8',
+            'parent_span_id' => '1111111111111111',
+        ];
+
+        $this->assertSame($segmentContext, $segment->getPropagationContext());
+        $this->assertSame($segmentContext, $child->getPropagationContext());
+        $this->assertNull($detached->getPropagationContext());
+        $this->assertSame($expectedSegmentTraceContext, $segment->getTraceContext());
+        $this->assertSame($expectedSegmentTraceContext, $child->getTraceContext());
+    }
+
+    public function testSetFlagDoesNothing(): void
+    {
+        $span = new NoOpStreamedSpan();
+
+        $this->assertSame($span, $span->setFlag('feature', true));
+        $this->assertSame([], $span->getAttributes()->all());
     }
 
     public function testActiveNoOpSpanRestoresPreviousSpanOnEnd(): void

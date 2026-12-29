@@ -11,6 +11,8 @@ use Sentry\SentrySdk;
 use Sentry\State\IsolationScope;
 use Sentry\Tests\StubTransport;
 use Sentry\Tests\TestUtil\ClockMock;
+use Sentry\Tracing\PropagationContext;
+use Sentry\Tracing\Span;
 use Sentry\Tracing\SpanId;
 use Sentry\Tracing\StreamedSpan;
 use Sentry\Tracing\StreamedSpanStatus;
@@ -230,5 +232,50 @@ final class StreamedSpanTest extends TestCase
         $span->end();
 
         $this->assertNull($scope->getStreamedSpan());
+    }
+
+    public function testSetFlagRecordsAttributesUpToLimitAndUpdatesExisting(): void
+    {
+        $span = new StreamedSpan('job', TraceId::generate());
+
+        $span->setFlag('first', true);
+        foreach (range(2, Span::MAX_FLAGS) as $i) {
+            $span->setFlag("flag_{$i}", true);
+        }
+
+        // Updating an existing flag still works at the limit, while a new flag is ignored
+        $span->setFlag('first', false);
+        $span->setFlag('overflow', true);
+
+        $attributes = $span->getAttributes()->toSimpleArray();
+
+        $this->assertFalse($attributes['flag.evaluation.first']);
+        $this->assertTrue($attributes['flag.evaluation.flag_10']);
+        $this->assertArrayNotHasKey('flag.evaluation.overflow', $attributes);
+    }
+
+    public function testGetTraceContextReturnsSpanMetadata(): void
+    {
+        $traceId = new TraceId('566e3688a61d4bc888951642d6f14a19');
+        $parentSpanId = new SpanId('566e3688a61d4bc8');
+        $span = new StreamedSpan('SELECT 1', $traceId, [
+            'sentry.op' => 'db.sql.query',
+            'sentry.origin' => 'auto.db',
+        ], $parentSpanId);
+
+        $this->assertSame([
+            'trace_id' => '566e3688a61d4bc888951642d6f14a19',
+            'span_id' => (string) $span->getSpanId(),
+            'parent_span_id' => '566e3688a61d4bc8',
+            'op' => 'db.sql.query',
+            'origin' => 'auto.db',
+        ], $span->getTraceContext(PropagationContext::fromDefaults()));
+
+        $minimal = new StreamedSpan('job', $traceId, ['sentry.origin' => '']);
+
+        $this->assertSame([
+            'trace_id' => '566e3688a61d4bc888951642d6f14a19',
+            'span_id' => (string) $minimal->getSpanId(),
+        ], $minimal->getTraceContext(PropagationContext::fromDefaults()));
     }
 }

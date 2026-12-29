@@ -12,9 +12,11 @@ use Sentry\ClientReport\Reason;
 use Sentry\Event;
 use Sentry\EventId;
 use Sentry\NoOpClient;
+use Sentry\Options;
 use Sentry\SentrySdk;
 use Sentry\State\IsolationScope;
 use Sentry\State\Scope;
+use Sentry\Tracing\NoOpStreamedSpan;
 use Sentry\Transport\DataCategory;
 use Sentry\Util\Arr;
 use Sentry\Util\Str;
@@ -72,7 +74,7 @@ final class LogsAggregator
             $formattedMessage = $message;
         }
 
-        $traceData = $this->getTraceData($isolationScope);
+        $traceData = $this->getTraceData($isolationScope, $options);
 
         $log = (new Log($timestamp, $traceData['trace_id'], $level, $formattedMessage))
             ->setSpanId($traceData['span_id'])
@@ -256,9 +258,16 @@ final class LogsAggregator
     /**
      * @return array{trace_id: string, span_id: string|null}
      */
-    private function getTraceData(IsolationScope $scope): array
+    private function getTraceData(IsolationScope $scope, Options $options): array
     {
-        $span = $scope->getSpan();
+        $span = $options->getTraceLifecycle() === 'stream' ? $scope->getStreamedSpan() : $scope->getSpan();
+
+        if ($span instanceof NoOpStreamedSpan) {
+            return [
+                'trace_id' => $span->getTraceContext()['trace_id'],
+                'span_id' => null,
+            ];
+        }
 
         if ($span !== null) {
             return [
