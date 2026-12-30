@@ -11,6 +11,7 @@ use Sentry\Options;
 use Sentry\State\IsolationScope;
 use Sentry\Tracing\DynamicSamplingContext;
 use Sentry\Tracing\PropagationContext;
+use Sentry\Tracing\StreamedSpan;
 use Sentry\Tracing\TraceId;
 use Sentry\Tracing\Transaction;
 use Sentry\Tracing\TransactionContext;
@@ -142,6 +143,93 @@ final class DynamicSamplingContextTest extends TestCase
         $samplingContext = DynamicSamplingContext::fromTransaction($transaction, new NoOpClient());
 
         $this->assertNull($samplingContext->get('transaction'));
+    }
+
+    public function testFromStreamedSpan(): void
+    {
+        $options = new Options([
+            'dsn' => 'http://public@o1.example.com/1',
+            'release' => '1.0.0',
+            'environment' => 'test',
+        ]);
+
+        $span = new StreamedSpan('GET /users/{id}', new TraceId('21160e9b836d479f81611368b2aa3d2c'), [
+            'sentry.segment.name.source' => 'route',
+        ]);
+
+        $samplingContext = DynamicSamplingContext::fromStreamedSpan($span, $options, 0.5, 0.25);
+
+        $this->assertSame([
+            'trace_id' => '21160e9b836d479f81611368b2aa3d2c',
+            'sample_rate' => '0.5',
+            'transaction' => 'GET /users/{id}',
+            'public_key' => 'public',
+            'org_id' => '1',
+            'release' => '1.0.0',
+            'environment' => 'test',
+            'sampled' => 'true',
+            'sample_rand' => '0.25',
+        ], $samplingContext->getEntries());
+        $this->assertTrue($samplingContext->isFrozen());
+    }
+
+    public function testFromStreamedSpanUsesConfiguredOrgIdOverDsnOrgId(): void
+    {
+        $options = new Options([
+            'dsn' => 'http://public@o1.example.com/1',
+            'org_id' => 2,
+        ]);
+
+        $span = new StreamedSpan('job', TraceId::generate());
+        $samplingContext = DynamicSamplingContext::fromStreamedSpan($span, $options, null, 0.5);
+
+        $this->assertSame('2', $samplingContext->get('org_id'));
+        $this->assertNull($samplingContext->get('sample_rate'));
+        $this->assertSame('job', $samplingContext->get('transaction'));
+    }
+
+    public function testFromStreamedSpanOmitsLowQualityOrEmptyTransactionName(): void
+    {
+        $options = new Options();
+
+        $urlSpan = new StreamedSpan('/foo/bar/123', TraceId::generate(), [
+            'sentry.segment.name.source' => (string) TransactionSource::url(),
+        ]);
+        $emptySpan = new StreamedSpan('', TraceId::generate());
+
+        $this->assertNull(DynamicSamplingContext::fromStreamedSpan($urlSpan, $options, 1.0, 0.5)->get('transaction'));
+        $this->assertNull(DynamicSamplingContext::fromStreamedSpan($emptySpan, $options, 1.0, 0.5)->get('transaction'));
+    }
+
+    public function testFromUnsampledPropagationContext(): void
+    {
+        $options = new Options([
+            'dsn' => 'http://public@o1.example.com/1',
+            'release' => '1.0.0',
+            'environment' => 'test',
+        ]);
+
+        $propagationContext = PropagationContext::fromDefaults();
+        $propagationContext->setTraceId(new TraceId('21160e9b836d479f81611368b2aa3d2c'));
+
+        $samplingContext = DynamicSamplingContext::fromUnsampledPropagationContext($options, $propagationContext, 0.25, 0.8);
+
+        $this->assertSame([
+            'trace_id' => '21160e9b836d479f81611368b2aa3d2c',
+            'sample_rate' => '0.25',
+            'public_key' => 'public',
+            'org_id' => '1',
+            'release' => '1.0.0',
+            'environment' => 'test',
+            'sampled' => 'false',
+            'sample_rand' => '0.8',
+        ], $samplingContext->getEntries());
+        $this->assertTrue($samplingContext->isFrozen());
+
+        $withoutSampleRate = DynamicSamplingContext::fromUnsampledPropagationContext($options, $propagationContext, null, 0.8);
+
+        $this->assertNull($withoutSampleRate->get('sample_rate'));
+        $this->assertSame('false', $withoutSampleRate->get('sampled'));
     }
 
     public function testFromOptions(): void

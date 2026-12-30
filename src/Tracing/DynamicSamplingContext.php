@@ -183,6 +183,68 @@ final class DynamicSamplingContext
         return $samplingContext;
     }
 
+    /**
+     * Creates a frozen DSC for a sampled streamed service span.
+     *
+     * @internal
+     */
+    public static function fromStreamedSpan(
+        StreamedSpan $span,
+        Options $options,
+        ?float $sampleRate,
+        float $sampleRand
+    ): self {
+        $samplingContext = new self();
+        $samplingContext->set('trace_id', (string) $span->getTraceId());
+
+        if ($sampleRate !== null) {
+            $samplingContext->set('sample_rate', (string) $sampleRate);
+        }
+
+        // Only include the segment name if it has good quality
+        $source = $span->getAttributes()->get('sentry.segment.name.source');
+        if ($span->getName() !== '' && ($source === null || $source->getValue() !== (string) TransactionSource::url())) {
+            $samplingContext->set('transaction', $span->getName());
+        }
+
+        self::setOrgOptions($options, $samplingContext);
+
+        $samplingContext->set('sampled', 'true');
+        $samplingContext->set('sample_rand', (string) $sampleRand);
+
+        $samplingContext->freeze();
+
+        return $samplingContext;
+    }
+
+    /**
+     * Creates a frozen DSC for an unsampled streamed trace using its propagation context.
+     *
+     * @internal
+     */
+    public static function fromUnsampledPropagationContext(
+        Options $options,
+        PropagationContext $propagationContext,
+        ?float $sampleRate,
+        float $sampleRand
+    ): self {
+        $samplingContext = new self();
+        $samplingContext->set('trace_id', (string) $propagationContext->getTraceId());
+
+        if ($sampleRate !== null) {
+            $samplingContext->set('sample_rate', (string) $sampleRate);
+        }
+
+        self::setOrgOptions($options, $samplingContext);
+
+        $samplingContext->set('sampled', 'false');
+        $samplingContext->set('sample_rand', (string) $sampleRand);
+
+        $samplingContext->freeze();
+
+        return $samplingContext;
+    }
+
     public static function fromOptions(Options $options, IsolationScope $scope): self
     {
         return self::fromOptionsAndPropagationContext($options, $scope->getPropagationContext());

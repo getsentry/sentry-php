@@ -928,7 +928,11 @@ final class SpanSamplerTest extends TestCase
     {
         SentrySdk::init(new Client(new Options([
             'trace_lifecycle' => 'stream',
-            'traces_sample_rate' => 1.0,
+            'traces_sampler' => static function (SamplingContext $context): float {
+                $name = $context->getTransactionContext() !== null ? $context->getTransactionContext()->getName() : '';
+
+                return $name === 'unsampled' ? 0.0 : 1.0;
+            },
         ]), StubTransport::getInstance()));
 
         gc_collect_cycles();
@@ -937,9 +941,48 @@ final class SpanSamplerTest extends TestCase
         $child = SpanSampler::startSpan('child');
         $child->end();
         $segment->end();
-        unset($child, $segment);
+
+        $unsampled = SpanSampler::startSpan('unsampled');
+        $unsampledChild = SpanSampler::startSpan('unsampled-child');
+        $unsampledChild->toTraceparent();
+        $unsampledChild->getDynamicSamplingContext(SentrySdk::getClient()->getOptions());
+        $unsampledChild->end();
+        $unsampled->end();
+
+        unset($child, $segment, $unsampledChild, $unsampled);
         StubTransport::$events = [];
 
         $this->assertSame(0, gc_collect_cycles());
+    }
+
+    public function testInvalidTracesSamplerProducesUnsampledDynamicSamplingContextWithoutSampleRate(): void
+    {
+        $options = new Options([
+            'dsn' => 'http://public@example.com/1',
+            'trace_lifecycle' => 'stream',
+            'traces_sampler' => static function (): float {
+                return 2.0;
+            },
+        ]);
+        SentrySdk::init(new Client($options, StubTransport::getInstance()));
+
+        $propagationContext = SentrySdk::getIsolationScope()->getPropagationContext();
+        $propagationContext->setTraceId(new TraceId('566e3688a61d4bc888951642d6f14a19'));
+        $propagationContext->setSpanId(new SpanId('566e3688a61d4bc8'));
+        $propagationContext->setSampleRand(0.5);
+
+        $span = SpanSampler::startSpan('job');
+        $this->assertInstanceOf(NoOpStreamedSpan::class, $span);
+        $this->assertSame('566e3688a61d4bc888951642d6f14a19-566e3688a61d4bc8-0', $span->toTraceparent());
+
+        $dsc = $span->getDynamicSamplingContext($options);
+        $this->assertNotNull($dsc);
+        $this->assertSame([
+            'trace_id' => '566e3688a61d4bc888951642d6f14a19',
+            'public_key' => 'public',
+            'sampled' => 'false',
+            'sample_rand' => '0.5',
+        ], $dsc->getEntries());
+        $span->end();
     }
 }
