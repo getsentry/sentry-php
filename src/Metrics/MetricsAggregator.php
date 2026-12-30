@@ -15,8 +15,11 @@ use Sentry\Metrics\Types\DistributionMetric;
 use Sentry\Metrics\Types\GaugeMetric;
 use Sentry\Metrics\Types\Metric;
 use Sentry\NoOpClient;
+use Sentry\Options;
 use Sentry\SentrySdk;
 use Sentry\State\IsolationScope;
+use Sentry\State\Scope;
+use Sentry\Tracing\NoOpStreamedSpan;
 use Sentry\Tracing\SpanId;
 use Sentry\Tracing\TraceId;
 use Sentry\Transport\DataCategory;
@@ -122,7 +125,7 @@ final class MetricsAggregator
 
         $sanitizedAttributes += $defaultAttributes;
 
-        $traceContext = $this->getTraceContext($isolationScope);
+        $traceContext = $this->getTraceContext($isolationScope, $options);
         $traceId = new TraceId($traceContext['trace_id']);
         $spanId = $traceContext['span_id'] !== null ? new SpanId($traceContext['span_id']) : null;
 
@@ -213,19 +216,35 @@ final class MetricsAggregator
     /**
      * @return array{trace_id: string, span_id: string|null}
      */
-    private function getTraceContext(IsolationScope $scope): array
+    private function getTraceContext(IsolationScope $scope, Options $options): array
     {
-        $traceContext = $scope->getTraceContext();
-        $spanId = null;
+        $span = $options->getTraceLifecycle() === 'stream' ? $scope->getStreamedSpan() : $scope->getSpan();
 
-        // Without an active span the scope falls back to the propagation context, whose span ID belongs to no span
-        if ($scope->getSpan() !== null || IsolationScope::getExternalPropagationContext() !== null) {
-            $spanId = $traceContext['span_id'];
+        if ($span instanceof NoOpStreamedSpan) {
+            return [
+                'trace_id' => $span->getTraceContext()['trace_id'],
+                'span_id' => null,
+            ];
+        }
+
+        if ($span !== null) {
+            return [
+                'trace_id' => (string) $span->getTraceId(),
+                'span_id' => (string) $span->getSpanId(),
+            ];
+        }
+
+        $externalPropagationContext = Scope::getExternalPropagationContext();
+        if ($externalPropagationContext !== null) {
+            return [
+                'trace_id' => $externalPropagationContext['trace_id'],
+                'span_id' => $externalPropagationContext['span_id'],
+            ];
         }
 
         return [
-            'trace_id' => $traceContext['trace_id'],
-            'span_id' => $spanId,
+            'trace_id' => (string) $scope->getPropagationContext()->getTraceId(),
+            'span_id' => null,
         ];
     }
 

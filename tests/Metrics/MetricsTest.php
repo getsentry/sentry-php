@@ -19,12 +19,16 @@ use Sentry\State\IsolationScope;
 use Sentry\State\Scope;
 use Sentry\Tests\ClientReport\ClientReportAssertions;
 use Sentry\Tracing\Span;
+use Sentry\Tracing\SpanContext;
+use Sentry\Tracing\SpanId;
+use Sentry\Tracing\TraceId;
 use Sentry\Transport\Result;
 use Sentry\Transport\ResultStatus;
 use Sentry\Transport\TransportInterface;
 use Sentry\UserDataBag;
 
 use function Sentry\metrics;
+use function Sentry\startSpan;
 use function Sentry\withContext;
 use function Sentry\withIsolationScope;
 
@@ -520,5 +524,99 @@ final class MetricsTest extends TestCase
         $this->assertSame('1234567890abcdef', (string) $metric->getSpanId());
 
         Scope::clearExternalPropagationContext();
+    }
+
+    public function testMetricsLinkToActiveStreamedSpanAndIgnoreLegacySpan(): void
+    {
+        SentrySdk::init(new Client(new Options([
+            'trace_lifecycle' => 'stream',
+            'traces_sample_rate' => 1.0,
+        ]), StubTransport::getInstance()));
+
+        $legacyContext = new SpanContext();
+        $legacyContext->setTraceId(new TraceId('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'));
+        $legacyContext->setSpanId(new SpanId('aaaaaaaaaaaaaaaa'));
+        SentrySdk::getIsolationScope()->setSpan(new Span($legacyContext));
+
+        $segment = startSpan('GET /users');
+        $child = startSpan('SELECT 1');
+
+        metrics()->count('inside-child', 1);
+
+        $child->end();
+        metrics()->count('inside-segment', 1);
+
+        $segment->end();
+        metrics()->count('outside-span', 1);
+
+        StubTransport::$events = [];
+        metrics()->flush();
+
+        $this->assertCount(1, StubTransport::$events);
+        $recorded = StubTransport::$events[0]->getMetrics();
+        $this->assertCount(3, $recorded);
+
+        $this->assertSame((string) $segment->getTraceId(), (string) $recorded[0]->getTraceId());
+        $this->assertSame((string) $child->getSpanId(), (string) $recorded[0]->getSpanId());
+
+        $this->assertSame((string) $segment->getTraceId(), (string) $recorded[1]->getTraceId());
+        $this->assertSame((string) $segment->getSpanId(), (string) $recorded[1]->getSpanId());
+
+        $this->assertSame((string) SentrySdk::getIsolationScope()->getPropagationContext()->getTraceId(), (string) $recorded[2]->getTraceId());
+        $this->assertNull($recorded[2]->getSpanId());
+    }
+
+    public function testUnsampledNoOpStreamedSpanDoesNotLeakPlaceholderIdsToMetrics(): void
+    {
+        SentrySdk::init(new Client(new Options([
+            'trace_lifecycle' => 'stream',
+            'traces_sample_rate' => 0.0,
+        ]), StubTransport::getInstance()));
+
+        $propagationContext = SentrySdk::getIsolationScope()->getPropagationContext();
+        $propagationContext->setTraceId(new TraceId('566e3688a61d4bc888951642d6f14a19'));
+        $propagationContext->setSpanId(new SpanId('1111111111111111'));
+
+        $segment = startSpan('GET /health');
+        $child = startSpan('SELECT 1');
+
+        metrics()->count('unsampled-metric', 1);
+
+        $child->end();
+        $segment->end();
+        metrics()->flush();
+
+        $this->assertCount(1, StubTransport::$events);
+        $metric = StubTransport::$events[0]->getMetrics()[0];
+        $this->assertSame('566e3688a61d4bc888951642d6f14a19', (string) $metric->getTraceId());
+        $this->assertNull($metric->getSpanId());
+    }
+
+    public function testMetricsUseExternalPropagationContextInStreamModeEvenWithLegacySpan(): void
+    {
+        SentrySdk::init(new Client(new Options([
+            'trace_lifecycle' => 'stream',
+        ]), StubTransport::getInstance()));
+
+        SentrySdk::getIsolationScope()->setSpan(new Span());
+
+        Scope::registerExternalPropagationContext(static function (): array {
+            return [
+                'trace_id' => '771a43a4192642f0b136d5159a501700',
+                'span_id' => '1234567890abcdef',
+            ];
+        });
+
+        try {
+            metrics()->count('external-metric', 1);
+            metrics()->flush();
+
+            $this->assertCount(1, StubTransport::$events);
+            $metric = StubTransport::$events[0]->getMetrics()[0];
+            $this->assertSame('771a43a4192642f0b136d5159a501700', (string) $metric->getTraceId());
+            $this->assertSame('1234567890abcdef', (string) $metric->getSpanId());
+        } finally {
+            Scope::clearExternalPropagationContext();
+        }
     }
 }

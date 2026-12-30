@@ -11,6 +11,7 @@ use Sentry\Options;
 use Sentry\SentrySdk;
 use Sentry\Tracing\DynamicSamplingContext;
 use Sentry\Tracing\Span;
+use Sentry\Tracing\StreamedSpan;
 
 /**
  * The scope holds data that should implicitly be sent with Sentry events. It
@@ -25,10 +26,16 @@ final class MergedScope extends Scope
      */
     private $span;
 
-    public function __construct(ScopeData $scopeData, ?Span $span)
+    /**
+     * @var StreamedSpan|null
+     */
+    private $streamedSpan;
+
+    public function __construct(ScopeData $scopeData, ?Span $span, ?StreamedSpan $streamedSpan = null)
     {
         $this->scopeData = $scopeData;
         $this->span = $span;
+        $this->streamedSpan = $streamedSpan;
     }
 
     /**
@@ -94,24 +101,25 @@ final class MergedScope extends Scope
          * propagation context.
          * But do not override a trace context already present.
          */
-        $externalPropagationContext = null;
-        if ($this->span === null) {
-            $externalPropagationContext = self::getExternalPropagationContext();
-        }
+        $isStreamMode = $options !== null && $options->getTraceLifecycle() === 'stream';
+        $span = $isStreamMode ? $this->streamedSpan : $this->span;
+        $externalPropagationContext = $span === null ? self::getExternalPropagationContext() : null;
 
-        $traceContext = $this->span !== null
-            ? $this->span->getTraceContext()
+        $traceContext = $span !== null
+            ? $span->getTraceContext()
             : ($externalPropagationContext ?? $this->scopeData->getPropagationContext()->getTraceContext());
 
         if (!\array_key_exists('trace', $event->getContexts())) {
             $event->setContext('trace', $traceContext);
         }
 
-        // Do not override a dynamic sampling context already present, a transaction sets its own when it finishes
+        // Do not override a dynamic sampling context already present, a transaction or streamed span batch sets its own when it finishes
         if ($event->getSdkMetadata('dynamic_sampling_context') === null) {
-            if ($this->span !== null) {
+            if ($options !== null && $span instanceof StreamedSpan) {
+                $event->setSdkMetadata('dynamic_sampling_context', $span->getDynamicSamplingContext($options));
+            } elseif ($span instanceof Span) {
                 // Apply the dynamic sampling context to errors if there is a Transaction on the Scope
-                $transaction = $this->span->getTransaction();
+                $transaction = $span->getTransaction();
                 if ($transaction !== null) {
                     $event->setSdkMetadata('dynamic_sampling_context', $transaction->getDynamicSamplingContext());
                 }

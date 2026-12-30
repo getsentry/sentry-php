@@ -22,6 +22,7 @@ use Sentry\State\Scope;
 use Sentry\Tests\StubLogger;
 use Sentry\Tests\StubTransport;
 use Sentry\Tracing\DynamicSamplingContext;
+use Sentry\Tracing\NoOpStreamedSpan;
 use Sentry\Tracing\PropagationContext;
 use Sentry\Tracing\Span;
 use Sentry\Tracing\SpanContext;
@@ -1534,5 +1535,158 @@ final class ScopeTest extends TestCase
         $scope->clear();
         $this->assertNull($scope->getStreamedSpan());
         $this->assertNull($scope->getSpan());
+    }
+
+    public function testApplyToEventInStreamModeLinksSampledSpanAndIgnoresLegacySpan(): void
+    {
+        $options = new Options([
+            'dsn' => 'http://public@example.com/1',
+            'release' => '1.0.0',
+            'environment' => 'test',
+            'trace_lifecycle' => 'stream',
+            'traces_sample_rate' => 0.5,
+        ]);
+
+        $traceId = new TraceId('566e3688a61d4bc888951642d6f14a19');
+        $segment = (new StreamedSpan('GET /users/{id}', $traceId, [
+            'sentry.op' => 'http.server',
+            'sentry.segment.name.source' => 'route',
+        ]))->setSamplingMetadata(0.5, 0.25);
+        $child = new StreamedSpan('SELECT 1', $traceId, [
+            'sentry.op' => 'db.sql.query',
+            'sentry.origin' => 'auto.db',
+        ], $segment->getSpanId(), $segment);
+
+        $legacyTransaction = new Transaction(
+            TransactionContext::make()
+                ->setName('legacy')
+                ->setTraceId(new TraceId('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'))
+                ->setSampled(false)
+        );
+
+        $scope = new IsolationScope();
+        $scope->setClient(new Client($options, StubTransport::getInstance()));
+        $scope->setSpan($legacyTransaction);
+        $scope->setStreamedSpan($child);
+
+        $event = $this->applyScope($scope, Event::createEvent(), null, $options);
+
+        $this->assertNotNull($event);
+        $this->assertSame([
+            'trace_id' => '566e3688a61d4bc888951642d6f14a19',
+            'span_id' => (string) $child->getSpanId(),
+            'parent_span_id' => (string) $segment->getSpanId(),
+            'op' => 'db.sql.query',
+            'origin' => 'auto.db',
+        ], $event->getContexts()['trace']);
+
+        $dsc = $event->getSdkMetadata('dynamic_sampling_context');
+        $this->assertInstanceOf(DynamicSamplingContext::class, $dsc);
+        $this->assertSame([
+            'trace_id' => '566e3688a61d4bc888951642d6f14a19',
+            'sample_rate' => '0.5',
+            'transaction' => 'GET /users/{id}',
+            'public_key' => 'public',
+            'release' => '1.0.0',
+            'environment' => 'test',
+            'sampled' => 'true',
+            'sample_rand' => '0.25',
+        ], $dsc->getEntries());
+        $this->assertSame($event->getContexts()['trace'], $scope->getTraceContext());
+    }
+
+    public function testApplyToEventInStreamModeLinksNoOpSpanWithoutPlaceholderIds(): void
+    {
+        $options = new Options([
+            'dsn' => 'http://public@example.com/1',
+            'release' => '1.0.0',
+            'environment' => 'test',
+            'trace_lifecycle' => 'stream',
+            'traces_sample_rate' => 0.25,
+        ]);
+
+        $propagationContext = PropagationContext::fromDefaults();
+        $propagationContext->setTraceId(new TraceId('566e3688a61d4bc888951642d6f14a19'));
+        $propagationContext->setSpanId(new SpanId('1111111111111111'));
+        $propagationContext->setParentSpanId(new SpanId('2222222222222222'));
+        $propagationContext->setSampleRand(0.8);
+
+        $segment = (new NoOpStreamedSpan(null, null, $propagationContext))
+            ->setSamplingMetadata(0.25, 0.8);
+        $child = new NoOpStreamedSpan(null, $segment);
+
+        $scope = new IsolationScope($propagationContext);
+        $scope->setClient(new Client($options, StubTransport::getInstance()));
+        $scope->setStreamedSpan($child);
+
+        $event = $this->applyScope($scope, Event::createEvent(), null, $options);
+
+        $this->assertNotNull($event);
+        $this->assertSame([
+            'trace_id' => '566e3688a61d4bc888951642d6f14a19',
+            'span_id' => '1111111111111111',
+            'parent_span_id' => '2222222222222222',
+        ], $event->getContexts()['trace']);
+
+        $dsc = $event->getSdkMetadata('dynamic_sampling_context');
+        $this->assertInstanceOf(DynamicSamplingContext::class, $dsc);
+        $this->assertSame([
+            'trace_id' => '566e3688a61d4bc888951642d6f14a19',
+            'sample_rate' => '0.25',
+            'public_key' => 'public',
+            'release' => '1.0.0',
+            'environment' => 'test',
+            'sampled' => 'false',
+            'sample_rand' => '0.8',
+        ], $dsc->getEntries());
+        $this->assertSame($event->getContexts()['trace'], $scope->getTraceContext());
+    }
+
+    public function testStreamModeIgnoresLegacySpanForExternalPropagationContextAndFeatureFlags(): void
+    {
+        $options = new Options([
+            'dsn' => 'http://public@example.com/1',
+            'trace_lifecycle' => 'stream',
+            'traces_sample_rate' => 1.0,
+        ]);
+
+        $legacySpan = new Span();
+        $scope = new IsolationScope();
+        $scope->setClient(new Client($options, StubTransport::getInstance()));
+        $scope->setSpan($legacySpan);
+
+        Scope::registerExternalPropagationContext(static function (): array {
+            return [
+                'trace_id' => '771a43a4192642f0b136d5159a501700',
+                'span_id' => '1234567890abcdef',
+            ];
+        });
+
+        try {
+            $this->assertTrue($scope->hasExternalPropagationContext());
+            $this->assertSame([
+                'trace_id' => '771a43a4192642f0b136d5159a501700',
+                'span_id' => '1234567890abcdef',
+            ], $scope->getTraceContext());
+
+            $event = $this->applyScope($scope, Event::createEvent(), null, $options);
+            $this->assertNotNull($event);
+            $this->assertSame([
+                'trace_id' => '771a43a4192642f0b136d5159a501700',
+                'span_id' => '1234567890abcdef',
+            ], $event->getContexts()['trace']);
+            $this->assertNull($event->getSdkMetadata('dynamic_sampling_context'));
+
+            $streamedSpan = new StreamedSpan('job', TraceId::generate());
+            $scope->setStreamedSpan($streamedSpan);
+            $this->assertFalse($scope->hasExternalPropagationContext());
+
+            $scope->addFeatureFlag('feature-stream', true);
+
+            $this->assertTrue($streamedSpan->getAttributes()->toSimpleArray()['flag.evaluation.feature-stream']);
+            $this->assertSame([], $legacySpan->getData());
+        } finally {
+            Scope::clearExternalPropagationContext();
+        }
     }
 }

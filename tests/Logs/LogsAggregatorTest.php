@@ -30,6 +30,7 @@ use Sentry\Transport\TransportInterface;
 use Sentry\UserDataBag;
 
 use function Sentry\logger;
+use function Sentry\startSpan;
 use function Sentry\withContext;
 use function Sentry\withIsolationScope;
 
@@ -598,5 +599,97 @@ final class LogsAggregatorTest extends TestCase
         $this->assertSame(\Psr\Log\LogLevel::INFO, StubLogger::$logs[0]['level']);
         $this->assertSame('Logs item (fatal): Modified log message', StubLogger::$logs[0]['message']);
         $this->assertSame($logs[0]->attributes()->toSimpleArray(), StubLogger::$logs[0]['context']);
+    }
+
+    public function testLinksLogsToActiveStreamedSpanAndIgnoresLegacySpan(): void
+    {
+        SentrySdk::init(new Client(new Options([
+            'trace_lifecycle' => 'stream',
+            'traces_sample_rate' => 1.0,
+        ]), StubTransport::getInstance()));
+
+        $legacyContext = new SpanContext();
+        $legacyContext->setTraceId(new TraceId('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'));
+        $legacyContext->setSpanId(new SpanId('aaaaaaaaaaaaaaaa'));
+        SentrySdk::getIsolationScope()->setSpan(new Span($legacyContext));
+
+        $segment = startSpan('GET /users');
+        $child = startSpan('SELECT 1');
+
+        $aggregator = new LogsAggregator();
+        $aggregator->add(LogLevel::info(), 'Inside child');
+
+        $child->end();
+        $aggregator->add(LogLevel::info(), 'Inside segment');
+
+        $segment->end();
+        $aggregator->add(LogLevel::info(), 'Outside span');
+
+        $logs = $aggregator->all();
+        $this->assertCount(3, $logs);
+
+        $this->assertSame((string) $segment->getTraceId(), $logs[0]->getTraceId());
+        $this->assertSame((string) $child->getSpanId(), $logs[0]->getSpanId());
+
+        $this->assertSame((string) $segment->getTraceId(), $logs[1]->getTraceId());
+        $this->assertSame((string) $segment->getSpanId(), $logs[1]->getSpanId());
+
+        // Without an active streamed span, legacy span is ignored
+        $this->assertSame((string) SentrySdk::getIsolationScope()->getPropagationContext()->getTraceId(), $logs[2]->getTraceId());
+        $this->assertNull($logs[2]->getSpanId());
+    }
+
+    public function testUnsampledNoOpStreamedSpanDoesNotLeakPlaceholderIdsToLogs(): void
+    {
+        SentrySdk::init(new Client(new Options([
+            'trace_lifecycle' => 'stream',
+            'traces_sample_rate' => 0.0,
+        ]), StubTransport::getInstance()));
+
+        $propagationContext = SentrySdk::getIsolationScope()->getPropagationContext();
+        $propagationContext->setTraceId(new TraceId('566e3688a61d4bc888951642d6f14a19'));
+        $propagationContext->setSpanId(new SpanId('1111111111111111'));
+
+        $segment = startSpan('GET /health');
+        $child = startSpan('SELECT 1');
+
+        $aggregator = new LogsAggregator();
+        $aggregator->add(LogLevel::info(), 'Inside unsampled child');
+
+        $child->end();
+        $segment->end();
+
+        $logs = $aggregator->all();
+        $this->assertCount(1, $logs);
+        $this->assertSame('566e3688a61d4bc888951642d6f14a19', $logs[0]->getTraceId());
+        $this->assertNull($logs[0]->getSpanId());
+    }
+
+    public function testStreamModeUsesExternalPropagationContextEvenWithLegacySpan(): void
+    {
+        SentrySdk::init(new Client(new Options([
+            'trace_lifecycle' => 'stream',
+        ]), StubTransport::getInstance()));
+
+        SentrySdk::getIsolationScope()->setSpan(new Span());
+
+        Scope::registerExternalPropagationContext(static function (): array {
+            return [
+                'trace_id' => '771a43a4192642f0b136d5159a501700',
+                'span_id' => '1234567890abcdef',
+            ];
+        });
+
+        try {
+            $aggregator = new LogsAggregator();
+            $aggregator->add(LogLevel::info(), 'External trace log');
+
+            $logs = $aggregator->all();
+            $this->assertCount(1, $logs);
+            $this->assertSame('771a43a4192642f0b136d5159a501700', $logs[0]->getTraceId());
+            $this->assertSame('1234567890abcdef', $logs[0]->getSpanId());
+        } finally {
+            Scope::clearExternalPropagationContext();
+        }
     }
 }

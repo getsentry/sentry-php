@@ -2222,6 +2222,162 @@ final class FunctionsTest extends TestCase
         $currentSpan->end();
     }
 
+    public function testStreamModeLinksErrorsCheckInsLogsMetricsAndFlagsToActiveSpan(): void
+    {
+        StubTransport::$events = [];
+
+        init([
+            'dsn' => 'https://public@example.invalid/1',
+            'release' => '1.0.0',
+            'environment' => 'test',
+            'trace_lifecycle' => 'stream',
+            'traces_sample_rate' => 0.5,
+            'default_integrations' => true,
+            'transport' => StubTransport::getInstance(),
+        ]);
+
+        $propagationContext = SentrySdk::getIsolationScope()->getPropagationContext();
+        $propagationContext->setTraceId(new TraceId('566e3688a61d4bc888951642d6f14a19'));
+        $propagationContext->setSampleRand(0.25);
+
+        $segment = startSpan('GET /users/{id}', [
+            'sentry.op' => 'http.server',
+            'sentry.segment.name.source' => 'route',
+        ]);
+        $child = startSpan('SELECT 1', [
+            'sentry.op' => 'db.sql.query',
+            'sentry.origin' => 'auto.db',
+        ]);
+
+        addFeatureFlag('new-query', true);
+        captureMessage('Query failed');
+        captureCheckIn('nightly-sync', CheckInStatus::ok());
+        logger()->error('Query error');
+        metrics()->count('db.errors', 1);
+
+        $child->end();
+        $segment->end();
+        flush();
+
+        $eventsByType = [];
+        foreach (StubTransport::$events as $event) {
+            $eventsByType[(string) $event->getType()] = $event;
+        }
+
+        $this->assertArrayHasKey('event', $eventsByType);
+        $this->assertArrayHasKey('check_in', $eventsByType);
+        $this->assertArrayHasKey('log', $eventsByType);
+        $this->assertArrayHasKey('trace_metric', $eventsByType);
+        $this->assertArrayHasKey('span', $eventsByType);
+
+        $expectedTraceContext = [
+            'trace_id' => '566e3688a61d4bc888951642d6f14a19',
+            'span_id' => (string) $child->getSpanId(),
+            'parent_span_id' => (string) $segment->getSpanId(),
+            'op' => 'db.sql.query',
+            'origin' => 'auto.db',
+        ];
+        $expectedDsc = [
+            'trace_id' => '566e3688a61d4bc888951642d6f14a19',
+            'sample_rate' => '0.5',
+            'transaction' => 'GET /users/{id}',
+            'public_key' => 'public',
+            'release' => '1.0.0',
+            'environment' => 'test',
+            'sampled' => 'true',
+            'sample_rand' => '0.25',
+        ];
+
+        $errorEvent = $eventsByType['event'];
+        $this->assertSame('GET /users/{id}', $errorEvent->getTransaction());
+        $this->assertSame($expectedTraceContext, $errorEvent->getContexts()['trace']);
+        $this->assertSame($expectedDsc, $this->getEnvelopeTraceHeader($errorEvent));
+        $this->assertSame([['flag' => 'new-query', 'result' => true]], $errorEvent->getContexts()['flags']['values']);
+
+        $checkInEvent = $eventsByType['check_in'];
+        $this->assertSame($expectedTraceContext, $checkInEvent->getContexts()['trace']);
+
+        $log = $eventsByType['log']->getLogs()[0];
+        $this->assertSame('566e3688a61d4bc888951642d6f14a19', $log->getTraceId());
+        $this->assertSame((string) $child->getSpanId(), $log->getSpanId());
+
+        $metric = $eventsByType['trace_metric']->getMetrics()[0];
+        $this->assertSame('566e3688a61d4bc888951642d6f14a19', (string) $metric->getTraceId());
+        $this->assertSame((string) $child->getSpanId(), (string) $metric->getSpanId());
+
+        $spansEvent = $eventsByType['span'];
+        $this->assertSame($expectedDsc, $this->getEnvelopeTraceHeader($spansEvent));
+        $this->assertTrue($spansEvent->getStreamedSpans()[0]->getAttributes()->toSimpleArray()['flag.evaluation.new-query']);
+    }
+
+    public function testStreamModeUnsampledSpanLinksErrorLogAndMetricWithoutPlaceholderIds(): void
+    {
+        StubTransport::$events = [];
+
+        init([
+            'dsn' => 'https://public@example.invalid/1',
+            'release' => '1.0.0',
+            'environment' => 'test',
+            'trace_lifecycle' => 'stream',
+            'traces_sample_rate' => 0.25,
+            'default_integrations' => false,
+            'transport' => StubTransport::getInstance(),
+        ]);
+
+        $propagationContext = SentrySdk::getIsolationScope()->getPropagationContext();
+        $propagationContext->setTraceId(new TraceId('566e3688a61d4bc888951642d6f14a19'));
+        $propagationContext->setSpanId(new SpanId('1111111111111111'));
+        $propagationContext->setSampleRand(0.8);
+
+        $segment = startSpan('GET /health');
+        $child = startSpan('SELECT 1');
+
+        $this->assertSame('GET /health', $segment->getName());
+
+        addFeatureFlag('health-check', true);
+        captureMessage('Health check failed');
+        logger()->error('Health log');
+        metrics()->count('health.errors', 1);
+
+        $child->end();
+        $segment->end();
+        flush();
+
+        $eventsByType = [];
+        foreach (StubTransport::$events as $event) {
+            $eventsByType[(string) $event->getType()] = $event;
+        }
+
+        $this->assertArrayHasKey('event', $eventsByType);
+        $this->assertArrayHasKey('log', $eventsByType);
+        $this->assertArrayHasKey('trace_metric', $eventsByType);
+        $this->assertArrayNotHasKey('span', $eventsByType);
+
+        $errorEvent = $eventsByType['event'];
+        $this->assertSame([
+            'trace_id' => '566e3688a61d4bc888951642d6f14a19',
+            'span_id' => '1111111111111111',
+        ], $errorEvent->getContexts()['trace']);
+        $this->assertSame([
+            'trace_id' => '566e3688a61d4bc888951642d6f14a19',
+            'sample_rate' => '0.25',
+            'public_key' => 'public',
+            'release' => '1.0.0',
+            'environment' => 'test',
+            'sampled' => 'false',
+            'sample_rand' => '0.8',
+        ], $this->getEnvelopeTraceHeader($errorEvent));
+        $this->assertSame([['flag' => 'health-check', 'result' => true]], $errorEvent->getContexts()['flags']['values']);
+
+        $log = $eventsByType['log']->getLogs()[0];
+        $this->assertSame('566e3688a61d4bc888951642d6f14a19', $log->getTraceId());
+        $this->assertNull($log->getSpanId());
+
+        $metric = $eventsByType['trace_metric']->getMetrics()[0];
+        $this->assertSame('566e3688a61d4bc888951642d6f14a19', (string) $metric->getTraceId());
+        $this->assertNull($metric->getSpanId());
+    }
+
     /**
      * @return array<string, string>
      */
