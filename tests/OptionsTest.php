@@ -345,6 +345,13 @@ final class OptionsTest extends TestCase
         ];
 
         yield [
+            'before_send_span',
+            static function (): void {},
+            'getBeforeSendSpanCallback',
+            'setBeforeSendSpanCallback',
+        ];
+
+        yield [
             'trace_propagation_targets',
             ['www.example.com'],
             'getTracePropagationTargets',
@@ -634,6 +641,7 @@ final class OptionsTest extends TestCase
             'before_send_check_in' => \Closure::class,
             'before_send_log' => \Closure::class,
             'before_send_metric' => \Closure::class,
+            'before_send_span' => null,
             'trace_propagation_targets' => null,
             'strict_trace_continuation' => false,
             'tags' => [],

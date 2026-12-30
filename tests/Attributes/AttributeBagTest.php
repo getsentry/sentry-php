@@ -30,6 +30,46 @@ final class AttributeBagTest extends TestCase
         $this->assertNull($bag->get('will-be-removed'));
     }
 
+    public function testFromNonEmptySkipsOnlyNullAndEmptyStrings(): void
+    {
+        $bag = AttributeBag::fromNonEmpty([
+            'null' => null,
+            'empty' => '',
+            'false' => false,
+            'zero' => 0,
+            'zero string' => '0',
+            'string' => 'value',
+        ]);
+
+        $this->assertSame([
+            'false' => false,
+            'zero' => 0,
+            'zero string' => '0',
+            'string' => 'value',
+        ], $bag->toSimpleArray());
+    }
+
+    public function testSetMissingKeepsAnExistingAttribute(): void
+    {
+        $bag = new AttributeBag();
+        $bag->set('existing', false);
+
+        $bag->setMissing('existing', true);
+        $bag->setMissing('missing', 'value');
+
+        $this->assertSame(['existing' => false, 'missing' => 'value'], $bag->toSimpleArray());
+    }
+
+    public function testAddMissingKeepsExistingAttributes(): void
+    {
+        $bag = new AttributeBag();
+        $bag->set('existing', false);
+
+        $bag->addMissing((new AttributeBag())->set('existing', true)->set('missing', 'value'));
+
+        $this->assertSame(['existing' => false, 'missing' => 'value'], $bag->toSimpleArray());
+    }
+
     public function testSerializeAsSimpleArray(): void
     {
         $bag = new AttributeBag();

@@ -263,6 +263,18 @@ class StreamedSpan
     }
 
     /**
+     * Copies only the name and attributes from another span, keeping IDs,
+     * segment, status, and timestamps intact.
+     *
+     * @internal
+     */
+    public function copyNameAndAttributesFrom(self $span): void
+    {
+        $this->name = $span->name;
+        $this->attributes = clone $span->attributes;
+    }
+
+    /**
      * Records a feature flag evaluation as a span attribute, up to {@see Span::MAX_FLAGS} unique flags.
      *
      * @internal

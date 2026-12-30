@@ -13,6 +13,7 @@ use Sentry\Integration\IntegrationInterface;
 use Sentry\Logs\Log;
 use Sentry\Metrics\Types\Metric;
 use Sentry\Tracing\SpanFilter;
+use Sentry\Tracing\StreamedSpan;
 use Sentry\Transport\TransportInterface;
 
 /**
@@ -823,6 +824,37 @@ final class Options
     }
 
     /**
+     * Gets a callback that will be invoked before a streamed span is sent to
+     * the server. Only the name and attributes of the returned span are used;
+     * spans cannot be dropped here.
+     *
+     * @phpstan-return null|callable(StreamedSpan): StreamedSpan
+     */
+    public function getBeforeSendSpanCallback(): ?callable
+    {
+        /** @var (callable(StreamedSpan): StreamedSpan)|null $callback */
+        $callback = $this->options['before_send_span'];
+
+        return $callback;
+    }
+
+    /**
+     * Sets a callback that will be invoked before a streamed span is sent to
+     * the server. Only the name and attributes of the returned span are used;
+     * spans cannot be dropped here.
+     *
+     * @param callable|null $callback The callback
+     *
+     * @phpstan-param null|callable(StreamedSpan): StreamedSpan $callback
+     *
+     * @return $this
+     */
+    public function setBeforeSendSpanCallback(?callable $callback): self
+    {
+        return $this->updateOptions(['before_send_span' => $callback]);
+    }
+
+    /**
      * Gets an allow list of trace propagation targets.
      *
      * @return string[]|null
@@ -1335,6 +1367,7 @@ final class Options
         $resolver->setAllowedTypes('before_send_check_in', ['callable']);
         $resolver->setAllowedTypes('before_send_log', 'callable');
         $resolver->setAllowedTypes('before_send_metric', ['callable']);
+        $resolver->setAllowedTypes('before_send_span', ['null', 'callable']);
         $resolver->setAllowedTypes('ignore_exceptions', 'string[]');
         $resolver->setAllowedTypes('ignore_spans', 'array');
         $resolver->setAllowedTypes('ignore_transactions', 'string[]');
@@ -1433,6 +1466,7 @@ final class Options
             'before_send_check_in' => static function (Event $checkIn): Event {
                 return $checkIn;
             },
+            'before_send_span' => null,
             'before_send_log' => static function (Log $log): Log {
                 return $log;
             },

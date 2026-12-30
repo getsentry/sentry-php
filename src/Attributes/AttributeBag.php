@@ -15,6 +15,25 @@ class AttributeBag
     private $attributes = [];
 
     /**
+     * Creates a bag from the given attributes, without those that are null or
+     * an empty string.
+     *
+     * @param array<string, bool|int|float|string|null> $attributes
+     */
+    public static function fromNonEmpty(array $attributes): self
+    {
+        $bag = new self();
+
+        foreach ($attributes as $key => $value) {
+            if ($value !== null && $value !== '') {
+                $bag->set($key, $value);
+            }
+        }
+
+        return $bag;
+    }
+
+    /**
      * @param mixed $value
      */
     public function set(string $key, $value): self
@@ -38,6 +57,26 @@ class AttributeBag
         if ($value !== null) {
             self::set($key, $value);
         }
+    }
+
+    /**
+     * Sets the attribute if the bag does not contain it yet.
+     *
+     * @param mixed $value
+     */
+    public function setMissing(string $key, $value): void
+    {
+        if (!isset($this->attributes[$key])) {
+            $this->set($key, $value);
+        }
+    }
+
+    /**
+     * Adds the attributes of the other bag that this bag does not contain yet.
+     */
+    public function addMissing(self $attributes): void
+    {
+        $this->attributes += $attributes->attributes;
     }
 
     public function get(string $key): ?Attribute

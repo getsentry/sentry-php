@@ -4,8 +4,7 @@ declare(strict_types=1);
 
 namespace Sentry\Tracing;
 
-use Sentry\Attributes\Attribute;
-use Sentry\Client;
+use Sentry\Attributes\AttributeBag;
 use Sentry\ClientInterface;
 use Sentry\Event;
 use Sentry\SentrySdk;
@@ -25,7 +24,7 @@ final class SpansAggregator
     private const MAX_SPANS_PER_ENVELOPE = 1000;
 
     /**
-     * @var array<string, array{client: ClientInterface, segment: StreamedSpan, attributes: array<string, Attribute>, spans: StreamedSpan[]}>
+     * @var array<string, SpanBuffer>
      */
     private $buffers = [];
 
@@ -44,24 +43,19 @@ final class SpansAggregator
         $this->applyUserAttributes($span, $isolationScope);
 
         $key = spl_object_id($client) . ':' . (string) $span->getTraceId();
+        $buffer = $this->buffers[$key] ?? new SpanBuffer($client, $segment);
 
-        if (!isset($this->buffers[$key])) {
-            $this->buffers[$key] = [
-                'client' => $client,
-                'segment' => $segment,
-                'attributes' => $this->getClientAttributes($client),
-                'spans' => [],
-            ];
-        }
+        $buffer->applyClientAttributes($span);
+        $this->applyBeforeSendSpan($span, $client);
 
-        $this->buffers[$key]['spans'][] = $span;
-        $this->setMissingAttributes($span, $this->buffers[$key]['attributes']);
+        $buffer->add($span);
+        // The callback can flush and remove all buffers, so the buffer must be stored after it ran
+        $this->buffers[$key] = $buffer;
 
-        if ($span->isSegment() || \count($this->buffers[$key]['spans']) >= $client->getOptions()->getSpanFlushThreshold()) {
-            $buffer = $this->buffers[$key];
+        if ($span->isSegment() || \count($buffer) >= $client->getOptions()->getSpanFlushThreshold()) {
             unset($this->buffers[$key]);
 
-            $this->capture($buffer['spans'], $buffer['segment'], $client, $isolationScope);
+            $this->capture($buffer, $isolationScope);
         }
     }
 
@@ -71,36 +65,8 @@ final class SpansAggregator
         $this->buffers = [];
 
         foreach ($buffers as $buffer) {
-            $this->capture($buffer['spans'], $buffer['segment'], $buffer['client'], $isolationScope);
+            $this->capture($buffer, $isolationScope);
         }
-    }
-
-    /**
-     * Gets the attributes that are the same for all spans of a client. They are
-     * created once per buffer, because creating them for every span is slow.
-     *
-     * @return array<string, Attribute>
-     */
-    private function getClientAttributes(ClientInterface $client): array
-    {
-        $options = $client->getOptions();
-        $attributes = [
-            'sentry.platform' => 'php',
-            'sentry.release' => $options->getRelease(),
-            'sentry.environment' => $options->getEnvironment() ?? Event::DEFAULT_ENVIRONMENT,
-            'server.address' => $options->getServerName(),
-        ];
-
-        if ($client instanceof Client) {
-            $attributes['sentry.sdk.name'] = $client->getSdkIdentifier();
-            $attributes['sentry.sdk.version'] = $client->getSdkVersion();
-        }
-
-        $attributes = array_filter($attributes, static function (?string $value): bool {
-            return $value !== null && $value !== '';
-        });
-
-        return array_map([Attribute::class, 'fromValue'], $attributes);
     }
 
     private function applySegmentAttributes(StreamedSpan $span): void
@@ -112,7 +78,7 @@ final class SpansAggregator
         $span->setAttribute('sentry.segment.name', $segment->getName());
 
         if ($span->isSegment()) {
-            $this->setMissingAttributes($span, ['sentry.segment.name.source' => (string) TransactionSource::custom()]);
+            $span->getAttributes()->setMissing('sentry.segment.name.source', (string) TransactionSource::custom());
         }
     }
 
@@ -121,40 +87,56 @@ final class SpansAggregator
         $user = SentrySdk::getGlobalScope()->getMergedUser($isolationScope ?? SentrySdk::getIsolationScope());
 
         if ($user !== null) {
-            $this->setMissingAttributes($span, [
+            $span->getAttributes()->addMissing(AttributeBag::fromNonEmpty([
                 'user.id' => (string) $user->getId(),
                 'user.email' => $user->getEmail(),
                 'user.name' => $user->getUsername(),
                 'user.ip_address' => $user->getIpAddress(),
-            ]);
+            ]));
         }
     }
 
-    /**
-     * Sets the attributes that were not set explicitly. Empty attributes must
-     * not be sent, so they are ignored.
-     *
-     * @param array<string, Attribute|string|null> $attributes
-     */
-    private function setMissingAttributes(StreamedSpan $span, array $attributes): void
+    private function applyBeforeSendSpan(StreamedSpan $span, ClientInterface $client): void
     {
-        $spanAttributes = $span->getAttributes();
+        $options = $client->getOptions();
+        $beforeSendSpan = $options->getBeforeSendSpanCallback();
 
-        foreach ($attributes as $key => $value) {
-            if ($value !== null && $value !== '' && $spanAttributes->get($key) === null) {
-                $spanAttributes->set($key, $value);
+        if ($beforeSendSpan === null) {
+            return;
+        }
+
+        try {
+            $result = $beforeSendSpan(clone $span);
+        } catch (\Throwable $exception) {
+            if (SentrySdk::isCancellation($exception)) {
+                throw $exception;
             }
+
+            $options->getLoggerOrNullLogger()->error(
+                \sprintf('The "before_send_span" callback failed with exception: "%s".', $exception->getMessage())
+            );
+
+            return;
         }
+
+        // @mago-expect analysis:redundant-type-comparison
+        if (!$result instanceof StreamedSpan || $result instanceof NoOpStreamedSpan) {
+            $options->getLoggerOrNullLogger()->warning(
+                'The "before_send_span" callback must return a StreamedSpan instance; spans cannot be dropped here. Use "ignore_spans" instead. Keeping the original span.'
+            );
+
+            return;
+        }
+
+        $span->copyNameAndAttributesFrom($result);
     }
 
-    /**
-     * @param StreamedSpan[] $spans
-     */
-    private function capture(array $spans, StreamedSpan $segment, ClientInterface $client, ?IsolationScope $isolationScope = null): void
+    private function capture(SpanBuffer $buffer, ?IsolationScope $isolationScope = null): void
     {
-        $dynamicSamplingContext = $segment->getDynamicSamplingContext($client->getOptions());
+        $client = $buffer->getClient();
+        $dynamicSamplingContext = $buffer->getSegment()->getDynamicSamplingContext($client->getOptions());
 
-        foreach (array_chunk($spans, self::MAX_SPANS_PER_ENVELOPE) as $chunk) {
+        foreach (array_chunk($buffer->drain(), self::MAX_SPANS_PER_ENVELOPE) as $chunk) {
             $event = Event::createSpans()->setStreamedSpans($chunk);
 
             if ($dynamicSamplingContext !== null) {
