@@ -13,6 +13,7 @@ use Sentry\Metrics\Types\Metric;
 use Sentry\Profiling\Profile;
 use Sentry\Profiling\ProfileChunk;
 use Sentry\Tracing\Span;
+use Sentry\Tracing\StreamedSpan;
 use Sentry\Util\DebugType;
 
 /**
@@ -80,6 +81,11 @@ final class Event
      * @var Metric[]
      */
     private $metrics = [];
+
+    /**
+     * @var StreamedSpan[]
+     */
+    private $streamedSpans = [];
 
     /**
      * @var string|null The name of the server (e.g. the host name)
@@ -269,6 +275,11 @@ final class Event
     public static function createMetrics(?EventId $eventId = null): self
     {
         return new self($eventId, EventType::metrics());
+    }
+
+    public static function createSpans(?EventId $eventId = null): self
+    {
+        return new self($eventId, EventType::spans());
     }
 
     public static function createProfileChunk(?EventId $eventId = null): self
@@ -491,6 +502,24 @@ final class Event
     public function setMetrics(array $metrics): self
     {
         $this->metrics = $metrics;
+
+        return $this;
+    }
+
+    /**
+     * @return StreamedSpan[]
+     */
+    public function getStreamedSpans(): array
+    {
+        return $this->streamedSpans;
+    }
+
+    /**
+     * @param StreamedSpan[] $streamedSpans
+     */
+    public function setStreamedSpans(array $streamedSpans): self
+    {
+        $this->streamedSpans = $streamedSpans;
 
         return $this;
     }

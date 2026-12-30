@@ -51,6 +51,14 @@ final class RateLimiterTest extends TestCase
             ],
         ];
 
+        yield 'Back-off using X-Sentry-Rate-Limits header with span category' => [
+            new Response(429, ['X-Sentry-Rate-Limits' => ['60:span:org']], ''),
+            true,
+            [
+                EventType::spans(),
+            ],
+        ];
+
         yield 'Back-off using X-Sentry-Rate-Limits header with multiple categories' => [
             new Response(429, ['X-Sentry-Rate-Limits' => ['60:error;transaction;metric_bucket:org']], ''),
             true,

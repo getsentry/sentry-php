@@ -508,6 +508,8 @@ final class ClientTest extends TestCase
         yield 'logs' => [Event::createLogs()];
 
         yield 'metrics' => [Event::createMetrics()];
+
+        yield 'spans' => [Event::createSpans()];
     }
 
     public function testCaptureEventPrefersExplicitStacktrace(): void

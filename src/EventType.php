@@ -52,6 +52,11 @@ final class EventType
         return self::getInstance('trace_metric');
     }
 
+    public static function spans(): self
+    {
+        return self::getInstance('span');
+    }
+
     public static function profileChunk(): self
     {
         return self::getInstance('profile_chunk');
@@ -75,6 +80,7 @@ final class EventType
             self::checkIn(),
             self::logs(),
             self::metrics(),
+            self::spans(),
             self::profileChunk(),
             self::clientReport(),
         ];
@@ -85,6 +91,7 @@ final class EventType
         switch ($this) {
             case self::metrics():
             case self::logs():
+            case self::spans():
             case self::profileChunk():
             case self::clientReport():
                 return false;
