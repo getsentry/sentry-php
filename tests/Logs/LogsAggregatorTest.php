@@ -92,7 +92,12 @@ final class LogsAggregatorTest extends TestCase
 
         yield [
             ['foo' => ['bar']],
-            ['foo' => '["bar"]'],
+            ['foo' => ['bar']],
+        ];
+
+        yield [
+            ['foo' => ['bar', 1]],
+            ['foo' => '["bar",1]'],
         ];
     }
 

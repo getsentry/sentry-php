@@ -403,6 +403,44 @@ final class MetricsTest extends TestCase
         $this->assertSame('null', $metric->getAttributes()->toSimpleArray()['foo']);
     }
 
+    public function testArrayAttributeValuesAreStoredAsTypedArrays(): void
+    {
+        metrics()->count('test-count', 2, [
+            'tags' => ['a', 'b'],
+            'scores' => [1, 2.5],
+            'flags' => [true, false],
+            'empty' => [],
+            'invalid_floats' => [1.0, \NAN],
+        ]);
+        metrics()->flush();
+
+        $this->assertCount(1, StubTransport::$events);
+        $metric = StubTransport::$events[0]->getMetrics()[0];
+        $attributes = $metric->getAttributes();
+
+        $tags = $attributes->get('tags');
+        $this->assertNotNull($tags);
+        $this->assertSame('array', $tags->getType());
+        $this->assertSame(['a', 'b'], $tags->getValue());
+
+        $scores = $attributes->get('scores');
+        $this->assertNotNull($scores);
+        $this->assertSame('array', $scores->getType());
+        $this->assertSame([1, 2.5], $scores->getValue());
+
+        $flags = $attributes->get('flags');
+        $this->assertNotNull($flags);
+        $this->assertSame('array', $flags->getType());
+        $this->assertSame([true, false], $flags->getValue());
+
+        $empty = $attributes->get('empty');
+        $this->assertNotNull($empty);
+        $this->assertSame('array', $empty->getType());
+        $this->assertSame([], $empty->getValue());
+
+        $this->assertNull($attributes->get('invalid_floats'));
+    }
+
     public function testAttributesWithNonStringKeysAreDropped(): void
     {
         // @phpstan-ignore-next-line

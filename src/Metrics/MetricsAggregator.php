@@ -45,8 +45,8 @@ final class MetricsAggregator
     private $metrics = [];
 
     /**
-     * @param int|float                                    $value
-     * @param array<array-key, int|float|string|bool|null> $attributes
+     * @param int|float                                                                $value
+     * @param array<array-key, int|float|string|bool|list<int|float|string|bool>|null> $attributes
      */
     public function add(
         string $type,
@@ -79,16 +79,17 @@ final class MetricsAggregator
             return;
         }
 
+        $sanitizedAttributes = [];
         foreach ($attributes as $key => $attributeValue) {
             if (\is_string($key)) {
+                $sanitizedAttributes[$key] = $attributeValue;
+
                 continue;
             }
 
             $options->getLoggerOrNullLogger()->info(
                 \sprintf("Dropping metric attribute with non-string key '%s' and value of type '%s'.", $key, \gettype($attributeValue))
             );
-
-            unset($attributes[$key]);
         }
 
         $defaultAttributes = [
@@ -119,14 +120,14 @@ final class MetricsAggregator
             $defaultAttributes['sentry.release'] = $release;
         }
 
-        $attributes += $defaultAttributes;
+        $sanitizedAttributes += $defaultAttributes;
 
         $traceContext = $this->getTraceContext($isolationScope);
         $traceId = new TraceId($traceContext['trace_id']);
         $spanId = $traceContext['span_id'] !== null ? new SpanId($traceContext['span_id']) : null;
 
         $metricTypeClass = self::METRIC_TYPES[$type];
-        $metric = new $metricTypeClass($name, $value, $traceId, $spanId, $attributes, microtime(true), $unit);
+        $metric = new $metricTypeClass($name, $value, $traceId, $spanId, $sanitizedAttributes, microtime(true), $unit);
 
         try {
             $beforeSendMetric = $options->getBeforeSendMetricCallback();

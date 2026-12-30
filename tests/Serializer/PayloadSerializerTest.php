@@ -600,6 +600,27 @@ TEXT
         $event = Event::createLogs(new EventId('fc9442f5aef34234bb22b9a615e30ccd'));
         $event->setLogs([
             (new Log(ClockMock::microtime(true), '21160e9b836d479f81611368b2aa3d2c', LogLevel::info(), 'A log message'))
+                ->setAttribute('strings', ['a', 'b'])
+                ->setAttribute('ints', [1, 2])
+                ->setAttribute('floats', [1, 2.5])
+                ->setAttribute('bools', [true, false])
+                ->setAttribute('empty', [])
+                ->setAttribute('structured', [['role' => 'user', 'content' => 'hi']]),
+        ]);
+
+        yield 'log with array attributes' => [
+            $event,
+            <<<TEXT
+{"sent_at":"2020-08-18T22:47:15Z","dsn":"http:\/\/public@example.com\/sentry\/1","sdk":{"name":"sentry.php","version":"$sdkVersion","packages":[{"name":"composer:sentry\/sentry","version":"$sdkVersion"}]}}
+{"type":"log","item_count":1,"content_type":"application\/vnd.sentry.items.log+json"}
+{"items":[{"timestamp":1597790835,"trace_id":"21160e9b836d479f81611368b2aa3d2c","level":"info","body":"A log message","attributes":{"strings":{"type":"array","value":["a","b"]},"ints":{"type":"array","value":[1,2]},"floats":{"type":"array","value":[1,2.5]},"bools":{"type":"array","value":[true,false]},"empty":{"type":"array","value":[]},"structured":{"type":"string","value":"[{\"role\":\"user\",\"content\":\"hi\"}]"}}}]}
+TEXT
+            ,
+        ];
+
+        $event = Event::createLogs(new EventId('fc9442f5aef34234bb22b9a615e30ccd'));
+        $event->setLogs([
+            (new Log(ClockMock::microtime(true), '21160e9b836d479f81611368b2aa3d2c', LogLevel::info(), 'A log message'))
                 ->setSpanId('d051f34163cd45fb')
                 ->setAttribute('foo', 'bar'),
         ]);
@@ -642,6 +663,20 @@ TEXT
 {"sent_at":"2020-08-18T22:47:15Z","dsn":"http:\/\/public@example.com\/sentry\/1","sdk":{"name":"sentry.php","version":"$sdkVersion","packages":[{"name":"composer:sentry\/sentry","version":"$sdkVersion"}]}}
 {"type":"trace_metric","item_count":1,"content_type":"application\/vnd.sentry.items.trace-metric+json"}
 {"items":[{"timestamp":1597790835,"trace_id":"21160e9b836d479f81611368b2aa3d2c","name":"test-counter","value":5,"type":"counter","attributes":{},"span_id":"d051f34163cd45fb","unit":"bit"}]}
+TEXT
+        ];
+
+        $event = Event::createMetrics(new EventId('fc9442f5aef34234bb22b9a615e30ccd'));
+        $event->setMetrics([
+            new CounterMetric('test-counter', 5, new TraceId('21160e9b836d479f81611368b2aa3d2c'), new SpanId('d051f34163cd45fb'), ['tags' => ['a', 'b']], 1597790835.0, null),
+        ]);
+
+        yield 'metric with array attribute' => [
+            $event,
+            <<<TEXT
+{"sent_at":"2020-08-18T22:47:15Z","dsn":"http:\/\/public@example.com\/sentry\/1","sdk":{"name":"sentry.php","version":"$sdkVersion","packages":[{"name":"composer:sentry\/sentry","version":"$sdkVersion"}]}}
+{"type":"trace_metric","item_count":1,"content_type":"application\/vnd.sentry.items.trace-metric+json"}
+{"items":[{"timestamp":1597790835,"trace_id":"21160e9b836d479f81611368b2aa3d2c","name":"test-counter","value":5,"type":"counter","attributes":{"tags":{"type":"array","value":["a","b"]}},"span_id":"d051f34163cd45fb"}]}
 TEXT
         ];
 

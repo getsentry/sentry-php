@@ -16,7 +16,7 @@ use Sentry\Serializer\SerializableInterface;
 final class AttributeTest extends TestCase
 {
     /**
-     * @param AttributeValue                                         $value
+     * @param mixed                                                  $value
      * @param array{type: AttributeType, value: AttributeValue}|null $expected
      *
      * @dataProvider fromValueDataProvider
@@ -27,17 +27,18 @@ final class AttributeTest extends TestCase
 
         if ($attribute === null || $expected === null) {
             $this->assertNull($attribute);
+            $this->assertNull($expected);
 
             return;
         }
 
-        $this->assertEquals($expected['type'], $attribute->getType());
-        $this->assertEquals($expected['value'], $attribute->getValue());
+        $this->assertSame($expected['type'], $attribute->getType());
+        $this->assertSame($expected['value'], $attribute->getValue());
     }
 
     public static function fromValueDataProvider(): \Generator
     {
-        yield [
+        yield 'string' => [
             'foo',
             [
                 'type' => 'string',
@@ -45,7 +46,7 @@ final class AttributeTest extends TestCase
             ],
         ];
 
-        yield [
+        yield 'empty string' => [
             '',
             [
                 'type' => 'string',
@@ -53,7 +54,7 @@ final class AttributeTest extends TestCase
             ],
         ];
 
-        yield [
+        yield 'integer' => [
             123,
             [
                 'type' => 'integer',
@@ -61,7 +62,7 @@ final class AttributeTest extends TestCase
             ],
         ];
 
-        yield [
+        yield 'double' => [
             123.33,
             [
                 'type' => 'double',
@@ -69,22 +70,22 @@ final class AttributeTest extends TestCase
             ],
         ];
 
-        yield [
+        yield 'NAN' => [
             \NAN,
             null,
         ];
 
-        yield [
+        yield 'INF' => [
             \INF,
             null,
         ];
 
-        yield [
+        yield '-INF' => [
             -\INF,
             null,
         ];
 
-        yield [
+        yield 'boolean' => [
             true,
             [
                 'type' => 'boolean',
@@ -92,7 +93,7 @@ final class AttributeTest extends TestCase
             ],
         ];
 
-        yield [
+        yield 'null' => [
             null,
             [
                 'type' => 'string',
@@ -100,7 +101,7 @@ final class AttributeTest extends TestCase
             ],
         ];
 
-        yield [
+        yield 'stringable object' => [
             new class {
                 public function __toString(): string
                 {
@@ -113,7 +114,7 @@ final class AttributeTest extends TestCase
             ],
         ];
 
-        yield [
+        yield 'SerializableInterface object' => [
             new class implements SerializableInterface {
                 public function toSentry(): ?array
                 {
@@ -126,7 +127,7 @@ final class AttributeTest extends TestCase
             ],
         ];
 
-        yield [
+        yield 'anonymous object' => [
             new class {},
             [
                 'type' => 'string',
@@ -134,7 +135,7 @@ final class AttributeTest extends TestCase
             ],
         ];
 
-        yield [
+        yield 'stdClass' => [
             new \stdClass(),
             [
                 'type' => 'string',
@@ -142,11 +143,156 @@ final class AttributeTest extends TestCase
             ],
         ];
 
-        yield [
+        yield 'empty array' => [
             [],
             [
+                'type' => 'array',
+                'value' => [],
+            ],
+        ];
+
+        yield 'string list' => [
+            ['a', 'b', ''],
+            [
+                'type' => 'array',
+                'value' => ['a', 'b', ''],
+            ],
+        ];
+
+        yield 'boolean list' => [
+            [true, false],
+            [
+                'type' => 'array',
+                'value' => [true, false],
+            ],
+        ];
+
+        yield 'integer list' => [
+            [1, 2, 3],
+            [
+                'type' => 'array',
+                'value' => [1, 2, 3],
+            ],
+        ];
+
+        yield 'float list' => [
+            [1.5, 2.5],
+            [
+                'type' => 'array',
+                'value' => [1.5, 2.5],
+            ],
+        ];
+
+        yield 'mixed int and float list (int first)' => [
+            [1, 2.5, 3],
+            [
+                'type' => 'array',
+                'value' => [1, 2.5, 3],
+            ],
+        ];
+
+        yield 'mixed int and float list (float first)' => [
+            [2.5, 1, 3],
+            [
+                'type' => 'array',
+                'value' => [2.5, 1, 3],
+            ],
+        ];
+
+        yield 'float list with NAN' => [
+            [1.5, \NAN],
+            null,
+        ];
+
+        yield 'float list with INF' => [
+            [\INF],
+            null,
+        ];
+
+        yield 'float list with -INF' => [
+            [-\INF, 1.0],
+            null,
+        ];
+
+        yield 'mixed int and NAN list' => [
+            [1, \NAN],
+            null,
+        ];
+
+        yield 'mixed INF and int list' => [
+            [\INF, 1],
+            null,
+        ];
+
+        yield 'associative array' => [
+            ['foo' => 'bar'],
+            [
                 'type' => 'string',
-                'value' => '[]',
+                'value' => '{"foo":"bar"}',
+            ],
+        ];
+
+        yield 'sparse integer keys' => [
+            [1 => 'a', 2 => 'b'],
+            [
+                'type' => 'string',
+                'value' => '{"1":"a","2":"b"}',
+            ],
+        ];
+
+        yield 'mixed string and int list' => [
+            ['a', 1],
+            [
+                'type' => 'string',
+                'value' => '["a",1]',
+            ],
+        ];
+
+        yield 'mixed bool and int list' => [
+            [true, 1],
+            [
+                'type' => 'string',
+                'value' => '[true,1]',
+            ],
+        ];
+
+        yield 'mixed string and null list' => [
+            ['a', null],
+            [
+                'type' => 'string',
+                'value' => '["a",null]',
+            ],
+        ];
+
+        yield 'null list' => [
+            [null],
+            [
+                'type' => 'string',
+                'value' => '[null]',
+            ],
+        ];
+
+        yield 'nested lists' => [
+            [['a'], ['b']],
+            [
+                'type' => 'string',
+                'value' => '[["a"],["b"]]',
+            ],
+        ];
+
+        yield 'structured AI messages list' => [
+            [['role' => 'user', 'content' => 'hi']],
+            [
+                'type' => 'string',
+                'value' => '[{"role":"user","content":"hi"}]',
+            ],
+        ];
+
+        yield 'object list' => [
+            [new \stdClass()],
+            [
+                'type' => 'string',
+                'value' => '[{}]',
             ],
         ];
     }
@@ -168,14 +314,17 @@ final class AttributeTest extends TestCase
 
     public function testSerializeAsString(): void
     {
-        $attribute = Attribute::tryFromValue('foo');
+        $stringAttribute = Attribute::tryFromValue('foo');
+        $this->assertInstanceOf(Attribute::class, $stringAttribute);
+        $this->assertSame('foo (string)', (string) $stringAttribute);
 
-        $this->assertInstanceOf(Attribute::class, $attribute);
+        $arrayAttribute = Attribute::tryFromValue(['a', 'b']);
+        $this->assertInstanceOf(Attribute::class, $arrayAttribute);
+        $this->assertSame('["a","b"] (array)', (string) $arrayAttribute);
 
-        $this->assertSame(
-            'foo (string)',
-            (string) $attribute
-        );
+        $emptyArrayAttribute = Attribute::tryFromValue([]);
+        $this->assertInstanceOf(Attribute::class, $emptyArrayAttribute);
+        $this->assertSame('[] (array)', (string) $emptyArrayAttribute);
     }
 
     public function testFromValueFactoryMethod(): void
