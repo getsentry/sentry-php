@@ -57,6 +57,7 @@ use function Sentry\endContext;
 use function Sentry\flush;
 use function Sentry\getBaggage;
 use function Sentry\getClient;
+use function Sentry\getCurrentSpan;
 use function Sentry\getGlobalScope;
 use function Sentry\getIsolationScope;
 use function Sentry\getLastEventId;
@@ -985,18 +986,37 @@ final class FunctionsTest extends TestCase
         $this->assertSame('foo', $transaction->getName());
     }
 
-    public function testStartSpan(): void
+    public function testStartSpanAndGetCurrentSpan(): void
     {
+        StubTransport::$events = [];
+
         SentrySdk::init(new Client(new Options([
             'trace_lifecycle' => 'stream',
             'traces_sample_rate' => 1.0,
         ]), StubTransport::getInstance()));
 
-        $span = startSpan('GET /users', ['http.request.method' => 'GET'], 1598660000.5);
+        $this->assertNull(getCurrentSpan());
 
-        $this->assertSame('GET /users', $span->getName());
-        $this->assertSame('GET', $span->getAttributes()->toSimpleArray()['http.request.method']);
-        $this->assertSame(1598660000.5, $span->getStartTimestamp());
+        $segment = startSpan('GET /users', ['http.request.method' => 'GET'], false, true, 1598660000.5);
+
+        $this->assertSame($segment, getCurrentSpan());
+        $this->assertSame('GET /users', $segment->getName());
+        $this->assertSame('GET', $segment->getAttributes()->toSimpleArray()['http.request.method']);
+        $this->assertSame(1598660000.5, $segment->getStartTimestamp());
+
+        $child = startSpan('SELECT');
+
+        $this->assertSame($child, getCurrentSpan());
+        $this->assertSame($segment->getSpanId(), $child->getParentSpanId());
+
+        $child->end();
+        $this->assertSame($segment, getCurrentSpan());
+
+        $segment->end();
+        $this->assertNull(getCurrentSpan());
+
+        $this->assertCount(1, StubTransport::$events);
+        $this->assertCount(2, StubTransport::$events[0]->getStreamedSpans());
     }
 
     public function testTraceReturnsClosureResult(): void

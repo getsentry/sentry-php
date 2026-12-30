@@ -10,6 +10,7 @@ use Sentry\NoOpClient;
 use Sentry\Options;
 use Sentry\SentrySdk;
 use Sentry\Transport\DataCategory;
+use Sentry\Util\DebugType;
 
 /**
  * Starts streamed spans and applies trace sampling decisions to service spans.
@@ -23,13 +24,20 @@ final class SpanSampler
     }
 
     /**
-     * @param array<string, mixed> $attributes
+     * @param array<string, mixed>    $attributes
+     * @param StreamedSpan|false|null $parentSpan false inherits the active span, null starts a service span
      */
     public static function startSpan(
         string $name,
         array $attributes = [],
+        $parentSpan = false,
+        bool $active = true,
         ?float $startTimestamp = null
     ): StreamedSpan {
+        if ($parentSpan !== false && $parentSpan !== null && !$parentSpan instanceof StreamedSpan) {
+            throw new \TypeError(\sprintf('The $parentSpan argument must be false, null, or an instance of the "%s" class. Got: "%s".', StreamedSpan::class, DebugType::getDebugType($parentSpan)));
+        }
+
         $scope = SentrySdk::getIsolationScope();
         $client = SentrySdk::getClient($scope);
 
@@ -52,12 +60,35 @@ final class SpanSampler
             return new NoOpStreamedSpan();
         }
 
+        if ($parentSpan === false) {
+            $parentSpan = $scope->getStreamedSpan();
+        }
+
+        if ($parentSpan instanceof NoOpStreamedSpan) {
+            ClientReportAggregator::getInstance()->add(DataCategory::span(), Reason::sampleRate(), 1, $client);
+
+            return new NoOpStreamedSpan($active ? $scope : null);
+        }
+
+        if ($parentSpan !== null) {
+            return new StreamedSpan(
+                $name,
+                $parentSpan->getTraceId(),
+                $attributes,
+                $parentSpan->getSpanId(),
+                $parentSpan->getSegment(),
+                $startTimestamp,
+                $scope,
+                $active
+            );
+        }
+
         $propagationContext = $scope->getPropagationContext();
 
         if (!self::sample($options, $name, $attributes, $propagationContext)) {
             ClientReportAggregator::getInstance()->add(DataCategory::span(), Reason::sampleRate(), 1, $client);
 
-            return new NoOpStreamedSpan();
+            return new NoOpStreamedSpan($active ? $scope : null);
         }
 
         return new StreamedSpan(
@@ -67,7 +98,8 @@ final class SpanSampler
             $propagationContext->getParentSpanId(),
             null,
             $startTimestamp,
-            $scope
+            $scope,
+            $active
         );
     }
 

@@ -8,6 +8,7 @@ use PHPUnit\Framework\TestCase;
 use Sentry\Client;
 use Sentry\Options;
 use Sentry\SentrySdk;
+use Sentry\State\IsolationScope;
 use Sentry\Tests\StubTransport;
 use Sentry\Tests\TestUtil\ClockMock;
 use Sentry\Tracing\SpanId;
@@ -191,5 +192,43 @@ final class StreamedSpanTest extends TestCase
         SentrySdk::flush();
 
         $this->assertSame([], StubTransport::$events);
+    }
+
+    public function testOverlappingSpansDoNotKeepEndedSpansInMemory(): void
+    {
+        $scope = new IsolationScope();
+        $destroyed = 0;
+        $previous = null;
+
+        for ($i = 0; $i < 10; ++$i) {
+            $span = new class('job', TraceId::generate(), [], null, null, null, $scope, true) extends StreamedSpan {
+                /**
+                 * @var callable|null
+                 */
+                public $onDestruct;
+
+                public function __destruct()
+                {
+                    ($this->onDestruct)();
+                }
+            };
+            $span->onDestruct = static function () use (&$destroyed): void {
+                ++$destroyed;
+            };
+
+            // Each span starts before the previous one ends
+            if ($previous !== null) {
+                $previous->end();
+            }
+
+            $previous = $span;
+        }
+
+        // The last span is still active and keeps the one it replaced
+        $this->assertSame(8, $destroyed);
+
+        $span->end();
+
+        $this->assertNull($scope->getStreamedSpan());
     }
 }

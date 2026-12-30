@@ -26,6 +26,7 @@ use Sentry\Tracing\PropagationContext;
 use Sentry\Tracing\Span;
 use Sentry\Tracing\SpanContext;
 use Sentry\Tracing\SpanId;
+use Sentry\Tracing\StreamedSpan;
 use Sentry\Tracing\TraceId;
 use Sentry\Tracing\Transaction;
 use Sentry\Tracing\TransactionContext;
@@ -1510,5 +1511,28 @@ final class ScopeTest extends TestCase
 
         $this->assertNotNull($event);
         $this->assertSame($dynamicSamplingContext, $event->getSdkMetadata('dynamic_sampling_context'));
+    }
+
+    public function testStreamedSpanIsSeparateFromLegacySpanAndClearedByClear(): void
+    {
+        $scope = new IsolationScope();
+        $legacySpan = new Transaction(new TransactionContext('legacy'));
+        $streamedSpan = new StreamedSpan('streamed', TraceId::generate());
+
+        $this->assertNull($scope->getStreamedSpan());
+
+        $scope->setStreamedSpan($streamedSpan);
+        $scope->setSpan($legacySpan);
+
+        $this->assertSame($streamedSpan, $scope->getStreamedSpan());
+        $this->assertSame($legacySpan, $scope->getSpan());
+        $this->assertSame($legacySpan, $scope->getTransaction());
+
+        $scope->setSpan(null);
+        $this->assertSame($streamedSpan, $scope->getStreamedSpan());
+
+        $scope->clear();
+        $this->assertNull($scope->getStreamedSpan());
+        $this->assertNull($scope->getSpan());
     }
 }

@@ -9,6 +9,7 @@ use Sentry\Options;
 use Sentry\SentrySdk;
 use Sentry\Tracing\PropagationContext;
 use Sentry\Tracing\Span;
+use Sentry\Tracing\StreamedSpan;
 use Sentry\Tracing\Transaction;
 use Sentry\Util\DebugType;
 
@@ -22,6 +23,11 @@ class IsolationScope extends MutableScope
      * @var Span|null Set a Span on the Scope
      */
     private $span;
+
+    /**
+     * @var StreamedSpan|null The active streamed span on this scope
+     */
+    private $streamedSpan;
 
     public function __construct(?PropagationContext $propagationContext = null)
     {
@@ -113,6 +119,7 @@ class IsolationScope extends MutableScope
     {
         parent::clear();
         $this->span = null;
+        $this->streamedSpan = null;
 
         return $this;
     }
@@ -135,6 +142,30 @@ class IsolationScope extends MutableScope
     public function setSpan(?Span $span): self
     {
         $this->span = $span;
+
+        return $this;
+    }
+
+    /**
+     * Returns the active streamed span on this scope.
+     *
+     * @internal
+     */
+    public function getStreamedSpan(): ?StreamedSpan
+    {
+        return $this->streamedSpan;
+    }
+
+    /**
+     * Sets the active streamed span on this scope.
+     *
+     * @internal
+     *
+     * @return $this
+     */
+    public function setStreamedSpan(?StreamedSpan $span): self
+    {
+        $this->streamedSpan = $span;
 
         return $this;
     }
