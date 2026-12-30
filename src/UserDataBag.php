@@ -95,6 +95,7 @@ final class UserDataBag
                     $instance->setEmail($value);
                     break;
                 case 'username':
+                    /** @var string|null $value */
                     $instance->setUsername($value);
                     break;
                 default:
