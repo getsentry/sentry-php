@@ -12,6 +12,7 @@ use Sentry\Integration\ErrorListenerIntegration;
 use Sentry\Integration\IntegrationInterface;
 use Sentry\Logs\Log;
 use Sentry\Metrics\Types\Metric;
+use Sentry\Tracing\SpanFilter;
 use Sentry\Transport\TransportInterface;
 
 /**
@@ -48,6 +49,11 @@ final class Options
      * @var OptionsResolver The options resolver
      */
     private $resolver;
+
+    /**
+     * @var SpanFilter|null
+     */
+    private $ignoreSpansFilter;
 
     /**
      * @param array<string, mixed> $options The configuration options
@@ -600,6 +606,48 @@ final class Options
     public function setIgnoreExceptions(array $ignoreErrors): self
     {
         return $this->updateOptions(['ignore_exceptions' => $ignoreErrors]);
+    }
+
+    /**
+     * Gets a list of rules for spans to be ignored and not sent to Sentry.
+     *
+     * @return array<string|array{name?: string, attributes?: array<string, mixed>}>
+     */
+    public function getIgnoreSpans(): array
+    {
+        /** @var array<string|array{name?: string, attributes?: array<string, mixed>}> $ignoreSpans */
+        $ignoreSpans = $this->options['ignore_spans'];
+
+        return $ignoreSpans;
+    }
+
+    /**
+     * Sets a list of rules for spans to be ignored and not sent to Sentry.
+     *
+     * @param array<string|array{name?: string, attributes?: array<string, mixed>}> $ignoreSpans The list of span ignore rules
+     */
+    public function setIgnoreSpans(array $ignoreSpans): self
+    {
+        return $this->updateOptions(['ignore_spans' => $ignoreSpans]);
+    }
+
+    /**
+     * Returns the compiled span filter for the "ignore_spans" option, or null
+     * when no rules are configured.
+     *
+     * @internal
+     */
+    public function getIgnoreSpansFilter(): ?SpanFilter
+    {
+        if (empty($this->options['ignore_spans'])) {
+            return null;
+        }
+
+        if ($this->ignoreSpansFilter === null) {
+            $this->ignoreSpansFilter = new SpanFilter($this->getIgnoreSpans(), $this->getLoggerOrNullLogger());
+        }
+
+        return $this->ignoreSpansFilter;
     }
 
     /**
@@ -1288,6 +1336,7 @@ final class Options
         $resolver->setAllowedTypes('before_send_log', 'callable');
         $resolver->setAllowedTypes('before_send_metric', ['callable']);
         $resolver->setAllowedTypes('ignore_exceptions', 'string[]');
+        $resolver->setAllowedTypes('ignore_spans', 'array');
         $resolver->setAllowedTypes('ignore_transactions', 'string[]');
         $resolver->setAllowedTypes('trace_ignore_status_codes', 'array');
         $resolver->setAllowedTypes('trace_propagation_targets', ['null', 'string[]']);
@@ -1322,6 +1371,7 @@ final class Options
         $resolver->setAllowedValues('dsn', \Closure::fromCallable([$this, 'validateDsnOption']));
         $resolver->setAllowedValues('max_breadcrumbs', \Closure::fromCallable([$this, 'validateMaxBreadcrumbsOptions']));
         $resolver->setAllowedValues('class_serializers', \Closure::fromCallable([$this, 'validateClassSerializersOption']));
+        $resolver->setAllowedValues('ignore_spans', \Closure::fromCallable([$this, 'validateIgnoreSpansOption']));
         $resolver->setAllowedValues('trace_ignore_status_codes', \Closure::fromCallable([$this, 'validateTraceIgnoreStatusCodesOption']));
         $resolver->setAllowedValues('max_value_length', \Closure::fromCallable([$this, 'validateMaxValueLengthOption']));
         $resolver->setAllowedValues('max_breadth', \Closure::fromCallable([$this, 'validateMaxBreadthOption']));
@@ -1371,6 +1421,7 @@ final class Options
             'org_id' => null,
             'server_name' => gethostname(),
             'ignore_exceptions' => [],
+            'ignore_spans' => [],
             'ignore_transactions' => [],
             'trace_ignore_status_codes' => [301, [305, 399], [401, 404]],
             'before_send' => static function (Event $event): Event {
@@ -1575,6 +1626,63 @@ final class Options
     }
 
     /**
+     * Validates that the value passed to the "ignore_spans" option is a list of
+     * span name patterns or rule arrays with "name" and/or "attributes".
+     *
+     * @param mixed[] $rules The value to validate
+     */
+    private function validateIgnoreSpansOption(array $rules): bool
+    {
+        foreach (array_keys($rules) as $key) {
+            if (!\is_int($key) || !self::isValidIgnoreSpanRule($rules[$key])) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Checks whether the given value is a valid entry for the "ignore_spans" option.
+     *
+     * @param mixed $rule The value to check
+     */
+    private static function isValidIgnoreSpanRule($rule): bool
+    {
+        if (\is_string($rule)) {
+            return true;
+        }
+
+        if (!\is_array($rule) || empty($rule)) {
+            return false;
+        }
+
+        foreach (array_keys($rule) as $key) {
+            if ($key !== 'name' && $key !== 'attributes') {
+                return false;
+            }
+        }
+
+        if (\array_key_exists('name', $rule) && !\is_string($rule['name'])) {
+            return false;
+        }
+
+        if (\array_key_exists('attributes', $rule)) {
+            if (!\is_array($rule['attributes']) || empty($rule['attributes'])) {
+                return false;
+            }
+
+            foreach (array_keys($rule['attributes']) as $attributeKey) {
+                if (!\is_string($attributeKey)) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    /**
      * Validates that the value passed to the "trace_ignore_status_codes" option
      * is a list of status codes or inclusive `[min, max]` ranges.
      *
@@ -1678,6 +1786,10 @@ final class Options
         );
 
         $this->options = array_merge($this->options, $resolved);
+
+        if (\array_key_exists('ignore_spans', $resolved)) {
+            $this->ignoreSpansFilter = null;
+        }
 
         return $this;
     }

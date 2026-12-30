@@ -86,6 +86,11 @@ class Reason
         return self::getInstance('invalid');
     }
 
+    public static function ignored(): self
+    {
+        return self::getInstance('ignored');
+    }
+
     public function getValue(): string
     {
         return $this->value;

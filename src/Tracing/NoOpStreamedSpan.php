@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Sentry\Tracing;
 
 use Sentry\Attributes\AttributeBag;
+use Sentry\ClientReport\Reason;
 use Sentry\Options;
 use Sentry\State\IsolationScope;
 
@@ -21,16 +22,30 @@ final class NoOpStreamedSpan extends StreamedSpan
     private $propagationContext;
 
     /**
+     * @var Reason|null
+     */
+    private $dropReason;
+
+    /**
+     * @var StreamedSpan|null Nearest recorded ancestor for an ignored child span
+     */
+    private $recordedParent;
+
+    /**
      * @internal
      */
     public function __construct(
         ?IsolationScope $scope = null,
         ?self $segment = null,
         ?PropagationContext $propagationContext = null,
-        string $name = ''
+        string $name = '',
+        ?Reason $dropReason = null,
+        ?StreamedSpan $recordedParent = null
     ) {
         parent::__construct($name, new TraceId('00000000000000000000000000000000'), [], null, $segment, null, $scope, $scope !== null);
         $this->propagationContext = $propagationContext;
+        $this->dropReason = $dropReason;
+        $this->recordedParent = $recordedParent;
     }
 
     public function getSpanId(): SpanId
@@ -66,6 +81,33 @@ final class NoOpStreamedSpan extends StreamedSpan
     public function setFlag(string $key, bool $result): StreamedSpan
     {
         return $this;
+    }
+
+    /**
+     * Returns the client report discard reason for this no-op span's segment.
+     *
+     * @internal
+     */
+    public function getDropReason(): Reason
+    {
+        $segment = $this->getSegment();
+
+        if ($segment instanceof self && $segment->dropReason !== null) {
+            return $segment->dropReason;
+        }
+
+        return Reason::sampleRate();
+    }
+
+    /**
+     * Returns the nearest recorded ancestor for an ignored child span, or null
+     * when the whole service trace is not recorded.
+     *
+     * @internal
+     */
+    public function getRecordedParent(): ?StreamedSpan
+    {
+        return $this->recordedParent;
     }
 
     /**

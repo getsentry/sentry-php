@@ -64,14 +64,30 @@ final class SpanSampler
             $parentSpan = $scope->getStreamedSpan();
         }
 
+        // Attach children of an ignored child span to the nearest recorded ancestor
+        if ($parentSpan instanceof NoOpStreamedSpan && $parentSpan->getRecordedParent() !== null) {
+            $parentSpan = $parentSpan->getRecordedParent();
+        }
+
         if ($parentSpan instanceof NoOpStreamedSpan) {
-            ClientReportAggregator::getInstance()->add(DataCategory::span(), Reason::sampleRate(), 1, $client);
+            ClientReportAggregator::getInstance()->add(DataCategory::span(), $parentSpan->getDropReason(), 1, $client);
             $segment = $parentSpan->getSegment();
 
             return new NoOpStreamedSpan($active ? $scope : null, $segment instanceof NoOpStreamedSpan ? $segment : $parentSpan);
         }
 
+        $ignoreSpansFilter = $options->getIgnoreSpansFilter();
+        $isIgnored = $ignoreSpansFilter !== null && $ignoreSpansFilter->matches($name, $attributes);
+        if ($isIgnored) {
+            ClientReportAggregator::getInstance()->add(DataCategory::span(), Reason::ignored(), 1, $client);
+            $logger->info(\sprintf('Span "%s" was ignored because it matches an entry in "ignore_spans".', $name));
+        }
+
         if ($parentSpan !== null) {
+            if ($isIgnored) {
+                return new NoOpStreamedSpan(null, null, null, $name, null, $parentSpan);
+            }
+
             return new StreamedSpan(
                 $name,
                 $parentSpan->getTraceId(),
@@ -85,6 +101,15 @@ final class SpanSampler
         }
 
         $propagationContext = $scope->getPropagationContext();
+
+        if ($isIgnored) {
+            $upstreamDsc = $propagationContext->getDynamicSamplingContext();
+            $sampleRand = $propagationContext->getSampleRand() ?? 0.0;
+
+            return (new NoOpStreamedSpan($active ? $scope : null, null, $propagationContext, $name, Reason::ignored()))
+                ->setSamplingMetadata(null, $sampleRand, $upstreamDsc !== null ? clone $upstreamDsc : null);
+        }
+
         [$sampled, $sampleRate, $sampleRand, $keepIncomingSampleRate] = self::sample($options, $name, $attributes, $propagationContext);
 
         $upstreamDsc = $propagationContext->getDynamicSamplingContext();
