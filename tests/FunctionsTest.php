@@ -38,6 +38,7 @@ use Sentry\Tracing\SpanContext;
 use Sentry\Tracing\SpanId;
 use Sentry\Tracing\SpanStatus;
 use Sentry\Tracing\StreamedSpan;
+use Sentry\Tracing\StreamedSpanStatus;
 use Sentry\Tracing\TraceId;
 use Sentry\Tracing\Transaction;
 use Sentry\Tracing\TransactionContext;
@@ -79,6 +80,7 @@ use function Sentry\trace;
 use function Sentry\withContext;
 use function Sentry\withIsolationScope;
 use function Sentry\withMonitor;
+use function Sentry\withSpan;
 
 final class FunctionsTest extends TestCase
 {
@@ -1022,6 +1024,92 @@ final class FunctionsTest extends TestCase
         $this->assertCount(2, StubTransport::$events[0]->getStreamedSpans());
     }
 
+    public function testWithSpanRunsCallbackInActiveSpan(): void
+    {
+        $this->initStreamMode();
+        $scope = SentrySdk::getIsolationScope();
+
+        $result = withSpan('segment', function (StreamedSpan $segment) use ($scope): string {
+            $this->assertSame($segment, getCurrentSpan());
+            $this->assertSame($scope, SentrySdk::getIsolationScope());
+
+            withSpan('child', function (StreamedSpan $child) use ($segment): void {
+                $this->assertSame($segment->getSpanId(), $child->getParentSpanId());
+            }, ['sentry.op' => 'db.query']);
+
+            $this->assertSame($segment, getCurrentSpan());
+
+            return 'done';
+        });
+
+        $this->assertSame('done', $result);
+        $this->assertNull(getCurrentSpan());
+        $this->assertCount(1, StubTransport::$events);
+
+        [$child, $segment] = StubTransport::$events[0]->getStreamedSpans();
+
+        $this->assertSame('child', $child->getName());
+        $this->assertSame('db.query', $child->getAttributes()->toSimpleArray()['sentry.op']);
+        $this->assertSame('segment', $segment->getName());
+        $this->assertSame(StreamedSpanStatus::ok(), $segment->getStatus());
+    }
+
+    public function testWithSpanSetsErrorStatusAndRethrowsException(): void
+    {
+        $this->initStreamMode();
+        $exception = new \RuntimeException('failed');
+
+        try {
+            withSpan('failing', static function () use ($exception): void {
+                throw $exception;
+            });
+            $this->fail('Expected the exception to be rethrown.');
+        } catch (\RuntimeException $caughtException) {
+            $this->assertSame($exception, $caughtException);
+        }
+
+        $this->assertNull(getCurrentSpan());
+        $this->assertCount(1, StubTransport::$events);
+        $this->assertSame(StreamedSpanStatus::error(), StubTransport::$events[0]->getStreamedSpans()[0]->getStatus());
+    }
+
+    public function testWithSpanRestoresPreviousSpanWhenCallbackLeavesSpanOpen(): void
+    {
+        $this->initStreamMode();
+        $previousSpan = startSpan('previous');
+
+        withSpan('parent', static function (): void {
+            startSpan('open');
+        });
+
+        $this->assertSame($previousSpan, getCurrentSpan());
+    }
+
+    public function testWithSpanDoesNotRestorePreviousSpanWhenCallbackStartsNewTrace(): void
+    {
+        $this->initStreamMode();
+        startSpan('previous');
+
+        withSpan('parent', static function (): void {
+            startNewTrace();
+        });
+
+        $this->assertNull(getCurrentSpan());
+    }
+
+    public function testWithSpanRunsCallbackWhenSpanIsNotSampled(): void
+    {
+        $this->initStreamMode(0.0);
+
+        $result = withSpan('unsampled', function (StreamedSpan $span): string {
+            $this->assertInstanceOf(NoOpStreamedSpan::class, $span);
+
+            return 'done';
+        });
+
+        $this->assertSame('done', $result);
+    }
+
     public function testTraceReturnsClosureResult(): void
     {
         $returnValue = 'foo';
@@ -1095,7 +1183,7 @@ final class FunctionsTest extends TestCase
         $this->assertSame('foo', $result);
         $this->assertContains([
             'level' => 'warning',
-            'message' => 'trace() was called but the "trace_lifecycle" option is set to "stream", so no span is created. Use startSpan() instead.',
+            'message' => 'trace() was called but the "trace_lifecycle" option is set to "stream", so no span is created. Use withSpan() or startSpan() instead.',
             'context' => [],
         ], StubLogger::$logs);
     }
@@ -2887,5 +2975,15 @@ final class FunctionsTest extends TestCase
 
         $this->assertNotNull($event);
         $this->assertSame($expectedBreadcrumbs, $event->getBreadcrumbs());
+    }
+
+    private function initStreamMode(float $tracesSampleRate = 1.0): void
+    {
+        StubTransport::$events = [];
+
+        SentrySdk::init(new Client(new Options([
+            'trace_lifecycle' => 'stream',
+            'traces_sample_rate' => $tracesSampleRate,
+        ]), StubTransport::getInstance()));
     }
 }
