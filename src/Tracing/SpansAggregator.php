@@ -29,6 +29,16 @@ final class SpansAggregator
     private $buffers = [];
 
     /**
+     * @var bool
+     */
+    private $inBeforeSendSpan = false;
+
+    public function isInBeforeSendSpan(): bool
+    {
+        return $this->inBeforeSendSpan;
+    }
+
+    /**
      * Adds an ended span. The spans of its trace are sent when the span is a
      * segment or when the `span_flush_threshold` option is reached.
      */
@@ -48,8 +58,9 @@ final class SpansAggregator
         $buffer->applyClientAttributes($span);
         $this->applyBeforeSendSpan($span, $client);
 
+        // The callback can flush the buffers or end other spans, so the buffer must be looked up again
+        $buffer = $this->buffers[$key] ?? $buffer;
         $buffer->add($span);
-        // The callback can flush and remove all buffers, so the buffer must be stored after it ran
         $this->buffers[$key] = $buffer;
 
         if ($span->isSegment() || \count($buffer) >= $client->getOptions()->getSpanFlushThreshold()) {
@@ -105,6 +116,10 @@ final class SpansAggregator
             return;
         }
 
+        // Spans that were started before can end inside the callback, so this method can call itself
+        $wasInBeforeSendSpan = $this->inBeforeSendSpan;
+        $this->inBeforeSendSpan = true;
+
         try {
             $result = $beforeSendSpan(clone $span);
         } catch (\Throwable $exception) {
@@ -117,6 +132,8 @@ final class SpansAggregator
             );
 
             return;
+        } finally {
+            $this->inBeforeSendSpan = $wasInBeforeSendSpan;
         }
 
         // @mago-expect analysis:redundant-type-comparison

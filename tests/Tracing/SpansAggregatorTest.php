@@ -30,6 +30,9 @@ use Sentry\Tracing\TraceId;
 use Sentry\UserDataBag;
 use Sentry\Util\PHPVersion;
 
+use function Sentry\getCurrentSpan;
+use function Sentry\startSpan;
+
 final class SpansAggregatorTest extends TestCase
 {
     use ClientReportAssertions;
@@ -765,6 +768,80 @@ final class SpansAggregatorTest extends TestCase
         $this->assertSame(['GET /users'], $calledFor);
         $this->assertCount(1, StubTransport::$events);
         $this->assertSame('scrubbed:GET /users', StubTransport::$events[0]->getStreamedSpans()[0]->getName());
+    }
+
+    public function testSpansStartedInTheBeforeSendSpanCallbackAreNotRecorded(): void
+    {
+        $innerSpans = [];
+
+        SentrySdk::init(new Client(new Options([
+            'trace_lifecycle' => 'stream',
+            'traces_sample_rate' => 1.0,
+            'before_send_span' => static function (StreamedSpan $span) use (&$innerSpans): StreamedSpan {
+                $innerSpans[] = startSpan('inner');
+
+                return $span;
+            },
+        ]), StubTransport::getInstance()));
+
+        startSpan('first')->end();
+        startSpan('second')->end();
+
+        $this->assertCount(2, $innerSpans);
+        $this->assertContainsOnlyInstancesOf(NoOpStreamedSpan::class, $innerSpans);
+        $this->assertNull(getCurrentSpan());
+        $this->assertCount(2, StubTransport::$events);
+    }
+
+    public function testOpenSpansThatEndInTheBeforeSendSpanCallbackAreSent(): void
+    {
+        $openSpan = null;
+        $innerSpans = [];
+
+        SentrySdk::init(new Client(new Options([
+            'trace_lifecycle' => 'stream',
+            'traces_sample_rate' => 1.0,
+            'before_send_span' => static function (StreamedSpan $span) use (&$openSpan, &$innerSpans): StreamedSpan {
+                if ($span->getName() === 'child') {
+                    $openSpan->end();
+                    $innerSpans[] = startSpan('inner');
+                }
+
+                return $span->setAttribute('scrubbed', true);
+            },
+        ]), StubTransport::getInstance()));
+
+        $segment = startSpan('segment');
+        $openSpan = startSpan('open', [], false, false);
+        startSpan('child')->end();
+        $segment->end();
+
+        $this->assertContainsOnlyInstancesOf(NoOpStreamedSpan::class, $innerSpans);
+        $this->assertCount(1, StubTransport::$events);
+
+        $names = [];
+        foreach (StubTransport::$events[0]->getStreamedSpans() as $span) {
+            $names[] = $span->getName();
+            $this->assertTrue($span->getAttributes()->toSimpleArray()['scrubbed']);
+        }
+
+        $this->assertSame(['open', 'child', 'segment'], $names);
+    }
+
+    public function testSpansAreRecordedAfterTheBeforeSendSpanCallbackThrows(): void
+    {
+        SentrySdk::init(new Client(new Options([
+            'trace_lifecycle' => 'stream',
+            'traces_sample_rate' => 1.0,
+            'before_send_span' => static function (): StreamedSpan {
+                throw new \RuntimeException('failed');
+            },
+        ]), StubTransport::getInstance()));
+
+        startSpan('first')->end();
+        startSpan('second')->end();
+
+        $this->assertCount(2, StubTransport::$events);
     }
 
     private function createSegment(): StreamedSpan

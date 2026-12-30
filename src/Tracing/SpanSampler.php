@@ -41,6 +41,10 @@ final class SpanSampler
             throw new \TypeError(\sprintf('The $parentSpan argument must be false, null, or an instance of the "%s" class. Got: "%s".', StreamedSpan::class, DebugType::getDebugType($parentSpan)));
         }
 
+        if (SentrySdk::getCurrentRuntimeContext()->getSpansAggregator()->isInBeforeSendSpan()) {
+            return new NoOpStreamedSpan();
+        }
+
         $scope = $scope ?? SentrySdk::getIsolationScope();
         $client = SentrySdk::getClient($scope);
 
