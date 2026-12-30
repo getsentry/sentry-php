@@ -24,6 +24,11 @@ final class SpansAggregator
     private const MAX_SPANS_PER_ENVELOPE = 1000;
 
     /**
+     * The maximum estimated payload size in bytes before a trace buffer is flushed early.
+     */
+    private const MAX_BUFFER_SIZE = 5 * 1024 * 1024;
+
+    /**
      * @var array<string, SpanBuffer>
      */
     private $buffers = [];
@@ -40,7 +45,8 @@ final class SpansAggregator
 
     /**
      * Adds an ended span. The spans of its trace are sent when the span is a
-     * segment or when the `span_flush_threshold` option is reached.
+     * segment, when the `span_flush_threshold` option is reached, or when the
+     * estimated size of the buffer reaches the size limit.
      */
     public function add(StreamedSpan $span, ClientInterface $client, ?IsolationScope $isolationScope = null): void
     {
@@ -63,7 +69,11 @@ final class SpansAggregator
         $buffer->add($span);
         $this->buffers[$key] = $buffer;
 
-        if ($span->isSegment() || \count($buffer) >= $client->getOptions()->getSpanFlushThreshold()) {
+        if (
+            $span->isSegment()
+            || \count($buffer) >= $client->getOptions()->getSpanFlushThreshold()
+            || $buffer->getEstimatedSize() >= self::MAX_BUFFER_SIZE
+        ) {
             unset($this->buffers[$key]);
 
             $this->capture($buffer, $isolationScope);

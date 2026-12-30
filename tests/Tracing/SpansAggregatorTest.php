@@ -15,12 +15,14 @@ use Sentry\Integration\RequestFetcherInterface;
 use Sentry\Integration\RequestIntegration;
 use Sentry\Options;
 use Sentry\SentrySdk;
+use Sentry\Serializer\EnvelopItems\SpansItem;
 use Sentry\Serializer\PayloadSerializer;
 use Sentry\Tests\ClientReport\ClientReportAssertions;
 use Sentry\Tests\StubLogger;
 use Sentry\Tests\StubTransport;
 use Sentry\Tracing\DynamicSamplingContext;
 use Sentry\Tracing\NoOpStreamedSpan;
+use Sentry\Tracing\SpanBuffer;
 use Sentry\Tracing\SpanId;
 use Sentry\Tracing\SpansAggregator;
 use Sentry\Tracing\SpanSampler;
@@ -842,6 +844,108 @@ final class SpansAggregatorTest extends TestCase
         startSpan('second')->end();
 
         $this->assertCount(2, StubTransport::$events);
+    }
+
+    public function testEstimateSpanSizeTracksAllAttributeTypesAndApproximatesWireSize(): void
+    {
+        $span = new StreamedSpan('GET /items', TraceId::generate(), [
+            'str' => str_repeat('a', 10000),
+            'bool' => true,
+            'int' => 123456,
+            'float' => 12.345,
+            'strings' => ['alpha', 'beta', str_repeat('b', 1000)],
+            'bools' => [true, false],
+            'numbers' => [1, 2.5, 3],
+            'empty' => [],
+            'null' => null,
+        ]);
+        $span->setAttribute('404', true);
+        $span->end();
+
+        $estimatedSize = SpanBuffer::estimateSpanSize($span);
+        $serialized = explode("\n", SpansItem::toEnvelopeItem(Event::createSpans()->setStreamedSpans([$span])))[1];
+        $actualSize = \strlen($serialized);
+
+        $this->assertGreaterThan(11000, $estimatedSize);
+        $this->assertEqualsWithDelta($actualSize, $estimatedSize, $actualSize * 0.05);
+    }
+
+    public function testBufferDrainResetsEstimatedSize(): void
+    {
+        $segment = $this->createSegment();
+        $buffer = new SpanBuffer($this->client, $segment);
+
+        $this->assertSame(0, $buffer->getEstimatedSize());
+
+        $child = new StreamedSpan('SELECT', $segment->getTraceId(), ['payload' => str_repeat('x', 2000)], $segment->getSpanId(), $segment);
+        $child->end();
+
+        $buffer->add($child);
+
+        $this->assertGreaterThan(2000, $buffer->getEstimatedSize());
+
+        $drained = $buffer->drain();
+
+        $this->assertCount(1, $drained);
+        $this->assertSame(0, $buffer->getEstimatedSize());
+    }
+
+    public function testBufferFlushesEarlyAtDefaultFiveMegabyteLimit(): void
+    {
+        $segment = $this->createSegment();
+        $twoMegabytes = str_repeat('a', 2 * 1024 * 1024);
+
+        $child1 = new StreamedSpan('chunk-1', $segment->getTraceId(), ['data' => $twoMegabytes], $segment->getSpanId(), $segment);
+        $child1->end();
+        $child2 = new StreamedSpan('chunk-2', $segment->getTraceId(), ['data' => $twoMegabytes], $segment->getSpanId(), $segment);
+        $child2->end();
+        $child3 = new StreamedSpan('chunk-3', $segment->getTraceId(), ['data' => $twoMegabytes], $segment->getSpanId(), $segment);
+        $child3->end();
+
+        $this->aggregator->add($child1, $this->client);
+        $this->assertSame([], $this->getSentSpanIds());
+
+        $this->aggregator->add($child2, $this->client);
+        $this->assertSame([], $this->getSentSpanIds());
+
+        $this->aggregator->add($child3, $this->client);
+        $this->assertSame([[$child1->getSpanId(), $child2->getSpanId(), $child3->getSpanId()]], $this->getSentSpanIds());
+
+        $this->aggregator->add($segment, $this->client);
+        $this->assertSame([
+            [$child1->getSpanId(), $child2->getSpanId(), $child3->getSpanId()],
+            [$segment->getSpanId()],
+        ], $this->getSentSpanIds());
+    }
+
+    public function testBeforeSendSpanChangesAreReflectedInSizeLimit(): void
+    {
+        $segment = $this->createSegment();
+
+        $shrinkingClient = new Client(new Options([
+            'trace_lifecycle' => 'stream',
+            'before_send_span' => static function (StreamedSpan $span): StreamedSpan {
+                return $span->removeAttribute('large');
+            },
+        ]), StubTransport::getInstance());
+
+        $scrubbedChild = new StreamedSpan('scrubbed', $segment->getTraceId(), ['large' => str_repeat('x', 6 * 1024 * 1024)], $segment->getSpanId(), $segment);
+        $scrubbedChild->end();
+
+        $this->aggregator->add($scrubbedChild, $shrinkingClient);
+        $this->assertSame([], $this->getSentSpanIds());
+
+        $growingClient = new Client(new Options([
+            'trace_lifecycle' => 'stream',
+            'before_send_span' => static function (StreamedSpan $span): StreamedSpan {
+                return $span->setAttribute('added', str_repeat('y', 6 * 1024 * 1024));
+            },
+        ]), StubTransport::getInstance());
+
+        $grownChild = $this->createChild($segment);
+
+        $this->aggregator->add($grownChild, $growingClient);
+        $this->assertSame([[$grownChild->getSpanId()]], $this->getSentSpanIds());
     }
 
     private function createSegment(): StreamedSpan
