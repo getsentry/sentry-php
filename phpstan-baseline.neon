@@ -79,12 +79,6 @@ parameters:
 			path: src/Monolog/LogToSentryIssueHandler.php
 
 		-
-			message: '#^Parameter \#1 \$level of static method Sentry\\Monolog\\LogToSentryIssueHandler\:\:getSeverityFromLevel\(\) expects int, mixed given\.$#'
-			identifier: argument.type
-			count: 1
-			path: src/Monolog/LogToSentryIssueHandler.php
-
-		-
 			message: '#^Parameter \#2 \.\.\.\$values of function sprintf expects bool\|float\|int\|string\|null, mixed given\.$#'
 			identifier: argument.type
 			count: 1
