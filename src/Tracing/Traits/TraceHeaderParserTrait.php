@@ -77,15 +77,12 @@ trait TraceHeaderParserTrait
         }
 
         if ($hasSentryTrace) {
-            // The request comes from an old SDK which does not support Dynamic Sampling.
-            // Propagate the Dynamic Sampling Context as is, but frozen, even without sentry-* entries.
-            if (!$samplingContext->hasEntries()) {
-                $samplingContext->freeze();
-            }
-
             // The baggage header contains Dynamic Sampling Context data from an upstream SDK.
-            // Propagate this Dynamic Sampling Context.
-            $result['dynamicSamplingContext'] = $samplingContext;
+            // Propagate this Dynamic Sampling Context. Without sentry-* entries, we leave it unset
+            // so that it is created from our own transaction or propagation context when needed.
+            if ($samplingContext->hasEntries()) {
+                $result['dynamicSamplingContext'] = $samplingContext;
+            }
 
             // Store the propagated traces sample rate
             if ($samplingContext->has('sample_rate')) {

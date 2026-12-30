@@ -24,11 +24,13 @@ use Sentry\NoOpClient;
 use Sentry\Options;
 use Sentry\Profiling\Profiles;
 use Sentry\SentrySdk;
+use Sentry\Serializer\PayloadSerializer;
 use Sentry\Severity;
 use Sentry\State\GlobalScope;
 use Sentry\State\IsolationScope;
 use Sentry\State\Scope;
 use Sentry\Tests\TestUtil\ClockMock;
+use Sentry\Tracing\DynamicSamplingContext;
 use Sentry\Tracing\PropagationContext;
 use Sentry\Tracing\Span;
 use Sentry\Tracing\SpanContext;
@@ -1451,6 +1453,175 @@ final class FunctionsTest extends TestCase
         $this->assertSame('566e3688a61d4bc8', (string) $transaction->getParentSpanId());
         $this->assertTrue($transaction->getSampled());
         $this->assertSame('566e3688a61d4bc888951642d6f14a19', $transaction->getDynamicSamplingContext()->get('trace_id'));
+    }
+
+    /**
+     * @dataProvider continueTraceWithoutSentryBaggageDataProvider
+     */
+    public function testContinueTraceWithoutSentryBaggageCreatesDynamicSamplingContextFromTransaction(string $sentryTrace, string $baggage, array $options, bool $expectedSampled, string $expectedSampleRate): void
+    {
+        StubTransport::$events = [];
+
+        init($options + [
+            'dsn' => 'https://public@example.invalid/1',
+            'release' => '1.0.0',
+            'environment' => 'test',
+            'default_integrations' => false,
+            'transport' => StubTransport::getInstance(),
+        ]);
+
+        $context = continueTrace($sentryTrace, $baggage);
+        $context->getMetadata()->setSampleRand(0.1);
+
+        $transaction = startTransaction($context);
+        $transaction->setName('GET /named-after-start');
+
+        $expectedEntries = [
+            'trace_id' => '566e3688a61d4bc888951642d6f14a19',
+            'sample_rate' => $expectedSampleRate,
+            'transaction' => 'GET /named-after-start',
+            'public_key' => 'public',
+            'release' => '1.0.0',
+            'environment' => 'test',
+            'sampled' => $expectedSampled ? 'true' : 'false',
+            'sample_rand' => '0.1',
+        ];
+
+        $this->assertSame($expectedSampled, $transaction->getSampled());
+        $this->assertSame($expectedEntries, DynamicSamplingContext::fromHeader($transaction->toBaggage())->getEntries());
+
+        // The first outgoing baggage froze the DSC
+        $transaction->setName('GET /named-after-baggage');
+        $transaction->finish();
+
+        if ($expectedSampled) {
+            $this->assertCount(1, StubTransport::$events);
+            $this->assertSame($expectedEntries, $this->getEnvelopeTraceHeader(StubTransport::$events[0]));
+        } else {
+            $this->assertCount(0, StubTransport::$events);
+        }
+    }
+
+    public static function continueTraceWithoutSentryBaggageDataProvider(): iterable
+    {
+        yield 'inherited positive decision' => [
+            '566e3688a61d4bc888951642d6f14a19-566e3688a61d4bc8-1',
+            '',
+            ['traces_sample_rate' => 0.25],
+            true,
+            '1',
+        ];
+
+        yield 'inherited negative decision' => [
+            '566e3688a61d4bc888951642d6f14a19-566e3688a61d4bc8-0',
+            '',
+            ['traces_sample_rate' => 0.25],
+            false,
+            '0',
+        ];
+
+        yield 'deferred decision' => [
+            '566e3688a61d4bc888951642d6f14a19-566e3688a61d4bc8',
+            '',
+            ['traces_sample_rate' => 0.25],
+            true,
+            '0.25',
+        ];
+
+        yield 'traces_sampler overrides the inherited decision' => [
+            '566e3688a61d4bc888951642d6f14a19-566e3688a61d4bc8-0',
+            '',
+            ['traces_sampler' => static function (): float {
+                return 0.75;
+            }],
+            true,
+            '0.75',
+        ];
+
+        yield 'third-party baggage' => [
+            '566e3688a61d4bc888951642d6f14a19-566e3688a61d4bc8-1',
+            'foo=bar,bar=baz',
+            ['traces_sample_rate' => 0.25],
+            true,
+            '1',
+        ];
+    }
+
+    public function testContinueTraceKeepsUpstreamDynamicSamplingContext(): void
+    {
+        StubTransport::$events = [];
+
+        init([
+            'dsn' => 'https://public@example.invalid/1',
+            'release' => '1.0.0',
+            'traces_sample_rate' => 1.0,
+            'default_integrations' => false,
+            'transport' => StubTransport::getInstance(),
+        ]);
+
+        $baggage = 'sentry-trace_id=566e3688a61d4bc888951642d6f14a19,sentry-public_key=upstream,sentry-sample_rate=0.5,sentry-sample_rand=0.1';
+
+        $transaction = startTransaction(continueTrace('566e3688a61d4bc888951642d6f14a19-566e3688a61d4bc8-1', 'foo=bar,' . $baggage));
+
+        $this->assertSame($baggage, $transaction->toBaggage());
+
+        $transaction->finish();
+
+        $this->assertCount(1, StubTransport::$events);
+        $this->assertSame([
+            'trace_id' => '566e3688a61d4bc888951642d6f14a19',
+            'public_key' => 'upstream',
+            'sample_rate' => '0.5',
+            'sample_rand' => '0.1',
+        ], $this->getEnvelopeTraceHeader(StubTransport::$events[0]));
+    }
+
+    /**
+     * @dataProvider continueTraceWithoutSentryBaggageAndSpanDataProvider
+     */
+    public function testContinueTraceWithoutSentryBaggageCreatesDynamicSamplingContextForErrorsWithoutSpan(array $options, array $expectedSampleRate): void
+    {
+        StubTransport::$events = [];
+
+        init($options + [
+            'dsn' => 'https://public@example.invalid/1',
+            'release' => '1.0.0',
+            'environment' => 'test',
+            'default_integrations' => false,
+            'transport' => StubTransport::getInstance(),
+        ]);
+
+        continueTrace('566e3688a61d4bc888951642d6f14a19-566e3688a61d4bc8-1', 'foo=bar');
+        captureMessage('foo');
+
+        $expectedEntries = [
+            'trace_id' => '566e3688a61d4bc888951642d6f14a19',
+            'sample_rand' => (string) SentrySdk::getIsolationScope()->getPropagationContext()->getSampleRand(),
+        ] + $expectedSampleRate + [
+            'public_key' => 'public',
+            'release' => '1.0.0',
+            'environment' => 'test',
+        ];
+
+        $this->assertCount(1, StubTransport::$events);
+        $this->assertSame($expectedEntries, $this->getEnvelopeTraceHeader(StubTransport::$events[0]));
+        $this->assertSame($expectedEntries, DynamicSamplingContext::fromHeader(getBaggage())->getEntries());
+    }
+
+    public static function continueTraceWithoutSentryBaggageAndSpanDataProvider(): iterable
+    {
+        yield 'tracing enabled' => [['traces_sample_rate' => 0.25], ['sample_rate' => '0.25']];
+        yield 'tracing disabled' => [[], []];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function getEnvelopeTraceHeader(Event $event): array
+    {
+        $envelope = (new PayloadSerializer(SentrySdk::getClient()->getOptions()))->serialize($event);
+
+        return json_decode(explode("\n", $envelope, 2)[0], true)['trace'];
     }
 
     private function setClientAndIsolationScope(ClientInterface $client): IsolationScope

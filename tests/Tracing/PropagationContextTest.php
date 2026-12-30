@@ -87,8 +87,9 @@ final class PropagationContextTest extends TestCase
         }
 
         $this->assertInstanceOf(SpanId::class, $propagationContext->getSpanId());
-        $this->assertInstanceOf(DynamicSamplingContext::class, $propagationContext->getDynamicSamplingContext());
-        $this->assertSame($expectedDynamicSamplingContextFrozen, $propagationContext->getDynamicSamplingContext()->isFrozen());
+
+        $dynamicSamplingContext = $propagationContext->getDynamicSamplingContext();
+        $this->assertSame($expectedDynamicSamplingContextFrozen, $dynamicSamplingContext !== null ? $dynamicSamplingContext->isFrozen() : null);
     }
 
     /**
@@ -109,18 +110,20 @@ final class PropagationContextTest extends TestCase
         }
 
         $this->assertInstanceOf(SpanId::class, $propagationContext->getSpanId());
-        $this->assertInstanceOf(DynamicSamplingContext::class, $propagationContext->getDynamicSamplingContext());
-        $this->assertSame($expectedDynamicSamplingContextFrozen, $propagationContext->getDynamicSamplingContext()->isFrozen());
+
+        $dynamicSamplingContext = $propagationContext->getDynamicSamplingContext();
+        $this->assertSame($expectedDynamicSamplingContextFrozen, $dynamicSamplingContext !== null ? $dynamicSamplingContext->isFrozen() : null);
     }
 
     public static function tracingDataProvider(): iterable
     {
+        // A header without sentry-* baggage leaves the DSC unset (null), it is created on demand since DSC spec 1.4.0
         yield [
             '566e3688a61d4bc888951642d6f14a19-566e3688a61d4bc8-1',
             '',
             new TraceId('566e3688a61d4bc888951642d6f14a19'),
             new SpanId('566e3688a61d4bc8'),
-            true,
+            null,
         ];
 
         yield [
@@ -136,7 +139,7 @@ final class PropagationContextTest extends TestCase
             'foo=bar',
             new TraceId('566e3688a61d4bc888951642d6f14a19'),
             new SpanId('566e3688a61d4bc8'),
-            true,
+            null,
         ];
     }
 

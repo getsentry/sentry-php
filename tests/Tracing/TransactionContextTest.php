@@ -10,7 +10,6 @@ use Sentry\ClientInterface;
 use Sentry\NoOpClient;
 use Sentry\Options;
 use Sentry\SentrySdk;
-use Sentry\Tracing\DynamicSamplingContext;
 use Sentry\Tracing\SpanId;
 use Sentry\Tracing\TraceId;
 use Sentry\Tracing\TransactionContext;
@@ -42,41 +41,43 @@ final class TransactionContextTest extends TestCase
     /**
      * @dataProvider tracingDataProvider
      */
-    public function testFromHeaders(string $sentryTraceHeader, string $baggageHeader, ?SpanId $expectedSpanId, ?TraceId $expectedTraceId, ?bool $expectedParentSampled, ?string $expectedDynamicSamplingContextClass, ?bool $expectedDynamicSamplingContextFrozen): void
+    public function testFromHeaders(string $sentryTraceHeader, string $baggageHeader, ?SpanId $expectedSpanId, ?TraceId $expectedTraceId, ?bool $expectedParentSampled, ?bool $expectedDynamicSamplingContextFrozen): void
     {
         $spanContext = TransactionContext::fromHeaders($sentryTraceHeader, $baggageHeader);
 
         $this->assertEquals($expectedSpanId, $spanContext->getParentSpanId());
         $this->assertEquals($expectedTraceId, $spanContext->getTraceId());
         $this->assertSame($expectedParentSampled, $spanContext->getParentSampled());
-        $this->assertInstanceOf($expectedDynamicSamplingContextClass, $spanContext->getMetadata()->getDynamicSamplingContext());
-        $this->assertSame($expectedDynamicSamplingContextFrozen, $spanContext->getMetadata()->getDynamicSamplingContext()->isFrozen());
+
+        $dynamicSamplingContext = $spanContext->getMetadata()->getDynamicSamplingContext();
+        $this->assertSame($expectedDynamicSamplingContextFrozen, $dynamicSamplingContext !== null ? $dynamicSamplingContext->isFrozen() : null);
     }
 
     /**
      * @dataProvider tracingDataProvider
      */
-    public function testFromEnvironment(string $sentryTrace, string $baggage, ?SpanId $expectedSpanId, ?TraceId $expectedTraceId, ?bool $expectedParentSampled, ?string $expectedDynamicSamplingContextClass, ?bool $expectedDynamicSamplingContextFrozen): void
+    public function testFromEnvironment(string $sentryTrace, string $baggage, ?SpanId $expectedSpanId, ?TraceId $expectedTraceId, ?bool $expectedParentSampled, ?bool $expectedDynamicSamplingContextFrozen): void
     {
         $spanContext = TransactionContext::fromEnvironment($sentryTrace, $baggage);
 
         $this->assertEquals($expectedSpanId, $spanContext->getParentSpanId());
         $this->assertEquals($expectedTraceId, $spanContext->getTraceId());
         $this->assertSame($expectedParentSampled, $spanContext->getParentSampled());
-        $this->assertInstanceOf($expectedDynamicSamplingContextClass, $spanContext->getMetadata()->getDynamicSamplingContext());
-        $this->assertSame($expectedDynamicSamplingContextFrozen, $spanContext->getMetadata()->getDynamicSamplingContext()->isFrozen());
+
+        $dynamicSamplingContext = $spanContext->getMetadata()->getDynamicSamplingContext();
+        $this->assertSame($expectedDynamicSamplingContextFrozen, $dynamicSamplingContext !== null ? $dynamicSamplingContext->isFrozen() : null);
     }
 
     public static function tracingDataProvider(): iterable
     {
+        // A header without sentry-* baggage leaves the DSC unset (null), it is created on demand since DSC spec 1.4.0
         yield [
             '0',
             '',
             null,
             null,
             false,
-            DynamicSamplingContext::class,
-            true,
+            null,
         ];
 
         yield [
@@ -85,8 +86,7 @@ final class TransactionContextTest extends TestCase
             null,
             null,
             true,
-            DynamicSamplingContext::class,
-            true,
+            null,
         ];
 
         yield [
@@ -95,8 +95,7 @@ final class TransactionContextTest extends TestCase
             new SpanId('566e3688a61d4bc8'),
             new TraceId('566e3688a61d4bc888951642d6f14a19'),
             false,
-            DynamicSamplingContext::class,
-            true,
+            null,
         ];
 
         yield [
@@ -105,8 +104,7 @@ final class TransactionContextTest extends TestCase
             new SpanId('566e3688a61d4bc8'),
             new TraceId('566e3688a61d4bc888951642d6f14a19'),
             true,
-            DynamicSamplingContext::class,
-            true,
+            null,
         ];
 
         yield [
@@ -115,8 +113,7 @@ final class TransactionContextTest extends TestCase
             new SpanId('566e3688a61d4bc8'),
             new TraceId('566e3688a61d4bc888951642d6f14a19'),
             null,
-            DynamicSamplingContext::class,
-            true,
+            null,
         ];
 
         yield [
@@ -125,7 +122,6 @@ final class TransactionContextTest extends TestCase
             new SpanId('566e3688a61d4bc8'),
             new TraceId('566e3688a61d4bc888951642d6f14a19'),
             true,
-            DynamicSamplingContext::class,
             true,
         ];
 
@@ -135,8 +131,7 @@ final class TransactionContextTest extends TestCase
             new SpanId('566e3688a61d4bc8'),
             new TraceId('566e3688a61d4bc888951642d6f14a19'),
             true,
-            DynamicSamplingContext::class,
-            true,
+            null,
         ];
     }
 
