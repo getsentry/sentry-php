@@ -74,6 +74,16 @@ final class TransactionSource
         return self::getInstance('task');
     }
 
+    /**
+     * Gets the source with the given value or null if there is none.
+     *
+     * @internal
+     */
+    public static function tryFrom(string $value): ?self
+    {
+        return \in_array($value, ['custom', 'url', 'route', 'view', 'component', 'task'], true) ? self::getInstance($value) : null;
+    }
+
     public function __toString(): string
     {
         return $this->value;

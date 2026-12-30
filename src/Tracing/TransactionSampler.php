@@ -257,16 +257,13 @@ final class TransactionSampler
     /**
      * @param mixed $sampleRate
      */
-    private static function isValidSampleRate($sampleRate): bool
+    public static function isValidSampleRate($sampleRate): bool
     {
         if (!\is_float($sampleRate) && !\is_int($sampleRate)) {
             return false;
         }
 
-        if ($sampleRate < 0 || $sampleRate > 1) {
-            return false;
-        }
-
-        return true;
+        // NaN fails both comparisons, so it is invalid as well
+        return $sampleRate >= 0 && $sampleRate <= 1;
     }
 }

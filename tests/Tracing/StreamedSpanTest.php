@@ -5,6 +5,10 @@ declare(strict_types=1);
 namespace Sentry\Tests\Tracing;
 
 use PHPUnit\Framework\TestCase;
+use Sentry\Client;
+use Sentry\Options;
+use Sentry\SentrySdk;
+use Sentry\Tests\StubTransport;
 use Sentry\Tests\TestUtil\ClockMock;
 use Sentry\Tracing\SpanId;
 use Sentry\Tracing\StreamedSpan;
@@ -150,5 +154,42 @@ final class StreamedSpanTest extends TestCase
 
         // A cycle would only be freed by the garbage collector, which long-running workers rarely trigger
         $this->assertSame(0, gc_collect_cycles());
+    }
+
+    public function testEndAddsSpanToAggregatorOnceAndCloneDropsScope(): void
+    {
+        StubTransport::$events = [];
+
+        SentrySdk::init(new Client(new Options(), StubTransport::getInstance()));
+
+        $span = new StreamedSpan('job', TraceId::generate(), [], null, null, null, SentrySdk::getIsolationScope());
+
+        $clone = clone $span;
+        $clone->end();
+
+        $this->assertSame([], StubTransport::$events);
+
+        $span->end();
+        $span->end();
+
+        $this->assertCount(1, StubTransport::$events);
+        $this->assertSame($span->getSpanId(), StubTransport::$events[0]->getStreamedSpans()[0]->getSpanId());
+    }
+
+    public function testEndSkipsAggregatorForNoOpClient(): void
+    {
+        SentrySdk::init(new Client(new Options(), StubTransport::getInstance()));
+
+        $scope = SentrySdk::getIsolationScope();
+        $segment = new StreamedSpan('job', TraceId::generate(), [], null, null, null, $scope);
+        $child = new StreamedSpan('SELECT', $segment->getTraceId(), [], $segment->getSpanId(), $segment, null, $scope);
+
+        SentrySdk::init();
+
+        $child->end();
+        $segment->end();
+        SentrySdk::flush();
+
+        $this->assertSame([], StubTransport::$events);
     }
 }

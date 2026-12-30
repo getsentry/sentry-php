@@ -69,6 +69,7 @@ use function Sentry\popIsolationScope;
 use function Sentry\profiler;
 use function Sentry\pushIsolationScope;
 use function Sentry\startContext;
+use function Sentry\startSpan;
 use function Sentry\startTransaction;
 use function Sentry\trace;
 use function Sentry\withContext;
@@ -982,6 +983,20 @@ final class FunctionsTest extends TestCase
         $transaction = startTransaction($transactionContext, $customSamplingContext);
 
         $this->assertSame('foo', $transaction->getName());
+    }
+
+    public function testStartSpan(): void
+    {
+        SentrySdk::init(new Client(new Options([
+            'trace_lifecycle' => 'stream',
+            'traces_sample_rate' => 1.0,
+        ]), StubTransport::getInstance()));
+
+        $span = startSpan('GET /users', ['http.request.method' => 'GET'], 1598660000.5);
+
+        $this->assertSame('GET /users', $span->getName());
+        $this->assertSame('GET', $span->getAttributes()->toSimpleArray()['http.request.method']);
+        $this->assertSame(1598660000.5, $span->getStartTimestamp());
     }
 
     public function testTraceReturnsClosureResult(): void

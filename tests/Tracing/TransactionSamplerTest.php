@@ -177,6 +177,16 @@ final class TransactionSamplerTest extends TestCase
             false,
         ];
 
+        yield 'NaN sample rate returned from traces_sampler' => [
+            new Options([
+                'traces_sampler' => static function (): float {
+                    return \NAN;
+                },
+            ]),
+            new TransactionContext(TransactionContext::DEFAULT_NAME, false),
+            false,
+        ];
+
         yield 'Invalid type returned from traces_sampler' => [
             new Options([
                 'traces_sampler' => static function (): string {
@@ -444,6 +454,22 @@ final class TransactionSamplerTest extends TestCase
         ]), $transactionContext);
 
         $this->assertSame('1', $transaction->getMetadata()->getDynamicSamplingContext()->get('sample_rate'));
+    }
+
+    public function testNanSampleRateIsRejectedAsInvalid(): void
+    {
+        StubLogger::$logs = [];
+
+        $transaction = $this->sampleTransaction(new Options([
+            'logger' => StubLogger::getInstance(),
+            'traces_sampler' => static function (): float {
+                return \NAN;
+            },
+        ]), new TransactionContext());
+
+        $this->assertFalse($transaction->getSampled());
+        $this->assertNull($transaction->getMetadata()->getSamplingRate());
+        $this->assertSame('warning', StubLogger::$logs[0]['level'] ?? null);
     }
 
     /**

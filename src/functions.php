@@ -18,7 +18,9 @@ use Sentry\State\GlobalScope;
 use Sentry\State\IsolationScope;
 use Sentry\Tracing\PropagationContext;
 use Sentry\Tracing\SpanContext;
+use Sentry\Tracing\SpanSampler;
 use Sentry\Tracing\SpanStatus;
+use Sentry\Tracing\StreamedSpan;
 use Sentry\Tracing\Transaction;
 use Sentry\Tracing\TransactionContext;
 use Sentry\Transport\TransportInterface;
@@ -383,6 +385,22 @@ function withContext(callable $callback, ?int $timeout = null)
 function startTransaction(TransactionContext $context, array $customSamplingContext = []): Transaction
 {
     return Tracing\TransactionSampler::startTransaction(SentrySdk::getClient()->getOptions(), $context, $customSamplingContext);
+}
+
+/**
+ * Starts a new streamed span.
+ *
+ * The span must be ended with {@see StreamedSpan::end()} to be sent to Sentry.
+ * Returns a {@see Tracing\NoOpStreamedSpan} if the `trace_lifecycle` option is
+ * not set to `stream`, if tracing is disabled, or if the span is not sampled.
+ *
+ * @param string               $name           The name of the span
+ * @param array<string, mixed> $attributes     Initial attributes of the span
+ * @param float|null           $startTimestamp Optional start timestamp in seconds
+ */
+function startSpan(string $name, array $attributes = [], ?float $startTimestamp = null): StreamedSpan
+{
+    return SpanSampler::startSpan($name, $attributes, $startTimestamp);
 }
 
 /**

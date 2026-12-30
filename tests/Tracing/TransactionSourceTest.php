@@ -50,4 +50,16 @@ final class TransactionSourceTest extends TestCase
 
         $this->assertSame('task', (string) $transactionSource);
     }
+
+    public function testTryFrom(): void
+    {
+        $this->assertSame(TransactionSource::custom(), TransactionSource::tryFrom('custom'));
+        $this->assertSame(TransactionSource::url(), TransactionSource::tryFrom('url'));
+        $this->assertSame(TransactionSource::route(), TransactionSource::tryFrom('route'));
+        $this->assertSame(TransactionSource::view(), TransactionSource::tryFrom('view'));
+        $this->assertSame(TransactionSource::component(), TransactionSource::tryFrom('component'));
+        $this->assertSame(TransactionSource::task(), TransactionSource::tryFrom('task'));
+        $this->assertNull(TransactionSource::tryFrom('invalid'));
+        $this->assertNull(TransactionSource::tryFrom(''));
+    }
 }
