@@ -27,6 +27,11 @@ use Sentry\UserDataBag;
 final class RequestIntegration implements IntegrationInterface
 {
     /**
+     * Matches hosts such as "localhost:8000", "api.localhost", "127.0.0.1" and "[::1]:8000".
+     */
+    private const LOCAL_HOST_PATTERN = '/^(localhost|.+\.localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i';
+
+    /**
      * @var RequestFetcherInterface PSR-7 request fetcher
      */
     private $requestFetcher;
@@ -74,6 +79,7 @@ final class RequestIntegration implements IntegrationInterface
         return AttributeBag::fromNonEmpty([
             'user_agent.original' => $request->getHeaderLine('User-Agent'),
             'user.ip_address' => self::getIpAddress($options, $request),
+            'sentry.is_localhost' => self::isLocalhost($request),
         ]);
     }
 
@@ -123,13 +129,49 @@ final class RequestIntegration implements IntegrationInterface
 
     private static function getIpAddress(Options $options, ServerRequestInterface $request): ?string
     {
+        return $options->getDataCollection()->shouldCollectUserInfo() ? self::getRemoteAddress($request) : null;
+    }
+
+    private static function getRemoteAddress(ServerRequestInterface $request): ?string
+    {
         $serverParams = $request->getServerParams();
 
-        if (!isset($serverParams['REMOTE_ADDR']) || !\is_string($serverParams['REMOTE_ADDR']) || !$options->getDataCollection()->shouldCollectUserInfo()) {
+        if (!isset($serverParams['REMOTE_ADDR']) || !\is_string($serverParams['REMOTE_ADDR'])) {
             return null;
         }
 
         return $serverParams['REMOTE_ADDR'];
+    }
+
+    /**
+     * Uses the same hosts and IP addresses as the localhost filter in Relay. Forwarded values
+     * come first, because a proxy on the same machine would otherwise look like localhost.
+     */
+    private static function isLocalhost(ServerRequestInterface $request): bool
+    {
+        $clientIp = self::getFirstHeaderValue($request, ['X-Forwarded-For', 'X-Real-IP']) ?? self::getRemoteAddress($request);
+        $host = self::getFirstHeaderValue($request, ['X-Forwarded-Host', 'Host']) ?? '';
+
+        return \in_array($clientIp, ['127.0.0.1', '::1'], true)
+            || preg_match(self::LOCAL_HOST_PATTERN, $host) === 1;
+    }
+
+    /**
+     * Gets the first value of the first header that is not empty.
+     *
+     * @param string[] $names
+     */
+    private static function getFirstHeaderValue(ServerRequestInterface $request, array $names): ?string
+    {
+        foreach ($names as $name) {
+            $value = trim(explode(',', $request->getHeaderLine($name))[0]);
+
+            if ($value !== '') {
+                return $value;
+            }
+        }
+
+        return null;
     }
 
     private function processEvent(Event $event, Options $options): void
