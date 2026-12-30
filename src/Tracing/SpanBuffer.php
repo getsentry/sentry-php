@@ -19,6 +19,16 @@ use Sentry\Integration\RequestIntegration;
 final class SpanBuffer implements \Countable
 {
     /**
+     * Approximate JSON size of a serialized span without its name and attributes.
+     */
+    private const BASE_SPAN_SIZE = 240;
+
+    /**
+     * Fixed JSON overhead per serialized attribute (`"key":{"type":"...","value":},`).
+     */
+    private const ATTRIBUTE_OVERHEAD = 30;
+
+    /**
      * @var ClientInterface
      */
     private $client;
@@ -37,6 +47,11 @@ final class SpanBuffer implements \Countable
      * @var StreamedSpan[]
      */
     private $spans = [];
+
+    /**
+     * @var int
+     */
+    private $estimatedSize = 0;
 
     public function __construct(ClientInterface $client, StreamedSpan $segment)
     {
@@ -83,11 +98,17 @@ final class SpanBuffer implements \Countable
     public function add(StreamedSpan $span): void
     {
         $this->spans[] = $span;
+        $this->estimatedSize += self::estimateSpanSize($span);
     }
 
     public function count(): int
     {
         return \count($this->spans);
+    }
+
+    public function getEstimatedSize(): int
+    {
+        return $this->estimatedSize;
     }
 
     /**
@@ -99,8 +120,30 @@ final class SpanBuffer implements \Countable
     {
         $spans = $this->spans;
         $this->spans = [];
+        $this->estimatedSize = 0;
 
         return $spans;
+    }
+
+    /**
+     * Estimates the JSON-serialized byte size of a span without encoding it.
+     */
+    public static function estimateSpanSize(StreamedSpan $span): int
+    {
+        $size = self::BASE_SPAN_SIZE + \strlen($span->getName());
+
+        foreach ($span->getAttributes()->all() as $key => $attribute) {
+            // Numeric string attribute keys become integers in PHP arrays
+            // @mago-expect analysis:redundant-cast
+            $size += \strlen((string) $key) + self::ATTRIBUTE_OVERHEAD;
+            $value = $attribute->getValue();
+
+            foreach (\is_array($value) ? $value : [$value] as $item) {
+                $size += \strlen((string) $item) + 3;
+            }
+        }
+
+        return $size;
     }
 
     /**
