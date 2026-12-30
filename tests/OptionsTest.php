@@ -128,6 +128,13 @@ final class OptionsTest extends TestCase
         ];
 
         yield [
+            'span_flush_threshold',
+            10,
+            'getSpanFlushThreshold',
+            'setSpanFlushThreshold',
+        ];
+
+        yield [
             'traces_sample_rate',
             0.5,
             'getTracesSampleRate',
@@ -594,6 +601,7 @@ final class OptionsTest extends TestCase
             'sample_rate' => 1,
             'log_flush_threshold' => null,
             'metric_flush_threshold' => null,
+            'span_flush_threshold' => 1000,
             'traces_sample_rate' => null,
             'traces_sampler' => null,
             'trace_lifecycle' => 'static',
@@ -1067,6 +1075,28 @@ final class OptionsTest extends TestCase
             [null, null],
             ['string', null],
             ['1', null],
+        ];
+    }
+
+    /**
+     * @dataProvider spanFlushThresholdOptionIsValidatedCorrectlyDataProvider
+     */
+    public function testSpanFlushThresholdOptionIsValidatedCorrectly($value, int $expectedValue): void
+    {
+        $options = new Options(['span_flush_threshold' => $value]);
+
+        $this->assertSame($expectedValue, $options->getSpanFlushThreshold());
+    }
+
+    public static function spanFlushThresholdOptionIsValidatedCorrectlyDataProvider(): array
+    {
+        return [
+            [-1, 1000],
+            [0, 1000],
+            [1, 1],
+            [5000, 5000],
+            [null, 1000],
+            ['1', 1000],
         ];
     }
 

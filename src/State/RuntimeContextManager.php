@@ -152,7 +152,20 @@ final class RuntimeContextManager
             ]);
         }
 
-        // The client reports are flushed after logs and metrics, they include what those flushes discarded.
+        try {
+            $runtimeContext->getSpansAggregator()->flush($runtimeContext->getIsolationScope());
+        } catch (\Throwable $exception) {
+            if (SentrySdk::isCancellation($exception)) {
+                throw $exception;
+            }
+
+            $logger->error('Failed to flush spans while ending a runtime context.', [
+                'exception' => $exception,
+                'runtime_context_id' => $runtimeContext->getId(),
+            ]);
+        }
+
+        // The client reports are flushed after logs, metrics and spans, they include what those flushes discarded.
         try {
             ClientReportAggregator::getInstance()->flush($client);
         } catch (\Throwable $exception) {

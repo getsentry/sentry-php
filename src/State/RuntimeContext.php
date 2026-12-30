@@ -7,6 +7,7 @@ namespace Sentry\State;
 use Sentry\EventId;
 use Sentry\Logs\LogsAggregator;
 use Sentry\Metrics\MetricsAggregator;
+use Sentry\Tracing\SpansAggregator;
 use Sentry\Util\ExceptionStorage;
 
 /**
@@ -41,6 +42,11 @@ final class RuntimeContext
     private $metricsAggregator;
 
     /**
+     * @var SpansAggregator
+     */
+    private $spansAggregator;
+
+    /**
      * @var EventId|null The ID of the last event captured within this context
      */
     private $lastEventId;
@@ -64,6 +70,7 @@ final class RuntimeContext
         $this->isolationScope = $isolationScope ?? new IsolationScope();
         $this->logsAggregator = new LogsAggregator();
         $this->metricsAggregator = new MetricsAggregator();
+        $this->spansAggregator = new SpansAggregator();
     }
 
     /**
@@ -137,6 +144,14 @@ final class RuntimeContext
     public function getMetricsAggregator(): MetricsAggregator
     {
         return $this->metricsAggregator;
+    }
+
+    /**
+     * @internal
+     */
+    public function getSpansAggregator(): SpansAggregator
+    {
+        return $this->spansAggregator;
     }
 
     /**

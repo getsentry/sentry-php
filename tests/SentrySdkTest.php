@@ -22,6 +22,8 @@ use Sentry\SentrySdk;
 use Sentry\State\IsolationScope;
 use Sentry\Tracing\Span;
 use Sentry\Tracing\SpanContext;
+use Sentry\Tracing\StreamedSpan;
+use Sentry\Tracing\TraceId;
 use Sentry\Tracing\TransactionContext;
 use Sentry\Transport\DataCategory;
 use Sentry\Transport\Result;
@@ -873,7 +875,7 @@ final class SentrySdkTest extends TestCase
                 'logger' => StubLogger::getInstance(),
                 'send_client_reports' => true,
             ]));
-        $client->expects($this->exactly(3))
+        $client->expects($this->exactly(4))
             ->method('captureEvent')
             ->willReturnCallback(static function (Event $event): void {
                 throw new \RuntimeException('Failed capturing ' . (string) $event->getType());
@@ -887,6 +889,7 @@ final class SentrySdkTest extends TestCase
 
         Logs::getInstance()->info('log');
         Metrics::getInstance()->count('metric', 1);
+        SentrySdk::getCurrentRuntimeContext()->getSpansAggregator()->add(self::createChildSpan(), $client);
         ClientReportAggregator::getInstance()->add(DataCategory::error(), Reason::beforeSend(), 1);
 
         SentrySdk::flush(3);
@@ -898,6 +901,7 @@ final class SentrySdkTest extends TestCase
         $this->assertSame([
             'Failed to flush logs.',
             'Failed to flush metrics.',
+            'Failed to flush spans.',
             'Failed to flush client reports.',
             'Failed to flush the client transport.',
         ], array_column($errors, 'message'));
@@ -1049,7 +1053,7 @@ final class SentrySdkTest extends TestCase
         $client->expects($this->atLeastOnce())
             ->method('getOptions')
             ->willReturn(new Options(['logger' => StubLogger::getInstance()]));
-        $client->expects($this->exactly(2))
+        $client->expects($this->exactly(3))
             ->method('captureEvent')
             ->willReturnCallback(static function (Event $event): void {
                 throw new \RuntimeException('Failed capturing ' . (string) $event->getType());
@@ -1063,6 +1067,7 @@ final class SentrySdkTest extends TestCase
 
         Logs::getInstance()->info('log');
         Metrics::getInstance()->count('metric', 1);
+        SentrySdk::getCurrentRuntimeContext()->getSpansAggregator()->add(self::createChildSpan(), $client);
 
         SentrySdk::endContext();
 
@@ -1073,8 +1078,31 @@ final class SentrySdkTest extends TestCase
         $this->assertSame([
             'Failed to flush logs while ending a runtime context.',
             'Failed to flush trace metrics while ending a runtime context.',
+            'Failed to flush spans while ending a runtime context.',
             'Failed to flush the client transport while ending a runtime context.',
         ], array_column($errors, 'message'));
+    }
+
+    public function testEndContextSendsOnlyTheSpansOfTheContext(): void
+    {
+        $client = new Client(new Options(), StubTransport::getInstance());
+        SentrySdk::init($client);
+
+        $globalSpan = self::createChildSpan();
+        SentrySdk::getCurrentRuntimeContext()->getSpansAggregator()->add($globalSpan, $client);
+
+        SentrySdk::startContext();
+        $contextSpan = self::createChildSpan();
+        SentrySdk::getCurrentRuntimeContext()->getSpansAggregator()->add($contextSpan, $client);
+        SentrySdk::endContext();
+
+        $this->assertCount(1, StubTransport::$events);
+        $this->assertSame([$contextSpan], StubTransport::$events[0]->getStreamedSpans());
+
+        SentrySdk::flush();
+
+        $this->assertCount(2, StubTransport::$events);
+        $this->assertSame([$globalSpan], StubTransport::$events[1]->getStreamedSpans());
     }
 
     public function testWithContextReturnsCallbackResultAndRestoresGlobalIsolationScope(): void
@@ -1325,6 +1353,15 @@ final class SentrySdkTest extends TestCase
         $event = SentrySdk::getGlobalScope()->merge(SentrySdk::getIsolationScope())->applyToEvent(Event::createEvent());
 
         return $event !== null ? $event->getTags()[$key] ?? null : null;
+    }
+
+    private static function createChildSpan(): StreamedSpan
+    {
+        $segment = new StreamedSpan('job', TraceId::generate());
+        $span = new StreamedSpan('SELECT', $segment->getTraceId(), [], $segment->getSpanId(), $segment);
+        $span->end();
+
+        return $span;
     }
 
     private static function initWithProfileLifecycleTrace(): void

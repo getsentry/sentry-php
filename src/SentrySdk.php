@@ -260,6 +260,14 @@ final class SentrySdk
         }
 
         try {
+            self::getCurrentRuntimeContext()->getSpansAggregator()->flush();
+        } catch (\Throwable $exception) {
+            $client->getOptions()->getLoggerOrNullLogger()->error('Failed to flush spans.', [
+                'exception' => $exception,
+            ]);
+        }
+
+        try {
             Profiles::getInstance()->flush();
         } catch (\Throwable $exception) {
             $client->getOptions()->getLoggerOrNullLogger()->error('Failed to flush profiles.', [
