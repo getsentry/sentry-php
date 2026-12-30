@@ -803,7 +803,10 @@ final class Options
      */
     public function getMaxBreadcrumbs(): int
     {
-        return $this->options['max_breadcrumbs'];
+        /** @var int $maxBreadcrumbs */
+        $maxBreadcrumbs = $this->options['max_breadcrumbs'];
+
+        return $maxBreadcrumbs;
     }
 
     /**
