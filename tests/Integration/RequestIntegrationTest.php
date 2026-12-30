@@ -11,6 +11,7 @@ use GuzzleHttp\Psr7\Utils;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ServerRequestInterface;
+use Psr\Log\LoggerInterface;
 use Sentry\ClientInterface;
 use Sentry\Event;
 use Sentry\Integration\RequestFetcherInterface;
@@ -547,6 +548,171 @@ final class RequestIntegrationTest extends TestCase
         yield 'transactions' => [
             Event::createTransaction(),
             ['max_request_body_size' => 'always'],
+        ];
+    }
+
+    public function testStreamedSpanAttributesAreEmptyWithoutRequest(): void
+    {
+        $integration = new RequestIntegration($this->createMock(RequestFetcherInterface::class));
+
+        $this->assertSame([], $integration->getSpanAttributes(new Options())->all());
+        $this->assertSame([], $integration->getSegmentAttributes(new Options())->all());
+    }
+
+    public function testFailingRequestFetcherIsLoggedForStreamedSpans(): void
+    {
+        $fetcher = $this->createMock(RequestFetcherInterface::class);
+        $fetcher->method('fetchRequest')
+            ->willThrowException(new \RuntimeException('no request'));
+
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->expects($this->exactly(2))
+            ->method('error')
+            ->with('Fetching the request for a streamed span failed with exception: "no request".');
+
+        $integration = new RequestIntegration($fetcher);
+        $options = new Options(['logger' => $logger]);
+
+        $this->assertSame([], $integration->getSpanAttributes($options)->all());
+        $this->assertSame([], $integration->getSegmentAttributes($options)->all());
+    }
+
+    /**
+     * @dataProvider spanAttributesDataProvider
+     *
+     * @param array<string, mixed>  $dataCollection
+     * @param array<string, string> $serverParams
+     * @param array<string, mixed>  $expectedAttributes
+     */
+    public function testGetSpanAttributes(array $dataCollection, array $serverParams, array $expectedAttributes): void
+    {
+        $request = new ServerRequest('GET', 'https://www.example.com/users', ['User-Agent' => 'Mozilla/5.0'], null, '1.1', $serverParams);
+        $integration = new RequestIntegration($this->createRequestFetcher($request));
+        $attributes = $integration->getSpanAttributes(new Options(['data_collection' => $dataCollection]));
+
+        $this->assertSame($expectedAttributes, $attributes->toSimpleArray());
+    }
+
+    public static function spanAttributesDataProvider(): iterable
+    {
+        yield 'IP address' => [
+            [],
+            ['REMOTE_ADDR' => '127.0.0.1'],
+            ['user_agent.original' => 'Mozilla/5.0', 'user.ip_address' => '127.0.0.1'],
+        ];
+
+        yield 'empty IP address' => [
+            [],
+            ['REMOTE_ADDR' => ''],
+            ['user_agent.original' => 'Mozilla/5.0'],
+        ];
+
+        yield 'without user info and headers' => [
+            ['user_info' => false, 'http_headers' => ['request' => ['mode' => 'off']]],
+            ['REMOTE_ADDR' => '127.0.0.1'],
+            ['user_agent.original' => 'Mozilla/5.0'],
+        ];
+    }
+
+    /**
+     * @dataProvider segmentAttributesDataProvider
+     *
+     * @param array<string, mixed> $options
+     * @param array<string, mixed> $expectedAttributes
+     */
+    public function testGetSegmentAttributes(array $options, ServerRequestInterface $request, array $expectedAttributes): void
+    {
+        $integration = new RequestIntegration($this->createRequestFetcher($request));
+        $attributes = $integration->getSegmentAttributes(new Options($options));
+
+        $this->assertSame($expectedAttributes, $attributes->toSimpleArray());
+    }
+
+    public static function segmentAttributesDataProvider(): iterable
+    {
+        yield 'defaults collect and filter request attributes' => [
+            [
+                'max_request_body_size' => 'always',
+            ],
+            (new ServerRequest(
+                'POST',
+                'https://user:secret@www.example.com/users?api_token=secret&q=php',
+                [
+                    'User-Agent' => 'Mozilla/5.0',
+                    'Authorization' => 'Bearer secret',
+                    'Referer' => 'https://www.example.com/login?token=secret',
+                    'Content-Type' => 'application/json',
+                    'Cookie' => 'theme=dark; session_id=secret',
+                ],
+                '{"name":"Alice","password":"secret"}',
+                '1.1',
+                ['REMOTE_ADDR' => '127.0.0.1']
+            ))->withCookieParams(['theme' => 'dark', 'session_id' => 'secret']),
+            [
+                'http.request.method' => 'POST',
+                'url.full' => 'https://[Filtered]:[Filtered]@www.example.com/users?api_token=[Filtered]&q=php',
+                'url.query' => 'api_token=[Filtered]&q=php',
+                'client.address' => '127.0.0.1',
+                'http.request.header.host' => ['www.example.com'],
+                'http.request.header.user-agent' => ['Mozilla/5.0'],
+                'http.request.header.authorization' => ['[Filtered]'],
+                'http.request.header.referer' => ['https://www.example.com/login?token=[Filtered]'],
+                'http.request.header.content-type' => ['application/json'],
+                'http.request.header.cookie' => ['theme=dark', 'session_id=[Filtered]'],
+                'http.request.body.data' => '{"name":"Alice","password":"[Filtered]"}',
+            ],
+        ];
+
+        yield 'data collection can disable all optional request data' => [
+            [
+                'data_collection' => [
+                    'user_info' => false,
+                    'cookies' => ['mode' => 'off'],
+                    'http_headers' => ['request' => ['mode' => 'off']],
+                    'http_bodies' => [],
+                    'url_query_params' => ['mode' => 'off'],
+                ],
+            ],
+            (new ServerRequest(
+                'POST',
+                'https://www.example.com/users?token=secret',
+                [
+                    'User-Agent' => 'Mozilla/5.0',
+                    'Content-Type' => 'application/json',
+                ],
+                '{"name":"Alice"}',
+                '1.1',
+                ['REMOTE_ADDR' => '127.0.0.1']
+            ))->withCookieParams(['theme' => 'dark']),
+            [
+                'http.request.method' => 'POST',
+                'url.full' => 'https://www.example.com/users',
+            ],
+        ];
+
+        yield 'max_request_body_size never omits body and empty REMOTE_ADDR/headers are omitted' => [
+            [
+                'max_request_body_size' => 'never',
+            ],
+            new ServerRequest(
+                'POST',
+                'https://www.example.com/users',
+                [
+                    'Content-Type' => 'application/json',
+                    'X-Empty' => '',
+                    'Accept' => ['text/html', 'application/json'],
+                ],
+                '{"name":"Alice"}',
+                '1.1',
+                ['REMOTE_ADDR' => '']
+            ),
+            [
+                'http.request.method' => 'POST',
+                'url.full' => 'https://www.example.com/users',
+                'http.request.header.host' => ['www.example.com'],
+                'http.request.header.content-type' => ['application/json'],
+                'http.request.header.accept' => ['text/html', 'application/json'],
+            ],
         ];
     }
 

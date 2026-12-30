@@ -9,6 +9,7 @@ use Sentry\Client;
 use Sentry\ClientInterface;
 use Sentry\Event;
 use Sentry\Integration\EnvironmentIntegration;
+use Sentry\Integration\RequestIntegration;
 
 /**
  * This class holds the ended spans of one client and trace until they are sent.
@@ -59,12 +60,23 @@ final class SpanBuffer implements \Countable
      */
     public function applyClientAttributes(StreamedSpan $span): void
     {
-        $span->getAttributes()->addMissing($this->clientAttributes);
+        $attributes = $span->getAttributes();
+        $attributes->addMissing($this->clientAttributes);
 
-        $integration = $span->isSegment() ? $this->client->getIntegration(EnvironmentIntegration::class) : null;
+        if (!$span->isSegment()) {
+            return;
+        }
 
-        if ($integration !== null) {
-            $span->getAttributes()->addMissing($integration->getSegmentAttributes());
+        $environmentIntegration = $this->client->getIntegration(EnvironmentIntegration::class);
+
+        if ($environmentIntegration !== null) {
+            $attributes->addMissing($environmentIntegration->getSegmentAttributes());
+        }
+
+        $requestIntegration = $this->client->getIntegration(RequestIntegration::class);
+
+        if ($requestIntegration !== null) {
+            $attributes->addMissing($requestIntegration->getSegmentAttributes($this->client->getOptions()));
         }
     }
 
@@ -111,10 +123,16 @@ final class SpanBuffer implements \Countable
         }
 
         $bag = AttributeBag::fromNonEmpty($attributes);
-        $integration = $client->getIntegration(EnvironmentIntegration::class);
+        $environmentIntegration = $client->getIntegration(EnvironmentIntegration::class);
 
-        if ($integration !== null) {
-            $bag->addMissing($integration->getSpanAttributes());
+        if ($environmentIntegration !== null) {
+            $bag->addMissing($environmentIntegration->getSpanAttributes());
+        }
+
+        $requestIntegration = $client->getIntegration(RequestIntegration::class);
+
+        if ($requestIntegration !== null) {
+            $bag->addMissing($requestIntegration->getSpanAttributes($options));
         }
 
         return $bag;

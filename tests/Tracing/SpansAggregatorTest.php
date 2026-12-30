@@ -4,12 +4,15 @@ declare(strict_types=1);
 
 namespace Sentry\Tests\Tracing;
 
+use GuzzleHttp\Psr7\ServerRequest;
 use PHPUnit\Framework\TestCase;
 use Sentry\Client;
 use Sentry\ClientInterface;
 use Sentry\Event;
 use Sentry\Integration\EnvironmentIntegration;
 use Sentry\Integration\IntegrationInterface;
+use Sentry\Integration\RequestFetcherInterface;
+use Sentry\Integration\RequestIntegration;
 use Sentry\Options;
 use Sentry\SentrySdk;
 use Sentry\Serializer\PayloadSerializer;
@@ -284,6 +287,82 @@ final class SpansAggregatorTest extends TestCase
         $this->assertSame($attributes, array_intersect_key($sentAttributes, $attributes));
         $this->assertSame(PHPVersion::parseVersion(), $sentAttributes['process.runtime.version']);
         $this->assertSame(php_uname('r'), $sentAttributes['os.version']);
+    }
+
+    public function testAddSetsRequestAttributes(): void
+    {
+        $request = new ServerRequest('GET', 'https://www.example.com/users', ['User-Agent' => 'Mozilla/5.0'], null, '1.1', ['REMOTE_ADDR' => '127.0.0.1']);
+        $fetcher = $this->createMock(RequestFetcherInterface::class);
+        $fetcher->method('fetchRequest')->willReturn($request);
+
+        $options = new Options(['integrations' => [new RequestIntegration($fetcher)]]);
+        $client = new Client($options, StubTransport::getInstance());
+
+        $segment = new StreamedSpan('GET /users', TraceId::generate());
+        $child = new StreamedSpan('SELECT', $segment->getTraceId(), [], $segment->getSpanId(), $segment);
+
+        $child->end();
+        $this->aggregator->add($child, $client);
+        $segment->end();
+        $this->aggregator->add($segment, $client);
+
+        $envelope = (new PayloadSerializer($options))->serialize(StubTransport::$events[0]);
+        [$sentChild, $sentSegment] = json_decode(explode("\n", $envelope)[2], true)['items'];
+
+        foreach ([$sentChild, $sentSegment] as $span) {
+            $this->assertSame(['type' => 'string', 'value' => 'Mozilla/5.0'], $span['attributes']['user_agent.original']);
+            $this->assertSame(['type' => 'string', 'value' => '127.0.0.1'], $span['attributes']['user.ip_address']);
+        }
+
+        $this->assertSame(['type' => 'string', 'value' => 'GET'], $sentSegment['attributes']['http.request.method']);
+        $this->assertSame(['type' => 'array', 'value' => ['www.example.com']], $sentSegment['attributes']['http.request.header.host']);
+
+        foreach (['http.request.method', 'url.full', 'client.address', 'http.request.header.host'] as $key) {
+            $this->assertArrayNotHasKey($key, $sentChild['attributes']);
+        }
+    }
+
+    public function testAddKeepsExplicitRequestAndScopeUserAttributes(): void
+    {
+        $request = (new ServerRequest(
+            'POST',
+            'https://automatic.example/users?q=1',
+            [
+                'User-Agent' => 'AutomaticAgent/1.0',
+            ],
+            null,
+            '1.1',
+            ['REMOTE_ADDR' => '127.0.0.1']
+        ))->withCookieParams(['theme' => 'dark']);
+
+        $fetcher = $this->createMock(RequestFetcherInterface::class);
+        $fetcher->method('fetchRequest')->willReturn($request);
+
+        $client = new Client(new Options([
+            'integrations' => [new RequestIntegration($fetcher)],
+        ]), StubTransport::getInstance());
+
+        SentrySdk::getIsolationScope()->setUser(['ip_address' => '10.0.0.1']);
+
+        $segment = new StreamedSpan('POST /users', TraceId::generate(), [
+            'http.request.method' => 'PUT',
+            'url.full' => 'https://manual.example/users',
+            'client.address' => '10.0.0.2',
+            'http.request.header.host' => 'manual.example',
+        ]);
+        $segment->end();
+        $this->aggregator->add($segment, $client);
+
+        $attributes = StubTransport::$events[0]->getStreamedSpans()[0]->getAttributes()->toSimpleArray();
+
+        $this->assertSame('PUT', $attributes['http.request.method']);
+        $this->assertSame('https://manual.example/users', $attributes['url.full']);
+        $this->assertSame('10.0.0.1', $attributes['user.ip_address']);
+        $this->assertSame('10.0.0.2', $attributes['client.address']);
+        $this->assertSame('manual.example', $attributes['http.request.header.host']);
+        $this->assertSame('q=1', $attributes['url.query']);
+        $this->assertSame('AutomaticAgent/1.0', $attributes['user_agent.original']);
+        $this->assertSame(['theme=dark'], $attributes['http.request.header.cookie']);
     }
 
     public function testAddKeepsExplicitAttributesAndOmitsEmptyOnes(): void
