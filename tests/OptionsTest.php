@@ -1555,6 +1555,86 @@ final class OptionsTest extends TestCase
     }
 
     /**
+     * @dataProvider incompatibleOptionsDataProvider
+     *
+     * @param array<string, mixed> $options
+     * @param string[]             $expectedMessages
+     */
+    public function testWarnsAboutOptionsWithoutEffectInTraceLifecycle(array $options, array $expectedMessages): void
+    {
+        ClientBuilder::create($options + [
+            'default_integrations' => false,
+            'logger' => StubLogger::getInstance(),
+        ])->getClient();
+
+        $this->assertSame($expectedMessages, array_column(StubLogger::$logs, 'message'));
+    }
+
+    public static function incompatibleOptionsDataProvider(): \Generator
+    {
+        $callback = static function () {
+            return null;
+        };
+        $transactionOptions = [
+            'ignore_transactions' => ['GET /health'],
+            'before_send_transaction' => $callback,
+            'trace_ignore_status_codes' => [404],
+            'profiles_sample_rate' => 0.0,
+            'profiles_sampler' => $callback,
+            'profiler_factory' => $callback,
+        ];
+        $streamOptions = [
+            'ignore_spans' => ['GET /health'],
+            'before_send_span' => $callback,
+            'span_flush_threshold' => 500,
+        ];
+
+        yield 'transaction options in stream mode' => [
+            ['trace_lifecycle' => 'stream'] + $transactionOptions,
+            [
+                'The "ignore_transactions" option has no effect when "trace_lifecycle" is set to "stream". Use "ignore_spans" instead.',
+                'The "before_send_transaction" option has no effect when "trace_lifecycle" is set to "stream". Use "before_send_span" instead.',
+                'The "trace_ignore_status_codes" option has no effect when "trace_lifecycle" is set to "stream". There is no replacement.',
+                'The "profiles_sample_rate" option has no effect when "trace_lifecycle" is set to "stream". Use continuous profiling with "profile_session_sample_rate" instead.',
+                'The "profiles_sampler" option has no effect when "trace_lifecycle" is set to "stream". Use continuous profiling with "profile_session_sample_rate" instead.',
+                'The "profiler_factory" option has no effect when "trace_lifecycle" is set to "stream". Use continuous profiling with "profile_session_sample_rate" instead.',
+            ],
+        ];
+
+        yield 'stream options in static mode' => [
+            ['trace_lifecycle' => 'static'] + $streamOptions,
+            [
+                'The "ignore_spans" option has no effect when "trace_lifecycle" is set to "static". Set "trace_lifecycle" to "stream" or use "ignore_transactions" instead.',
+                'The "before_send_span" option has no effect when "trace_lifecycle" is set to "static". Set "trace_lifecycle" to "stream" or use "before_send_transaction" instead.',
+                'The "span_flush_threshold" option has no effect when "trace_lifecycle" is set to "static". Set "trace_lifecycle" to "stream" to use it.',
+            ],
+        ];
+
+        yield 'transaction options in static mode' => [['trace_lifecycle' => 'static'] + $transactionOptions, []];
+        yield 'stream options in stream mode' => [['trace_lifecycle' => 'stream'] + $streamOptions, []];
+        yield 'defaults in static mode' => [['trace_lifecycle' => 'static'], []];
+        yield 'empty lists in stream mode' => [
+            ['trace_lifecycle' => 'stream', 'ignore_transactions' => [], 'trace_ignore_status_codes' => []],
+            [],
+        ];
+    }
+
+    public function testWarnsAboutOptionsWithoutEffectAfterSettersWereCalled(): void
+    {
+        $options = new Options(['default_integrations' => false]);
+        $options->setIgnoreSpans(['GET /health']);
+        $options->setIgnoreTransactions(['GET /health']);
+        $options->setTraceLifecycle('stream');
+        $options->setLogger(StubLogger::getInstance());
+
+        (new ClientBuilder($options))->getClient();
+
+        $this->assertSame([
+            'The "ignore_transactions" option has no effect when "trace_lifecycle" is set to "stream". Use "ignore_spans" instead.',
+        ], array_column(StubLogger::$logs, 'message'));
+    }
+
+    /**
      * @return array<string, mixed>
      */
     private static function getResolvedOptions(Options $options): array

@@ -96,6 +96,8 @@ class Client implements ClientInterface
         $this->stacktraceBuilder = new StacktraceBuilder($options, $representationSerializer ?? new RepresentationSerializer($this->options));
 
         $this->integrations = IntegrationRegistry::getInstance()->setupIntegrations($options, $this->getLogger());
+
+        $this->options->warnAboutIncompatibleOptions();
     }
 
     /**

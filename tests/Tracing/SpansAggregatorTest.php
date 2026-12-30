@@ -619,6 +619,7 @@ final class SpansAggregatorTest extends TestCase
     public function testBeforeSendSpanInvalidReturnKeepsOriginalSpanAndLogsWarning($returnValue): void
     {
         $client = new Client(new Options([
+            'trace_lifecycle' => 'stream',
             'logger' => StubLogger::getInstance(),
             'send_client_reports' => true,
             'before_send_span' => static function (StreamedSpan $span) use ($returnValue) {
@@ -655,6 +656,7 @@ final class SpansAggregatorTest extends TestCase
     public function testBeforeSendSpanExceptionKeepsOriginalSpanAndLogsError(): void
     {
         $client = new Client(new Options([
+            'trace_lifecycle' => 'stream',
             'logger' => StubLogger::getInstance(),
             'send_client_reports' => true,
             'before_send_span' => static function (StreamedSpan $span): StreamedSpan {

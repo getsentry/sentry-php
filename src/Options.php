@@ -24,6 +24,25 @@ use Sentry\Transport\TransportInterface;
 final class Options
 {
     /**
+     * Options that have no effect in each `trace_lifecycle` mode and a hint on what to do instead.
+     */
+    private const INCOMPATIBLE_OPTIONS = [
+        'stream' => [
+            'ignore_transactions' => 'Use "ignore_spans" instead.',
+            'before_send_transaction' => 'Use "before_send_span" instead.',
+            'trace_ignore_status_codes' => 'There is no replacement.',
+            'profiles_sample_rate' => 'Use continuous profiling with "profile_session_sample_rate" instead.',
+            'profiles_sampler' => 'Use continuous profiling with "profile_session_sample_rate" instead.',
+            'profiler_factory' => 'Use continuous profiling with "profile_session_sample_rate" instead.',
+        ],
+        'static' => [
+            'ignore_spans' => 'Set "trace_lifecycle" to "stream" or use "ignore_transactions" instead.',
+            'before_send_span' => 'Set "trace_lifecycle" to "stream" or use "before_send_transaction" instead.',
+            'span_flush_threshold' => 'Set "trace_lifecycle" to "stream" to use it.',
+        ],
+    ];
+
+    /**
      * The default maximum number of breadcrumbs that will be sent with an
      * event.
      */
@@ -1826,5 +1845,25 @@ final class Options
         }
 
         return $this;
+    }
+
+    /**
+     * Logs a warning for each option that has no effect in the selected `trace_lifecycle` mode.
+     *
+     * @internal
+     */
+    public function warnAboutIncompatibleOptions(): void
+    {
+        $traceLifecycle = $this->getTraceLifecycle();
+        $defaults = $this->resolver->resolve();
+
+        foreach (self::INCOMPATIBLE_OPTIONS[$traceLifecycle] as $option => $hint) {
+            // An empty list turns the option off, so there is nothing to warn about
+            if ($this->options[$option] === $defaults[$option] || $this->options[$option] === []) {
+                continue;
+            }
+
+            $this->getLoggerOrNullLogger()->warning(\sprintf('The "%s" option has no effect when "trace_lifecycle" is set to "%s". %s', $option, $traceLifecycle, $hint));
+        }
     }
 }
