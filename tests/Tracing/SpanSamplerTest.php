@@ -10,6 +10,7 @@ use Sentry\Client;
 use Sentry\ClientInterface;
 use Sentry\EventType;
 use Sentry\Options;
+use Sentry\Profiling\Profiles;
 use Sentry\SentrySdk;
 use Sentry\State\IsolationScope;
 use Sentry\Tests\ClientReport\ClientReportAssertions;
@@ -1417,5 +1418,98 @@ final class SpanSamplerTest extends TestCase
         StubTransport::$events = [];
 
         $this->assertSame(0, gc_collect_cycles());
+    }
+
+    public function testStartSpanWarnsWhenProfileLifecycleIsTraceAndTracingIsDisabled(): void
+    {
+        SentrySdk::init(new Client(new Options([
+            'trace_lifecycle' => 'stream',
+            'profile_lifecycle' => 'trace',
+            'profile_session_sample_rate' => 1.0,
+            'logger' => StubLogger::getInstance(),
+        ]), StubTransport::getInstance()));
+        StubLogger::$logs = [];
+
+        $span = SpanSampler::startSpan('GET /users');
+
+        $this->assertInstanceOf(NoOpStreamedSpan::class, $span);
+        $this->assertFalse(Profiles::getInstance()->continuousProfiler()->isRunning());
+        $this->assertSame([
+            [
+                'level' => 'warning',
+                'message' => 'Span "GET /users" was started but tracing is not enabled.',
+                'context' => [],
+            ],
+            [
+                'level' => 'warning',
+                'message' => 'The "profile_lifecycle" option is set to "trace" but tracing is not enabled, so no profiles will be collected.',
+                'context' => [],
+            ],
+        ], StubLogger::$logs);
+    }
+
+    /**
+     * @requires extension excimer
+     */
+    public function testStartSpanDoesNotStartContinuousProfilerWhenUnsampledOrIgnored(): void
+    {
+        SentrySdk::init(new Client(new Options([
+            'trace_lifecycle' => 'stream',
+            'traces_sample_rate' => 0.0,
+            'profile_lifecycle' => 'trace',
+            'profile_session_sample_rate' => 1.0,
+        ]), StubTransport::getInstance()));
+
+        $profiler = Profiles::getInstance()->continuousProfiler();
+
+        $unsampled = SpanSampler::startSpan('GET /users');
+        $this->assertInstanceOf(NoOpStreamedSpan::class, $unsampled);
+        $this->assertFalse($profiler->isRunning());
+        $unsampled->end();
+
+        SentrySdk::init(new Client(new Options([
+            'trace_lifecycle' => 'stream',
+            'traces_sample_rate' => 1.0,
+            'ignore_spans' => ['GET /health'],
+            'profile_lifecycle' => 'trace',
+            'profile_session_sample_rate' => 1.0,
+        ]), StubTransport::getInstance()));
+
+        $ignored = SpanSampler::startSpan('GET /health');
+        $this->assertInstanceOf(NoOpStreamedSpan::class, $ignored);
+        $this->assertFalse($profiler->isRunning());
+        $ignored->end();
+    }
+
+    /**
+     * @requires extension excimer
+     */
+    public function testStartSpanOmitsProfilingAttributesWhenProfileSessionIsNotSampled(): void
+    {
+        SentrySdk::init(new Client(new Options([
+            'trace_lifecycle' => 'stream',
+            'traces_sample_rate' => 1.0,
+            'profile_lifecycle' => 'trace',
+            'profile_session_sample_rate' => 0.0,
+        ]), StubTransport::getInstance()));
+
+        $profiler = Profiles::getInstance()->continuousProfiler();
+
+        $segment = SpanSampler::startSpan('GET /users');
+        $child = SpanSampler::startSpan('SELECT 1');
+
+        $this->assertFalse($profiler->isRunning());
+
+        $child->end();
+        $segment->end();
+
+        $this->assertCount(1, StubTransport::$events);
+
+        foreach (StubTransport::$events[0]->getStreamedSpans() as $span) {
+            $attributes = $span->getAttributes()->toSimpleArray();
+            $this->assertArrayNotHasKey('sentry.profiler_id', $attributes);
+            $this->assertArrayNotHasKey('thread.id', $attributes);
+            $this->assertArrayNotHasKey('thread.name', $attributes);
+        }
     }
 }

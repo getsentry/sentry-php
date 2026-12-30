@@ -31,6 +31,7 @@ use Sentry\Transport\ResultStatus;
 
 use function Sentry\addBreadcrumb;
 use function Sentry\captureEvent;
+use function Sentry\startSpan;
 use function Sentry\startTransaction;
 
 final class SentrySdkTest extends TestCase
@@ -741,6 +742,62 @@ final class SentrySdkTest extends TestCase
         $this->assertTrue($profiler->isRunning());
 
         $transaction->finish();
+
+        $this->assertFalse($profiler->isRunning());
+    }
+
+    /**
+     * @requires extension excimer
+     */
+    public function testEndContextStopsProfilerForUnfinishedStreamedServiceSpans(): void
+    {
+        StubTransport::$events = [];
+
+        SentrySdk::init(new Client(new Options([
+            'trace_lifecycle' => 'stream',
+            'traces_sample_rate' => 1.0,
+            'profile_lifecycle' => 'trace',
+            'profile_session_sample_rate' => 1.0,
+        ]), StubTransport::getInstance()));
+
+        $profiler = Profiles::getInstance()->continuousProfiler();
+
+        SentrySdk::startContext();
+        startSpan('GET /users');
+
+        $this->assertTrue($profiler->isRunning());
+
+        self::busyWait(0.05);
+
+        SentrySdk::endContext();
+
+        $this->assertFalse($profiler->isRunning());
+        $this->assertCount(1, StubTransport::$events);
+        $this->assertNotNull(StubTransport::$events[0]->getProfileChunk());
+    }
+
+    /**
+     * @requires extension excimer
+     */
+    public function testEndContextKeepsProfilerRunningForStreamedServiceSpansOfOtherContexts(): void
+    {
+        SentrySdk::init(new Client(new Options([
+            'trace_lifecycle' => 'stream',
+            'traces_sample_rate' => 1.0,
+            'profile_lifecycle' => 'trace',
+            'profile_session_sample_rate' => 1.0,
+        ]), StubTransport::getInstance()));
+
+        $profiler = Profiles::getInstance()->continuousProfiler();
+        $outerSpan = startSpan('outer');
+
+        SentrySdk::startContext();
+        startSpan('inner');
+        SentrySdk::endContext();
+
+        $this->assertTrue($profiler->isRunning());
+
+        $outerSpan->end();
 
         $this->assertFalse($profiler->isRunning());
     }

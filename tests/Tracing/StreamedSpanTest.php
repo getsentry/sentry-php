@@ -7,13 +7,16 @@ namespace Sentry\Tests\Tracing;
 use PHPUnit\Framework\TestCase;
 use Sentry\Client;
 use Sentry\Options;
+use Sentry\Profiling\Profiles;
 use Sentry\SentrySdk;
 use Sentry\State\IsolationScope;
 use Sentry\Tests\StubTransport;
 use Sentry\Tests\TestUtil\ClockMock;
+use Sentry\Tracing\NoOpStreamedSpan;
 use Sentry\Tracing\PropagationContext;
 use Sentry\Tracing\Span;
 use Sentry\Tracing\SpanId;
+use Sentry\Tracing\SpanSampler;
 use Sentry\Tracing\StreamedSpan;
 use Sentry\Tracing\StreamedSpanStatus;
 use Sentry\Tracing\TraceId;
@@ -277,5 +280,108 @@ final class StreamedSpanTest extends TestCase
             'trace_id' => '566e3688a61d4bc888951642d6f14a19',
             'span_id' => (string) $minimal->getSpanId(),
         ], $minimal->getTraceContext(PropagationContext::fromDefaults()));
+    }
+
+    /**
+     * @requires extension excimer
+     */
+    public function testContinuousProfilerAttributesAreAttachedWhenProfilerIsRunning(): void
+    {
+        SentrySdk::init(new Client(new Options([
+            'profile_session_sample_rate' => 1.0,
+        ]), StubTransport::getInstance()));
+
+        $profiler = Profiles::getInstance()->continuousProfiler();
+        $profiler->start();
+
+        $profilerId = $profiler->getProfilerId();
+        $this->assertNotNull($profilerId);
+
+        $segment = new StreamedSpan('GET /users', TraceId::generate());
+        $child = new StreamedSpan('SELECT 1', $segment->getTraceId(), [], $segment->getSpanId(), $segment);
+        $explicit = new StreamedSpan('custom', $segment->getTraceId(), [
+            'thread.id' => '42',
+            'thread.name' => 'worker',
+            'sentry.profiler_id' => 'custom-profiler',
+        ]);
+        $noOp = new NoOpStreamedSpan();
+
+        $profiler->stop();
+
+        $unprofiled = new StreamedSpan('after', $segment->getTraceId(), [], $segment->getSpanId(), $segment);
+
+        $expected = [
+            'sentry.origin' => 'manual',
+            'sentry.trace_lifecycle' => 'stream',
+            'thread.id' => '0',
+            'thread.name' => 'main',
+            'sentry.profiler_id' => $profilerId,
+        ];
+
+        $this->assertSame($expected, $segment->getAttributes()->toSimpleArray());
+        $this->assertSame($expected, $child->getAttributes()->toSimpleArray());
+        $this->assertSame([
+            'sentry.origin' => 'manual',
+            'sentry.trace_lifecycle' => 'stream',
+            'thread.id' => '42',
+            'thread.name' => 'worker',
+            'sentry.profiler_id' => 'custom-profiler',
+        ], $explicit->getAttributes()->toSimpleArray());
+        $this->assertSame([], $noOp->getAttributes()->toSimpleArray());
+        $this->assertSame([
+            'sentry.origin' => 'manual',
+            'sentry.trace_lifecycle' => 'stream',
+        ], $unprofiled->getAttributes()->toSimpleArray());
+    }
+
+    /**
+     * @requires extension excimer
+     */
+    public function testCloningRunningSegmentDoesNotStopContinuousProfiler(): void
+    {
+        SentrySdk::init(new Client(new Options([
+            'trace_lifecycle' => 'stream',
+            'traces_sample_rate' => 1.0,
+            'profile_lifecycle' => 'trace',
+            'profile_session_sample_rate' => 1.0,
+        ]), StubTransport::getInstance()));
+
+        $profiler = Profiles::getInstance()->continuousProfiler();
+        $segment = SpanSampler::startSpan('GET /users');
+
+        $this->assertTrue($profiler->isRunning());
+
+        $clone = clone $segment;
+        $clone->end();
+
+        $this->assertTrue($profiler->isRunning());
+
+        $segment->end();
+
+        $this->assertFalse($profiler->isRunning());
+    }
+
+    /**
+     * @requires extension excimer
+     */
+    public function testEndReleasesContinuousProfilerRootEvenWithNoOpClient(): void
+    {
+        SentrySdk::init(new Client(new Options([
+            'trace_lifecycle' => 'stream',
+            'traces_sample_rate' => 1.0,
+            'profile_lifecycle' => 'trace',
+            'profile_session_sample_rate' => 1.0,
+        ]), StubTransport::getInstance()));
+
+        $profiler = Profiles::getInstance()->continuousProfiler();
+        $segment = SpanSampler::startSpan('GET /users');
+
+        $this->assertTrue($profiler->isRunning());
+
+        SentrySdk::init();
+
+        $segment->end();
+
+        $this->assertFalse($profiler->isRunning());
     }
 }

@@ -83,6 +83,10 @@ final class NoOpStreamedSpan extends StreamedSpan
         return $this;
     }
 
+    public function linkToProfiler(): void
+    {
+    }
+
     /**
      * Returns the client report discard reason for this no-op span's segment.
      *

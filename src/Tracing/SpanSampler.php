@@ -8,6 +8,7 @@ use Sentry\ClientReport\ClientReportAggregator;
 use Sentry\ClientReport\Reason;
 use Sentry\NoOpClient;
 use Sentry\Options;
+use Sentry\Profiling\Profiles;
 use Sentry\SentrySdk;
 use Sentry\State\IsolationScope;
 use Sentry\Transport\DataCategory;
@@ -58,6 +59,10 @@ final class SpanSampler
 
         if (!$options->isTracingEnabled()) {
             $logger->warning(\sprintf('Span "%s" was started but tracing is not enabled.', $name));
+
+            if ($options->getProfileLifecycle() === 'trace') {
+                $logger->warning('The "profile_lifecycle" option is set to "trace" but tracing is not enabled, so no profiles will be collected.');
+            }
 
             return new NoOpStreamedSpan();
         }
@@ -132,7 +137,7 @@ final class SpanSampler
                 ->setSamplingMetadata($sampleRate, $sampleRand, $dynamicSamplingContext);
         }
 
-        return (new StreamedSpan(
+        $span = (new StreamedSpan(
             $name,
             $propagationContext->getTraceId(),
             $attributes,
@@ -142,6 +147,15 @@ final class SpanSampler
             $scope,
             $active
         ))->setSamplingMetadata($sampleRate, $sampleRand, $dynamicSamplingContext);
+
+        if ($options->getProfileLifecycle() === 'trace') {
+            Profiles::getInstance()->continuousProfiler()->startForRootSpan((string) $span->getSpanId());
+
+            // The profiler may not have been running yet when the span was created
+            $span->linkToProfiler();
+        }
+
+        return $span;
     }
 
     /**
