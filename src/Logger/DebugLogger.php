@@ -17,6 +17,7 @@ abstract class DebugLogger extends AbstractLogger
     {
         $formattedMessageAndContext = implode(' ', array_filter([(string) $message, json_encode($context)]));
 
+        /** @var string $level */
         $this->write(
             \sprintf("sentry/sentry: [%s] %s\n", $level, $formattedMessageAndContext)
         );
