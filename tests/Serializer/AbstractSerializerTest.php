@@ -113,7 +113,7 @@ abstract class AbstractSerializerTest extends TestCase
         $input = new SerializerTestObject();
         $result = $this->invokeSerialization($serializer, $input);
 
-        $this->assertSame('Object Sentry\Tests\Serializer\SerializerTestObject', $result);
+        $this->assertSame('Object ' . SerializerTestObject::class, $result);
     }
 
     /**
@@ -125,7 +125,7 @@ abstract class AbstractSerializerTest extends TestCase
         $input = SerializerTestEnum::CASE_NAME;
         $result = $this->invokeSerialization($serializer, $input);
 
-        $this->assertSame('Enum Sentry\Tests\Serializer\SerializerTestEnum::CASE_NAME', $result);
+        $this->assertSame('Enum ' . SerializerTestEnum::class . '::CASE_NAME', $result);
     }
 
     /**
@@ -137,7 +137,7 @@ abstract class AbstractSerializerTest extends TestCase
         $input = SerializerTestBackedEnum::CASE_NAME;
         $result = $this->invokeSerialization($serializer, $input);
 
-        $this->assertSame('Enum Sentry\Tests\Serializer\SerializerTestBackedEnum::CASE_NAME(case_value)', $result);
+        $this->assertSame('Enum ' . SerializerTestBackedEnum::class . '::CASE_NAME(case_value)', $result);
     }
 
     /**
@@ -156,7 +156,7 @@ abstract class AbstractSerializerTest extends TestCase
         $input = SerializerTestEnum::CASE_NAME;
         $result = $this->invokeSerialization($serializer, $input);
 
-        $this->assertSame('Enum Sentry\Tests\Serializer\SerializerTestEnum::CASE_NAME', $result);
+        $this->assertSame('Enum ' . SerializerTestEnum::class . '::CASE_NAME', $result);
     }
 
     /**
@@ -175,17 +175,17 @@ abstract class AbstractSerializerTest extends TestCase
         $input = SerializerTestBackedEnum::CASE_NAME;
         $result = $this->invokeSerialization($serializer, $input);
 
-        $this->assertSame('Enum Sentry\Tests\Serializer\SerializerTestBackedEnum::CASE_NAME(case_value)', $result);
+        $this->assertSame('Enum ' . SerializerTestBackedEnum::class . '::CASE_NAME(case_value)', $result);
     }
 
     public static function objectsWithIdPropertyDataProvider(): array
     {
         return [
-            ['bar', 'Object Sentry\Tests\Serializer\SerializerTestObjectWithIdProperty(#bar)'],
-            [123, 'Object Sentry\Tests\Serializer\SerializerTestObjectWithIdProperty(#123)'],
-            [[1, 2, 3], 'Object Sentry\Tests\Serializer\SerializerTestObjectWithIdProperty'],
-            [(object) ['id' => 321], 'Object Sentry\Tests\Serializer\SerializerTestObjectWithIdProperty'],
-            [null, 'Object Sentry\Tests\Serializer\SerializerTestObjectWithIdProperty'],
+            ['bar', 'Object ' . SerializerTestObjectWithIdProperty::class . '(#bar)'],
+            [123, 'Object ' . SerializerTestObjectWithIdProperty::class . '(#123)'],
+            [[1, 2, 3], 'Object ' . SerializerTestObjectWithIdProperty::class],
+            [(object) ['id' => 321], 'Object ' . SerializerTestObjectWithIdProperty::class],
+            [null, 'Object ' . SerializerTestObjectWithIdProperty::class],
         ];
     }
 
@@ -208,7 +208,7 @@ abstract class AbstractSerializerTest extends TestCase
         $input = new SerializerTestObjectWithMagicGetAndIssetMethods();
         $result = $this->invokeSerialization($serializer, $input);
 
-        $this->assertSame('Object Sentry\Tests\Serializer\SerializerTestObjectWithMagicGetAndIssetMethods', $result);
+        $this->assertSame('Object ' . SerializerTestObjectWithMagicGetAndIssetMethods::class, $result);
     }
 
     public function testObjectsWithSerializerTestObjectWithGetIdMethodAreStrings(): void
@@ -217,7 +217,7 @@ abstract class AbstractSerializerTest extends TestCase
         $input = new SerializerTestObjectWithGetIdMethod();
         $result = $this->invokeSerialization($serializer, $input);
 
-        $this->assertSame('Object Sentry\Tests\Serializer\SerializerTestObjectWithGetIdMethod(#foobar)', $result);
+        $this->assertSame('Object ' . SerializerTestObjectWithGetIdMethod::class . '(#foobar)', $result);
     }
 
     public function testObjectsWithStaticGetIdMethodAreStringsWithoutDeprecations(): void
@@ -238,7 +238,7 @@ abstract class AbstractSerializerTest extends TestCase
             restore_error_handler();
         }
 
-        $this->assertSame('Object Sentry\Tests\Serializer\SerializerTestObjectWithStaticGetIdMethod(#foobar)', $result);
+        $this->assertSame('Object ' . SerializerTestObjectWithStaticGetIdMethod::class . '(#foobar)', $result);
         $this->assertSame([], $deprecations);
     }
 
@@ -759,7 +759,7 @@ abstract class AbstractSerializerTest extends TestCase
             ],
             [
                 'callable' => [TestCase::class, 'setUpBeforeClass'],
-                'expected' => 'Callable void PHPUnit\\Framework\\TestCase::setUpBeforeClass []',
+                'expected' => 'Callable void ' . TestCase::class . '::setUpBeforeClass []',
             ],
             [
                 'callable' => [$this, 'setUpBeforeClass'],
@@ -873,7 +873,7 @@ abstract class AbstractSerializerTest extends TestCase
     public function testSerializationOfInvokable(): void
     {
         $serializer = $this->createSerializer();
-        $this->assertSame('Callable bool Sentry\Tests\Serializer\Invokable::__invoke []', $this->invokeSerialization($serializer, new Invokable()));
+        $this->assertSame('Callable bool ' . Invokable::class . '::__invoke []', $this->invokeSerialization($serializer, new Invokable()));
     }
 
     protected function invokeSerialization(AbstractSerializer $serializer, $input)
