@@ -9,6 +9,7 @@ use Sentry\ClientReport\Reason;
 use Sentry\NoOpClient;
 use Sentry\Options;
 use Sentry\SentrySdk;
+use Sentry\State\IsolationScope;
 use Sentry\Transport\DataCategory;
 use Sentry\Util\DebugType;
 
@@ -32,13 +33,14 @@ final class SpanSampler
         array $attributes = [],
         $parentSpan = false,
         bool $active = true,
-        ?float $startTimestamp = null
+        ?float $startTimestamp = null,
+        ?IsolationScope $scope = null
     ): StreamedSpan {
         if ($parentSpan !== false && $parentSpan !== null && !$parentSpan instanceof StreamedSpan) {
             throw new \TypeError(\sprintf('The $parentSpan argument must be false, null, or an instance of the "%s" class. Got: "%s".', StreamedSpan::class, DebugType::getDebugType($parentSpan)));
         }
 
-        $scope = SentrySdk::getIsolationScope();
+        $scope = $scope ?? SentrySdk::getIsolationScope();
         $client = SentrySdk::getClient($scope);
 
         if ($client instanceof NoOpClient) {

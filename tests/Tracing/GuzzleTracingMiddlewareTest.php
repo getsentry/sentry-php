@@ -15,6 +15,7 @@ use GuzzleHttp\Psr7\Response;
 use GuzzleHttp\Psr7\Uri;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\StreamInterface;
+use Sentry\Client;
 use Sentry\ClientInterface;
 use Sentry\Event;
 use Sentry\EventType;
@@ -24,15 +25,22 @@ use Sentry\SentrySdk;
 use Sentry\State\GlobalScope;
 use Sentry\State\IsolationScope;
 use Sentry\State\Scope;
+use Sentry\Tests\ClientReport\ClientReportAssertions;
+use Sentry\Tests\StubTransport;
 use Sentry\Tracing\GuzzleTracingMiddleware;
 use Sentry\Tracing\Span;
+use Sentry\Tracing\SpanSampler;
 use Sentry\Tracing\SpanStatus;
+use Sentry\Tracing\StreamedSpan;
+use Sentry\Tracing\StreamedSpanStatus;
 use Sentry\Tracing\Transaction;
 use Sentry\Tracing\TransactionContext;
 use Sentry\Tracing\TransactionSampler;
 
 final class GuzzleTracingMiddlewareTest extends TestCase
 {
+    use ClientReportAssertions;
+
     public function testTraceCreatesBreadcrumbIfSpanIsNotSet(): void
     {
         $client = $this->createMock(ClientInterface::class);
@@ -1089,5 +1097,541 @@ final class GuzzleTracingMiddlewareTest extends TestCase
                 'http.request.header.host' => 'www.example.com',
             ],
         ];
+    }
+
+    /**
+     * @dataProvider streamModeTraceDataProvider
+     *
+     * @param Response|\Throwable  $responseOrException
+     * @param array<string, mixed> $expectedAttributes
+     * @param array<string, mixed> $expectedBreadcrumbData
+     */
+    public function testStreamModeTraceCreatesChildSpanAndBreadcrumb(
+        Request $request,
+        $responseOrException,
+        StreamedSpanStatus $expectedStatus,
+        array $expectedAttributes,
+        array $expectedBreadcrumbData
+    ): void {
+        $this->initStreamMode(['trace_propagation_targets' => ['www.example.com']]);
+
+        $scope = SentrySdk::getIsolationScope();
+        $segment = SpanSampler::startSpan('GET /checkout');
+        $sentRequest = $this->sendRequest($request, $responseOrException);
+
+        $this->assertSame($segment, $scope->getStreamedSpan());
+
+        $segment->end();
+
+        $this->assertCount(1, StubTransport::$events);
+        [$guzzleSpan] = StubTransport::$events[0]->getStreamedSpans();
+
+        $partialUri = Uri::fromParts([
+            'scheme' => $request->getUri()->getScheme(),
+            'host' => $request->getUri()->getHost(),
+            'port' => $request->getUri()->getPort(),
+            'path' => $request->getUri()->getPath(),
+        ]);
+
+        $this->assertSame($request->getMethod() . ' ' . (string) $partialUri, $guzzleSpan->getName());
+        $this->assertEquals($segment->getTraceId(), $guzzleSpan->getTraceId());
+        $this->assertEquals($segment->getSpanId(), $guzzleSpan->getParentSpanId());
+        $this->assertFalse($guzzleSpan->isSegment());
+        $this->assertSame($expectedStatus, $guzzleSpan->getStatus());
+        $this->assertNotNull($guzzleSpan->getEndTimestamp());
+
+        $this->assertSame($guzzleSpan->toTraceparent(), $sentRequest->getHeaderLine('sentry-trace'));
+        $this->assertNotEmpty($sentRequest->getHeaderLine('baggage'));
+
+        $attributes = $guzzleSpan->getAttributes();
+        $simple = $attributes->toSimpleArray();
+        foreach ($expectedAttributes as $key => $value) {
+            $this->assertArrayHasKey($key, $simple);
+            $this->assertSame($value, $simple[$key]);
+
+            if (\is_array($value)) {
+                $attr = $attributes->get($key);
+                $this->assertNotNull($attr);
+                $this->assertSame('array', $attr->getType());
+            }
+        }
+
+        $event = Event::createEvent();
+        SentrySdk::getGlobalScope()->merge($scope)->applyToEvent($event);
+        $this->assertCount(1, $event->getBreadcrumbs());
+        $this->assertSame($expectedBreadcrumbData, $event->getBreadcrumbs()[0]->getMetadata());
+    }
+
+    public static function streamModeTraceDataProvider(): iterable
+    {
+        yield '200 response with query, fragment, headers, cookies and bodies' => [
+            new Request('POST', 'https://user:password@www.example.com/items?token=secret&q=1#top', [
+                'Authorization' => 'Bearer secret',
+                'X-Request-ID' => ['req-1', 'req-2'],
+                'Content-Type' => 'application/json',
+                'Cookie' => 'theme=dark; session_id=secret',
+            ], '{"name":"Alice","password":"secret"}'),
+            new Response(200, [
+                'Content-Type' => 'application/json',
+                'X-Trace' => ['a', 'b'],
+                'Set-Cookie' => ['theme=light; Path=/', 'session_id=secret; HttpOnly'],
+            ], '{"status":"ok","token":"secret"}'),
+            StreamedSpanStatus::ok(),
+            [
+                'sentry.op' => 'http.client',
+                'sentry.origin' => 'auto.http.guzzle',
+                'http.request.method' => 'POST',
+                'http.request.body.size' => 36,
+                'url.query' => 'token=[Filtered]&q=1',
+                'url.fragment' => 'top',
+                'url.full' => 'https://[Filtered]:[Filtered]@www.example.com/items?token=[Filtered]&q=1#top',
+                'http.request.header.host' => ['www.example.com'],
+                'http.request.header.authorization' => ['[Filtered]'],
+                'http.request.header.x-request-id' => ['req-1', 'req-2'],
+                'http.request.header.content-type' => ['application/json'],
+                'http.request.header.cookie' => ['theme=dark', 'session_id=[Filtered]'],
+                'http.request.body.data' => '{"name":"Alice","password":"[Filtered]"}',
+                'http.response.status_code' => 200,
+                'http.response.body.size' => 32,
+                'http.response.header.content-type' => ['application/json'],
+                'http.response.header.x-trace' => ['a', 'b'],
+                'http.response.header.set-cookie' => ['theme=light', 'session_id=[Filtered]'],
+                'http.response.body.data' => '{"status":"ok","token":"[Filtered]"}',
+            ],
+            [
+                'url' => 'https://[Filtered]:[Filtered]@www.example.com/items?token=[Filtered]&q=1#top',
+                'http.request.method' => 'POST',
+                'http.request.body.size' => 36,
+                'http.query' => 'token=[Filtered]&q=1',
+                'http.fragment' => 'top',
+                'url.full' => 'https://[Filtered]:[Filtered]@www.example.com/items?token=[Filtered]&q=1#top',
+                'http.response.body.size' => 32,
+                'http.response.status_code' => 200,
+            ],
+        ];
+
+        yield '302 response has ok status' => [
+            new Request('GET', 'https://www.example.com/redirect'),
+            new Response(302),
+            StreamedSpanStatus::ok(),
+            [
+                'sentry.op' => 'http.client',
+                'sentry.origin' => 'auto.http.guzzle',
+                'http.request.method' => 'GET',
+                'http.response.status_code' => 302,
+            ],
+            [
+                'url' => 'https://www.example.com/redirect',
+                'http.request.method' => 'GET',
+                'http.request.body.size' => 0,
+                'url.full' => 'https://www.example.com/redirect',
+                'http.response.body.size' => 0,
+                'http.response.status_code' => 302,
+            ],
+        ];
+
+        yield '404 response has error status' => [
+            new Request('GET', 'https://www.example.com/missing'),
+            new Response(404),
+            StreamedSpanStatus::error(),
+            [
+                'sentry.op' => 'http.client',
+                'sentry.origin' => 'auto.http.guzzle',
+                'http.request.method' => 'GET',
+                'http.response.status_code' => 404,
+            ],
+            [
+                'url' => 'https://www.example.com/missing',
+                'http.request.method' => 'GET',
+                'http.request.body.size' => 0,
+                'url.full' => 'https://www.example.com/missing',
+                'http.response.body.size' => 0,
+                'http.response.status_code' => 404,
+            ],
+        ];
+
+        $request503 = new Request('POST', 'https://www.example.com/fail', ['Content-Type' => 'application/json'], '{"name":"Alice"}');
+        $response503 = new Response(503, ['Content-Type' => 'application/json'], '{"error":"unavailable","token":"secret"}');
+
+        yield 'rejected RequestException with 503 response captures response attributes and error status' => [
+            $request503,
+            RequestException::create($request503, $response503),
+            StreamedSpanStatus::error(),
+            [
+                'sentry.op' => 'http.client',
+                'sentry.origin' => 'auto.http.guzzle',
+                'http.request.method' => 'POST',
+                'http.response.status_code' => 503,
+                'http.response.body.data' => '{"error":"unavailable","token":"[Filtered]"}',
+            ],
+            [
+                'url' => 'https://www.example.com/fail',
+                'http.request.method' => 'POST',
+                'http.request.body.size' => 16,
+                'url.full' => 'https://www.example.com/fail',
+                'http.response.body.size' => 40,
+                'http.response.status_code' => 503,
+            ],
+        ];
+
+        yield 'network exception without response has error status' => [
+            new Request('GET', 'https://www.example.com/timeout'),
+            new \RuntimeException('Connection timed out'),
+            StreamedSpanStatus::error(),
+            [
+                'sentry.op' => 'http.client',
+                'sentry.origin' => 'auto.http.guzzle',
+                'http.request.method' => 'GET',
+                'url.full' => 'https://www.example.com/timeout',
+            ],
+            [
+                'url' => 'https://www.example.com/timeout',
+                'http.request.method' => 'GET',
+                'http.request.body.size' => 0,
+                'url.full' => 'https://www.example.com/timeout',
+            ],
+        ];
+    }
+
+    public function testStreamModeDoesNothingWhenNoSpanIsActive(): void
+    {
+        $client = $this->initStreamMode(['send_client_reports' => true]);
+        $scope = SentrySdk::getIsolationScope();
+
+        // A leftover legacy span on the scope must be ignored in stream mode
+        $scope->setSpan(new Span());
+
+        $sentRequest = $this->sendRequest(
+            new Request('POST', 'https://www.example.com', ['Content-Type' => 'application/json'], $this->createUnreadBody()),
+            new Response(200, ['Content-Type' => 'application/json'], $this->createUnreadBody())
+        );
+        SentrySdk::flush();
+
+        $this->assertSame([], StubTransport::$events);
+        $this->assertClientReports([], $client);
+        $this->assertNull($scope->getStreamedSpan());
+        $this->assertNotEmpty($sentRequest->getHeaderLine('sentry-trace'));
+        $this->assertNotEmpty($sentRequest->getHeaderLine('baggage'));
+
+        $event = Event::createEvent();
+        SentrySdk::getGlobalScope()->merge($scope)->applyToEvent($event);
+        $this->assertCount(1, $event->getBreadcrumbs());
+    }
+
+    public function testStreamModeWithUnsampledParentRecordsClientReportAndDoesNotReadBodies(): void
+    {
+        $client = $this->initStreamMode(['traces_sample_rate' => 0.0, 'send_client_reports' => true]);
+        $segment = SpanSampler::startSpan('GET /unsampled');
+
+        $sentRequest = $this->sendRequest(
+            new Request('POST', 'https://www.example.com', ['Content-Type' => 'application/json'], $this->createUnreadBody()),
+            new Response(200, ['Content-Type' => 'application/json'], $this->createUnreadBody())
+        );
+
+        $this->assertSame($segment, SentrySdk::getIsolationScope()->getStreamedSpan());
+        $segment->end();
+
+        $this->assertSame([], StubTransport::$events);
+        $this->assertClientReports(['span' => ['sample_rate' => 2]], $client);
+        $this->assertStringEndsWith('-0', $sentRequest->getHeaderLine('sentry-trace'));
+    }
+
+    public function testStreamModeRespectsIgnoreSpansAndDoesNotReadBodies(): void
+    {
+        $client = $this->initStreamMode([
+            'send_client_reports' => true,
+            'ignore_spans' => [
+                ['attributes' => ['sentry.op' => 'http.client', 'url.full' => '/\/health$/']],
+            ],
+        ]);
+        $segment = SpanSampler::startSpan('GET /status');
+
+        $sentRequest = $this->sendRequest(
+            new Request('POST', 'https://www.example.com/health', ['Content-Type' => 'application/json'], $this->createUnreadBody()),
+            new Response(200, ['Content-Type' => 'application/json'], $this->createUnreadBody())
+        );
+
+        $this->assertSame($segment, SentrySdk::getIsolationScope()->getStreamedSpan());
+        $this->assertSame($segment->toTraceparent(), $sentRequest->getHeaderLine('sentry-trace'));
+
+        $segment->end();
+
+        $spans = StubTransport::$events[0]->getStreamedSpans();
+        $this->assertCount(1, $spans);
+        $this->assertSame('GET /status', $spans[0]->getName());
+        $this->assertClientReports(['span' => ['ignored' => 1]], $client);
+    }
+
+    public function testStreamModeConcurrentPromisesAndRejections(): void
+    {
+        $this->initStreamMode();
+        $scope = SentrySdk::getIsolationScope();
+
+        $segment = SpanSampler::startSpan('GET /dashboard');
+
+        $sentRequests = [];
+        $pendingPromises = [];
+        $function = (GuzzleTracingMiddleware::trace())(static function (Request $request) use ($scope, &$sentRequests, &$pendingPromises): PromiseInterface {
+            $sentRequests[] = [$request, $scope->getStreamedSpan()];
+
+            return $pendingPromises[] = new Promise();
+        });
+
+        $promise1 = $function(new Request('GET', 'https://www.example.com/1'), []);
+        $this->assertSame($segment, $scope->getStreamedSpan());
+
+        $promise2 = $function(new Request('GET', 'https://www.example.com/2'), []);
+        $this->assertSame($segment, $scope->getStreamedSpan());
+
+        $pendingPromises[0]->resolve(new Response(200));
+        $pendingPromises[1]->reject('Connection refused');
+
+        $promise1->wait();
+
+        try {
+            $promise2->wait();
+            $this->fail('The second promise must stay rejected.');
+        } catch (RejectionException $exception) {
+            $this->assertSame('Connection refused', $exception->getReason());
+        }
+
+        $segment->end();
+
+        $this->assertCount(1, StubTransport::$events);
+        $spans = StubTransport::$events[0]->getStreamedSpans();
+        $this->assertCount(3, $spans);
+
+        [$span1, $span2, $sentSegment] = $spans;
+        $this->assertSame('GET /dashboard', $sentSegment->getName());
+
+        $this->assertSame('GET https://www.example.com/1', $span1->getName());
+        $this->assertEquals($segment->getSpanId(), $span1->getParentSpanId());
+        $this->assertSame(StreamedSpanStatus::ok(), $span1->getStatus());
+        $this->assertSame($sentRequests[0][1]->getSpanId(), $span1->getSpanId());
+        $this->assertSame($span1->toTraceparent(), $sentRequests[0][0]->getHeaderLine('sentry-trace'));
+
+        $this->assertSame('GET https://www.example.com/2', $span2->getName());
+        $this->assertEquals($segment->getSpanId(), $span2->getParentSpanId());
+        $this->assertSame(StreamedSpanStatus::error(), $span2->getStatus());
+        $this->assertSame($sentRequests[1][1]->getSpanId(), $span2->getSpanId());
+        $this->assertSame($span2->toTraceparent(), $sentRequests[1][0]->getHeaderLine('sentry-trace'));
+
+        $this->assertNull($scope->getStreamedSpan());
+    }
+
+    public function testStreamModeSynchronousHandlerExceptionEndsSpanWithErrorAndRestoresActiveSpan(): void
+    {
+        $this->initStreamMode();
+        $scope = SentrySdk::getIsolationScope();
+
+        $segment = SpanSampler::startSpan('GET /users');
+        $exception = new \RuntimeException('Handler error');
+
+        $function = (GuzzleTracingMiddleware::trace())(static function () use ($exception): PromiseInterface {
+            throw $exception;
+        });
+
+        try {
+            $function(new Request('GET', 'https://www.example.com'), []);
+            $this->fail('The handler exception must be rethrown.');
+        } catch (\RuntimeException $caught) {
+            $this->assertSame($exception, $caught);
+        }
+
+        $this->assertSame($segment, $scope->getStreamedSpan());
+
+        $segment->end();
+
+        $this->assertCount(1, StubTransport::$events);
+        [$guzzleSpan] = StubTransport::$events[0]->getStreamedSpans();
+        $this->assertSame('GET https://www.example.com', $guzzleSpan->getName());
+        $this->assertSame(StreamedSpanStatus::error(), $guzzleSpan->getStatus());
+        $this->assertNotNull($guzzleSpan->getEndTimestamp());
+    }
+
+    public function testStreamModeCapturesEndTimestampBeforeResponseEnrichment(): void
+    {
+        $this->initStreamMode();
+
+        $segment = SpanSampler::startSpan('GET /users');
+        $afterBodyRead = null;
+
+        $responseStream = $this->createMock(StreamInterface::class);
+        $responseStream->method('getSize')->willReturn(15);
+        $responseStream->method('isReadable')->willReturn(true);
+        $responseStream->method('isSeekable')->willReturn(true);
+        $responseStream->method('tell')->willReturn(0);
+        $read = false;
+        $responseStream->method('eof')->willReturnCallback(static function () use (&$read): bool {
+            return $read;
+        });
+        $responseStream->method('read')->willReturnCallback(static function () use (&$read, &$afterBodyRead): string {
+            $read = true;
+            usleep(20000);
+            $afterBodyRead = microtime(true);
+
+            return '{"status":"ok"}';
+        });
+
+        $response = new Response(200, ['Content-Type' => 'application/json'], $responseStream);
+
+        $this->sendRequest(new Request('GET', 'https://www.example.com'), $response);
+        $segment->end();
+
+        $this->assertIsFloat($afterBodyRead);
+        [$guzzleSpan] = StubTransport::$events[0]->getStreamedSpans();
+        $this->assertSame('{"status":"ok"}', $guzzleSpan->getAttributes()->toSimpleArray()['http.response.body.data']);
+        $this->assertNotNull($guzzleSpan->getEndTimestamp());
+        $this->assertLessThan($afterBodyRead - 0.01, $guzzleSpan->getEndTimestamp());
+    }
+
+    public function testStreamModePreservesExplicitAttributesAndOmitsNullBodySizes(): void
+    {
+        $this->initStreamMode();
+        $scope = SentrySdk::getIsolationScope();
+
+        $segment = SpanSampler::startSpan('GET /users');
+
+        $unknownSizeStream = $this->createMock(StreamInterface::class);
+        $unknownSizeStream->method('getSize')->willReturn(null);
+        $unknownSizeStream->method('isReadable')->willReturn(false);
+
+        $function = (GuzzleTracingMiddleware::trace())(function () use ($scope, $unknownSizeStream): PromiseInterface {
+            $span = $scope->getStreamedSpan();
+            $this->assertInstanceOf(StreamedSpan::class, $span);
+            $span->setAttributes([
+                'url.query' => 'explicit',
+                'http.response.header.authorization' => ['Bearer explicit'],
+            ]);
+
+            return new FulfilledPromise(new Response(200, [
+                'Content-Type' => 'application/json',
+                'Authorization' => 'Bearer automatic',
+            ], $unknownSizeStream));
+        });
+
+        $function(new Request('GET', 'https://www.example.com/?token=secret', [], $unknownSizeStream), [])->wait();
+        $segment->end();
+
+        [$guzzleSpan] = StubTransport::$events[0]->getStreamedSpans();
+        $attributes = $guzzleSpan->getAttributes()->toSimpleArray();
+
+        $this->assertArrayNotHasKey('http.request.body.size', $attributes);
+        $this->assertArrayNotHasKey('http.response.body.size', $attributes);
+        $this->assertSame('explicit', $attributes['url.query']);
+        $this->assertSame(['Bearer explicit'], $attributes['http.response.header.authorization']);
+        $this->assertSame(['application/json'], $attributes['http.response.header.content-type']);
+    }
+
+    public function testStreamModeUsesProvidedIsolationScope(): void
+    {
+        $this->initStreamMode();
+        $currentSpan = SpanSampler::startSpan('current-scope-segment');
+
+        $providedEvents = [];
+        $providedClient = $this->createMock(ClientInterface::class);
+        $providedClient->method('getOptions')->willReturn(new Options([
+            'dsn' => 'http://public@o1.example.com/1',
+            'trace_lifecycle' => 'stream',
+            'traces_sample_rate' => 1.0,
+        ]));
+        $providedClient->expects($this->once())
+            ->method('captureEvent')
+            ->willReturnCallback(static function (Event $event) use (&$providedEvents) {
+                $providedEvents[] = $event;
+
+                return null;
+            });
+
+        $providedScope = new IsolationScope();
+        $providedScope->setClient($providedClient);
+        $providedSegment = SpanSampler::startSpan('provided-scope-segment', [], false, true, null, $providedScope);
+
+        $sentRequest = null;
+        $activeInProvidedScope = null;
+        $function = (GuzzleTracingMiddleware::trace($providedScope))(static function (Request $request) use ($providedScope, &$sentRequest, &$activeInProvidedScope): PromiseInterface {
+            $sentRequest = $request;
+            $activeInProvidedScope = $providedScope->getStreamedSpan();
+
+            return new FulfilledPromise(new Response(200));
+        });
+
+        $function(new Request('GET', 'https://www.example.com/scoped'), [])->wait();
+
+        $this->assertSame($currentSpan, SentrySdk::getIsolationScope()->getStreamedSpan());
+        $this->assertSame($providedSegment, $providedScope->getStreamedSpan());
+        $this->assertInstanceOf(StreamedSpan::class, $activeInProvidedScope);
+        $this->assertNotSame($providedSegment, $activeInProvidedScope);
+        $this->assertInstanceOf(Request::class, $sentRequest);
+        $this->assertSame($activeInProvidedScope->toTraceparent(), $sentRequest->getHeaderLine('sentry-trace'));
+        $this->assertNotEmpty($sentRequest->getHeaderLine('baggage'));
+
+        $providedSegment->end();
+
+        $this->assertSame([], StubTransport::$events);
+        $this->assertCount(1, $providedEvents);
+        $spans = $providedEvents[0]->getStreamedSpans();
+        $this->assertCount(2, $spans);
+        $this->assertSame('GET https://www.example.com/scoped', $spans[0]->getName());
+        $this->assertEquals($providedSegment->getSpanId(), $spans[0]->getParentSpanId());
+        $this->assertSame('provided-scope-segment', $spans[1]->getName());
+    }
+
+    /**
+     * @param array<string, mixed> $options
+     */
+    private function initStreamMode(array $options = []): Client
+    {
+        StubTransport::$events = [];
+
+        $client = new Client(new Options($options + [
+            'dsn' => 'http://public@o1.example.com/1',
+            'trace_lifecycle' => 'stream',
+            'traces_sample_rate' => 1.0,
+        ]), StubTransport::getInstance());
+        SentrySdk::init($client);
+
+        return $client;
+    }
+
+    /**
+     * Sends the request through the middleware and returns the request that the next handler received.
+     *
+     * @param Response|\Throwable $responseOrException
+     */
+    private function sendRequest(Request $request, $responseOrException): Request
+    {
+        $sentRequest = null;
+        $function = (GuzzleTracingMiddleware::trace())(static function (Request $request) use ($responseOrException, &$sentRequest): PromiseInterface {
+            $sentRequest = $request;
+
+            return $responseOrException instanceof \Throwable
+                ? new RejectedPromise($responseOrException)
+                : new FulfilledPromise($responseOrException);
+        });
+
+        try {
+            $result = $function($request, [])->wait();
+        } catch (\Throwable $exception) {
+            $result = $exception;
+        }
+
+        $this->assertSame($responseOrException, $result);
+        $this->assertInstanceOf(Request::class, $sentRequest);
+
+        return $sentRequest;
+    }
+
+    private function createUnreadBody(): StreamInterface
+    {
+        $stream = $this->createMock(StreamInterface::class);
+        $stream->method('getSize')->willReturn(2);
+        $stream->method('isReadable')->willReturn(true);
+        $stream->method('isSeekable')->willReturn(true);
+        $stream->expects($this->never())->method('read');
+        $stream->expects($this->never())->method('getContents');
+        $stream->expects($this->never())->method('rewind');
+
+        return $stream;
     }
 }

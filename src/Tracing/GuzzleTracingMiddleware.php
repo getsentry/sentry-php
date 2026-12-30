@@ -10,6 +10,7 @@ use GuzzleHttp\Promise\PromiseInterface;
 use GuzzleHttp\Psr7\Uri;
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
+use Sentry\Attributes\AttributeBag;
 use Sentry\Breadcrumb;
 use Sentry\ClientInterface;
 use Sentry\DataCollection\HttpMessageType;
@@ -34,7 +35,9 @@ final class GuzzleTracingMiddleware
             return static function (RequestInterface $request, array $options) use ($handler, $scope) {
                 $scope = $scope ?? SentrySdk::getIsolationScope();
                 $client = SentrySdk::getClient($scope);
+                $sdkOptions = $client->getOptions();
                 $parentSpan = $scope->getSpan();
+                $parentStreamedSpan = $scope->getStreamedSpan();
                 $requestUri = $request->getUri();
 
                 $partialUri = Uri::fromParts([
@@ -44,10 +47,10 @@ final class GuzzleTracingMiddleware
                     'path' => $requestUri->getPath(),
                 ]);
 
-                $sdkOptions = $client->getOptions();
+                $requestBodySize = $request->getBody()->getSize();
                 $spanAndBreadcrumbData = [
                     'http.request.method' => $request->getMethod(),
-                    'http.request.body.size' => $request->getBody()->getSize(),
+                    'http.request.body.size' => $requestBodySize,
                 ];
 
                 $queryString = HttpUrlCollector::collectQueryString($sdkOptions, $requestUri->getQuery());
@@ -55,8 +58,9 @@ final class GuzzleTracingMiddleware
                     $spanAndBreadcrumbData['http.query'] = $queryString;
                 }
 
-                if ($requestUri->getFragment() !== '') {
-                    $spanAndBreadcrumbData['http.fragment'] = $requestUri->getFragment();
+                $fragment = $requestUri->getFragment();
+                if ($fragment !== '') {
+                    $spanAndBreadcrumbData['http.fragment'] = $fragment;
                 }
 
                 $fullUrl = HttpUrlCollector::collect($sdkOptions, $requestUri);
@@ -66,8 +70,28 @@ final class GuzzleTracingMiddleware
 
                 $breadcrumbUrl = $fullUrl ?? (string) $partialUri;
                 $childSpan = null;
+                $childStreamedSpan = null;
 
-                if ($parentSpan !== null && $parentSpan->getSampled()) {
+                if ($parentStreamedSpan !== null) {
+                    $childStreamedSpan = SpanSampler::startSpan($request->getMethod() . ' ' . (string) $partialUri, array_filter([
+                        'sentry.op' => 'http.client',
+                        'sentry.origin' => 'auto.http.guzzle',
+                        'http.request.method' => $request->getMethod(),
+                        'http.request.body.size' => $requestBodySize,
+                        'url.query' => $queryString,
+                        'url.fragment' => $fragment !== '' ? $fragment : null,
+                        'url.full' => $fullUrl,
+                    ], static function ($value): bool {
+                        return $value !== null;
+                    }), $parentStreamedSpan, true, null, $scope);
+
+                    // The headers and the body are only collected for spans that are sent
+                    if (!$childStreamedSpan instanceof NoOpStreamedSpan) {
+                        $childStreamedSpan->getAttributes()->addMissing(AttributeBag::fromNonEmpty(
+                            HttpSpanDataCollector::collectPsr7MessageWithHeaderLists($sdkOptions, HttpMessageType::outgoingRequest(), $request)
+                        ));
+                    }
+                } elseif ($parentSpan !== null && $parentSpan->getSampled()) {
                     $spanData = array_merge($spanAndBreadcrumbData, HttpSpanDataCollector::collectPsr7Request($sdkOptions, HttpMessageType::outgoingRequest(), $request));
 
                     $spanContext = new SpanContext();
@@ -93,7 +117,9 @@ final class GuzzleTracingMiddleware
                     }
                 }
 
-                $handlerPromiseCallback = static function ($responseOrException) use ($client, $scope, $spanAndBreadcrumbData, $childSpan, $breadcrumbUrl, $sdkOptions) {
+                $handlerPromiseCallback = static function ($responseOrException) use ($client, $scope, $spanAndBreadcrumbData, $childSpan, $childStreamedSpan, $breadcrumbUrl, $sdkOptions) {
+                    $endTimestamp = $childStreamedSpan !== null ? microtime(true) : null;
+
                     if ($childSpan !== null) {
                         // We finish the span first to keep the measured duration as close as possible to the HTTP request time.
                         $childSpan->finish();
@@ -109,10 +135,13 @@ final class GuzzleTracingMiddleware
                     }
 
                     $breadcrumbLevel = Breadcrumb::LEVEL_INFO;
+                    $statusCode = null;
+                    $responseBodySize = null;
 
                     if ($response instanceof ResponseInterface) {
                         $statusCode = $response->getStatusCode();
-                        $spanAndBreadcrumbData['http.response.body.size'] = $response->getBody()->getSize();
+                        $responseBodySize = $response->getBody()->getSize();
+                        $spanAndBreadcrumbData['http.response.body.size'] = $responseBodySize;
                         $spanAndBreadcrumbData['http.response.status_code'] = $statusCode;
 
                         if ($statusCode >= 400 && $statusCode < 500) {
@@ -123,14 +152,28 @@ final class GuzzleTracingMiddleware
                     }
 
                     if ($childSpan !== null) {
-                        if ($response instanceof ResponseInterface) {
+                        if ($response instanceof ResponseInterface && $statusCode !== null) {
                             $spanData = array_merge($spanAndBreadcrumbData, HttpSpanDataCollector::collectPsr7Response($sdkOptions, HttpMessageType::incomingResponse(), $response));
 
-                            $childSpan->setStatus(SpanStatus::createFromHttpStatusCode($response->getStatusCode()));
+                            $childSpan->setStatus(SpanStatus::createFromHttpStatusCode($statusCode));
                             $childSpan->setData(array_merge($spanData, $childSpan->getData()));
                         } else {
                             $childSpan->setStatus(SpanStatus::internalError());
                         }
+                    }
+
+                    if ($childStreamedSpan !== null && !$childStreamedSpan instanceof NoOpStreamedSpan) {
+                        if ($response instanceof ResponseInterface && $statusCode !== null) {
+                            $childStreamedSpan->getAttributes()->addMissing(AttributeBag::fromNonEmpty([
+                                'http.response.body.size' => $responseBodySize,
+                                'http.response.status_code' => $statusCode,
+                            ] + HttpSpanDataCollector::collectPsr7MessageWithHeaderLists($sdkOptions, HttpMessageType::incomingResponse(), $response)));
+                            $childStreamedSpan->setStatus($statusCode >= 400 ? StreamedSpanStatus::error() : StreamedSpanStatus::ok());
+                        } else {
+                            $childStreamedSpan->setStatus(StreamedSpanStatus::error());
+                        }
+
+                        $childStreamedSpan->end($endTimestamp);
                     }
 
                     BreadcrumbRecorder::record($client, $scope, new Breadcrumb(
@@ -153,12 +196,23 @@ final class GuzzleTracingMiddleware
                 try {
                     /** @var PromiseInterface $promise */
                     $promise = $handler($request, $options);
+                } catch (\Throwable $exception) {
+                    if ($childStreamedSpan !== null && !$childStreamedSpan instanceof NoOpStreamedSpan) {
+                        $childStreamedSpan->setStatus(StreamedSpanStatus::error());
+                        $childStreamedSpan->end();
+                    }
+
+                    throw $exception;
                 } finally {
                     // The span is the current span only while the next handlers run, so that their spans
                     // are its children. The promise can resolve after other requests started (e.g.
                     // concurrent requests): those must not become children of this span
                     if ($childSpan !== null) {
                         $scope->setSpan($parentSpan);
+                    }
+
+                    if ($childStreamedSpan !== null) {
+                        $scope->setStreamedSpan($parentStreamedSpan);
                     }
                 }
 
