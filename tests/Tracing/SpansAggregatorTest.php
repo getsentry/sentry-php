@@ -9,10 +9,13 @@ use Sentry\Client;
 use Sentry\ClientInterface;
 use Sentry\Event;
 use Sentry\Options;
+use Sentry\SentrySdk;
 use Sentry\Tests\StubTransport;
+use Sentry\Tracing\SpanId;
 use Sentry\Tracing\SpansAggregator;
 use Sentry\Tracing\StreamedSpan;
 use Sentry\Tracing\TraceId;
+use Sentry\UserDataBag;
 
 final class SpansAggregatorTest extends TestCase
 {
@@ -40,17 +43,17 @@ final class SpansAggregatorTest extends TestCase
         $child = $this->createChild($segment);
 
         $this->aggregator->add($child, $this->client);
-        $this->assertSame([], $this->getSentSpans());
+        $this->assertSame([], $this->getSentSpanIds());
 
         $this->aggregator->add($segment, $this->client);
-        $this->assertSame([[$child, $segment]], $this->getSentSpans());
+        $this->assertSame([[$child->getSpanId(), $segment->getSpanId()]], $this->getSentSpanIds());
 
         // A child can end after its segment
         $lateChild = $this->createChild($segment);
         $this->aggregator->add($lateChild, $this->client);
         $this->aggregator->flush();
 
-        $this->assertSame([[$child, $segment], [$lateChild]], $this->getSentSpans());
+        $this->assertSame([[$child->getSpanId(), $segment->getSpanId()], [$lateChild->getSpanId()]], $this->getSentSpanIds());
     }
 
     /**
@@ -63,19 +66,21 @@ final class SpansAggregatorTest extends TestCase
     {
         $client = new Client(new Options($options), StubTransport::getInstance());
         $segment = $this->createSegment();
-        $children = [];
+        $spanIds = [];
 
         for ($i = 0; $i < 2500; ++$i) {
-            $children[] = $this->createChild($segment);
-            $this->aggregator->add($children[$i], $client);
+            $child = $this->createChild($segment);
+            $spanIds[] = $child->getSpanId();
+            $this->aggregator->add($child, $client);
         }
 
-        $this->assertSame($expectedBeforeSegment, array_map('count', $this->getSentSpans()));
+        $this->assertSame($expectedBeforeSegment, array_map('count', $this->getSentSpanIds()));
 
+        $spanIds[] = $segment->getSpanId();
         $this->aggregator->add($segment, $client);
 
-        $this->assertSame($expectedAfterSegment, array_map('count', $this->getSentSpans()));
-        $this->assertSame(array_merge($children, [$segment]), array_merge(...$this->getSentSpans()));
+        $this->assertSame($expectedAfterSegment, array_map('count', $this->getSentSpanIds()));
+        $this->assertSame($spanIds, array_merge(...$this->getSentSpanIds()));
     }
 
     public static function flushThresholdDataProvider(): iterable
@@ -110,18 +115,18 @@ final class SpansAggregatorTest extends TestCase
         $this->aggregator->add($childB, $this->client);
         $this->aggregator->add($segmentA, $this->client);
 
-        $this->assertSame([[$childA, $segmentA]], $this->getSentSpans());
+        $this->assertSame([[$childA->getSpanId(), $segmentA->getSpanId()]], $this->getSentSpanIds());
 
         $this->aggregator->flush();
 
-        $this->assertSame([[$childA, $segmentA], [$childB]], $this->getSentSpans());
+        $this->assertSame([[$childA->getSpanId(), $segmentA->getSpanId()], [$childB->getSpanId()]], $this->getSentSpanIds());
     }
 
     public function testSpansAreSentByTheClientTheyWereAddedFor(): void
     {
         $segment = $this->createSegment();
-        $spans = [];
-        $sentSpans = [];
+        $spanIds = [];
+        $sentSpanIds = [];
 
         foreach (['a', 'b'] as $name) {
             $client = $this->createMock(ClientInterface::class);
@@ -129,19 +134,143 @@ final class SpansAggregatorTest extends TestCase
                 ->willReturn(new Options());
             $client->expects($this->once())
                 ->method('captureEvent')
-                ->willReturnCallback(static function (Event $event) use (&$sentSpans, $name) {
-                    $sentSpans[$name] = $event->getStreamedSpans();
+                ->willReturnCallback(static function (Event $event) use (&$sentSpanIds, $name) {
+                    $sentSpanIds[$name] = self::getSpanIds($event);
 
                     return null;
                 });
 
-            $spans[$name] = [$this->createChild($segment)];
-            $this->aggregator->add($spans[$name][0], $client);
+            $child = $this->createChild($segment);
+            $spanIds[$name] = [$child->getSpanId()];
+            $this->aggregator->add($child, $client);
         }
 
         $this->aggregator->flush();
 
-        $this->assertSame($spans, $sentSpans);
+        $this->assertSame($spanIds, $sentSpanIds);
+    }
+
+    public function testAddSetsCommonAttributes(): void
+    {
+        $client = new Client(new Options([
+            'release' => '1.0.0',
+            'environment' => 'test',
+            'server_name' => 'web-1',
+        ]), StubTransport::getInstance(), 'sentry.php.test', '1.2.3');
+
+        SentrySdk::getIsolationScope()->setUser(['id' => 42, 'email' => 'foo@example.com', 'username' => 'foo', 'ip_address' => '127.0.0.1']);
+
+        $segment = new StreamedSpan('/users/1', TraceId::generate());
+        $child = new StreamedSpan('SELECT', $segment->getTraceId(), [], $segment->getSpanId(), $segment);
+
+        $segment->setName('GET /users/{id}');
+        $child->end();
+        $this->aggregator->add($child, $client);
+        $segment->end();
+        $this->aggregator->add($segment, $client);
+
+        $this->assertCount(1, StubTransport::$events);
+
+        $spans = StubTransport::$events[0]->getStreamedSpans();
+        $expectedAttributes = [
+            'sentry.origin' => 'manual',
+            'sentry.trace_lifecycle' => 'stream',
+            'sentry.segment.id' => (string) $segment->getSpanId(),
+            'sentry.segment.name' => 'GET /users/{id}',
+            'sentry.platform' => 'php',
+            'sentry.sdk.name' => 'sentry.php.test',
+            'sentry.sdk.version' => '1.2.3',
+            'sentry.release' => '1.0.0',
+            'sentry.environment' => 'test',
+            'server.address' => 'web-1',
+            'user.id' => '42',
+            'user.email' => 'foo@example.com',
+            'user.name' => 'foo',
+            'user.ip_address' => '127.0.0.1',
+        ];
+
+        $this->assertCount(2, $spans);
+        $this->assertSame('SELECT', $spans[0]->getName());
+        $this->assertEquals($expectedAttributes, $spans[0]->getAttributes()->toSimpleArray());
+        $this->assertSame('GET /users/{id}', $spans[1]->getName());
+        $this->assertEquals($expectedAttributes + ['sentry.segment.name.source' => 'custom'], $spans[1]->getAttributes()->toSimpleArray());
+    }
+
+    public function testAddKeepsExplicitAttributesAndOmitsEmptyOnes(): void
+    {
+        $client = new Client(new Options(['release' => null, 'server_name' => 'web-1']), StubTransport::getInstance());
+        SentrySdk::getGlobalScope()->setUser(['email' => 'foo@example.com', 'username' => 'foo']);
+
+        $span = new StreamedSpan('GET /users', TraceId::generate(), [
+            'server.address' => 'example.com',
+            'sentry.segment.id' => 'invalid',
+            'sentry.segment.name.source' => 'route',
+            'user.email' => 'bar@example.com',
+        ]);
+        $span->end();
+        $this->aggregator->add($span, $client);
+
+        $attributes = StubTransport::$events[0]->getStreamedSpans()[0]->getAttributes()->toSimpleArray();
+
+        $this->assertSame('example.com', $attributes['server.address']);
+        $this->assertSame((string) $span->getSpanId(), $attributes['sentry.segment.id']);
+        $this->assertSame('route', $attributes['sentry.segment.name.source']);
+        $this->assertSame('bar@example.com', $attributes['user.email']);
+        $this->assertSame(Event::DEFAULT_ENVIRONMENT, $attributes['sentry.environment']);
+        $this->assertArrayNotHasKey('sentry.release', $attributes);
+        $this->assertSame('foo', $attributes['user.name']);
+        $this->assertArrayNotHasKey('user.id', $attributes);
+        $this->assertArrayNotHasKey('user.ip_address', $attributes);
+    }
+
+    public function testChangesAfterAddAreNotSent(): void
+    {
+        $segment = new StreamedSpan('job', TraceId::generate());
+        $child = new StreamedSpan('SELECT', $segment->getTraceId(), ['foo' => 'bar'], $segment->getSpanId(), $segment);
+        $child->end();
+        $this->aggregator->add($child, $this->client);
+
+        $child->setName('changed')->setAttribute('foo', 'changed');
+        $this->assertNull($child->getAttributes()->get('sentry.segment.id'));
+
+        $this->aggregator->flush();
+
+        $sentSpan = StubTransport::$events[0]->getStreamedSpans()[0];
+
+        $this->assertSame('SELECT', $sentSpan->getName());
+        $this->assertSame('bar', $sentSpan->getAttributes()->toSimpleArray()['foo']);
+        $this->assertSame($segment, $sentSpan->getSegment());
+    }
+
+    public function testUserResolverCanAddSpans(): void
+    {
+        $sentSpans = [];
+        $client = $this->createMock(ClientInterface::class);
+        $client->method('getOptions')
+            ->willReturn(new Options(['span_flush_threshold' => 1]));
+        $client->method('captureEvent')
+            ->willReturnCallback(static function (Event $event) use (&$sentSpans) {
+                $sentSpans[] = $event->getStreamedSpans()[0];
+
+                return null;
+            });
+
+        $segment = $this->createSegment();
+        $child = $this->createChild($segment);
+        $resolverChild = $this->createChild($segment);
+
+        SentrySdk::getIsolationScope()->setUserResolver(function () use ($resolverChild, $client): UserDataBag {
+            $this->aggregator->add($resolverChild, $client);
+
+            return new UserDataBag('42');
+        });
+
+        $this->aggregator->add($child, $client);
+
+        $this->assertCount(2, $sentSpans);
+        $this->assertSame($resolverChild->getSpanId(), $sentSpans[0]->getSpanId());
+        $this->assertSame($child->getSpanId(), $sentSpans[1]->getSpanId());
+        $this->assertSame('42', $sentSpans[1]->getAttributes()->toSimpleArray()['user.id']);
     }
 
     private function createSegment(): StreamedSpan
@@ -161,12 +290,20 @@ final class SpansAggregatorTest extends TestCase
     }
 
     /**
-     * @return StreamedSpan[][]
+     * @return SpanId[][]
      */
-    private function getSentSpans(): array
+    private function getSentSpanIds(): array
     {
-        return array_map(static function (Event $event): array {
-            return $event->getStreamedSpans();
-        }, StubTransport::$events);
+        return array_map([self::class, 'getSpanIds'], StubTransport::$events);
+    }
+
+    /**
+     * @return SpanId[]
+     */
+    private static function getSpanIds(Event $event): array
+    {
+        return array_map(static function (StreamedSpan $span): SpanId {
+            return $span->getSpanId();
+        }, $event->getStreamedSpans());
     }
 }

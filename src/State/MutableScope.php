@@ -157,8 +157,8 @@ abstract class MutableScope extends Scope
 
     /**
      * Sets a callable that resolves the user each time it is read, which
-     * happens for every event, log and metric, so it should be cheap. The
-     * data set on the scope takes precedence over the data it returns.
+     * happens for every event, log, metric and streamed span, so it should be
+     * cheap. The data set on the scope takes precedence over the data it returns.
      *
      * @param callable(): (UserDataBag|null) $userResolver
      *

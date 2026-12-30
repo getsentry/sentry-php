@@ -88,6 +88,11 @@ class StreamedSpan
         $this->setAttributes($attributes);
     }
 
+    public function __clone()
+    {
+        $this->attributes = clone $this->attributes;
+    }
+
     public function getName(): string
     {
         return $this->name;

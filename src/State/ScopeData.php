@@ -146,6 +146,14 @@ class ScopeData
         $this->breadcrumbs = [];
     }
 
+    /**
+     * Whether a user or a user resolver is set.
+     */
+    public function hasUser(): bool
+    {
+        return $this->user !== null || $this->userResolver !== null;
+    }
+
     public function getUser(): ?UserDataBag
     {
         if ($this->userResolver === null) {

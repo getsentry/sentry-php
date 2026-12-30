@@ -1097,12 +1097,14 @@ final class SentrySdkTest extends TestCase
         SentrySdk::endContext();
 
         $this->assertCount(1, StubTransport::$events);
-        $this->assertSame([$contextSpan], StubTransport::$events[0]->getStreamedSpans());
+        $this->assertCount(1, StubTransport::$events[0]->getStreamedSpans());
+        $this->assertSame($contextSpan->getSpanId(), StubTransport::$events[0]->getStreamedSpans()[0]->getSpanId());
 
         SentrySdk::flush();
 
         $this->assertCount(2, StubTransport::$events);
-        $this->assertSame([$globalSpan], StubTransport::$events[1]->getStreamedSpans());
+        $this->assertCount(1, StubTransport::$events[1]->getStreamedSpans());
+        $this->assertSame($globalSpan->getSpanId(), StubTransport::$events[1]->getStreamedSpans()[0]->getSpanId());
     }
 
     public function testWithContextReturnsCallbackResultAndRestoresGlobalIsolationScope(): void
