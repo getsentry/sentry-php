@@ -91,6 +91,7 @@ use Sentry\Transport\TransportInterface;
  *     strict_trace_continuation?: bool,
  *     tags?: array<string, string>,
  *     trace_ignore_status_codes?: array<int|array{int, int}>,
+ *     trace_lifecycle?: "static"|"stream",
  *     trace_propagation_targets?: array<string>|null,
  *     traces_sample_rate?: float|int|null,
  *     traces_sampler?: callable|null,
@@ -386,6 +387,7 @@ function startTransaction(TransactionContext $context, array $customSamplingCont
 /**
  * Execute the given callable while wrapping it in a span added as a child to the current transaction and active span.
  * If there is no transaction active this is a no-op and the scope passed to the trace callable will be unused.
+ * No span is created if the `trace_lifecycle` option is set to `stream`.
  * If the callable throws, the span gets the status "internal_error", unless it already has a status.
  *
  * @template T
@@ -400,11 +402,14 @@ function trace(callable $trace, SpanContext $context)
     return withIsolationScope(static function (IsolationScope $scope) use ($context, $trace) {
         $parentSpan = $scope->getSpan();
         $span = null;
+        $options = SentrySdk::getClient($scope)->getOptions();
 
         // If there is a span set on the scope and it's sampled there is an active transaction.
         // If that is the case we create the child span and set it on the scope.
         // Otherwise we only execute the callable without creating a span.
-        if ($parentSpan !== null && $parentSpan->getSampled()) {
+        if ($options->getTraceLifecycle() === 'stream') {
+            $options->getLoggerOrNullLogger()->warning('trace() was called but the "trace_lifecycle" option is set to "stream", so no span is created. Use startSpan() instead.');
+        } elseif ($parentSpan !== null && $parentSpan->getSampled()) {
             $span = $parentSpan->startChild($context);
 
             $scope->setSpan($span);
