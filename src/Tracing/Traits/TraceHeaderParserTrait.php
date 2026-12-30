@@ -101,14 +101,14 @@ trait TraceHeaderParserTrait
             } elseif ($samplingContext->has('sample_rate') && $result['parentSampled'] !== null) {
                 if ($result['parentSampled'] === true) {
                     // [0, rate)
-                    $result['sampleRand'] = round(Random::float() * (float) $samplingContext->get('sample_rate'), 6);
+                    $result['sampleRand'] = Random::sampleRand(0.0, (float) $samplingContext->get('sample_rate'));
                 } else {
                     // [rate, 1)
-                    $result['sampleRand'] = round(Random::float() * (1 - (float) $samplingContext->get('sample_rate')) + (float) $samplingContext->get('sample_rate'), 6);
+                    $result['sampleRand'] = Random::sampleRand((float) $samplingContext->get('sample_rate'), 1.0);
                 }
             } elseif ($result['parentSampled'] !== null) {
                 // [0, 1)
-                $result['sampleRand'] = round(Random::float(), 6);
+                $result['sampleRand'] = Random::sampleRand();
             }
         }
 
