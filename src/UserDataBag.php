@@ -85,6 +85,7 @@ final class UserDataBag
         foreach ($data as $field => $value) {
             switch ($field) {
                 case 'id':
+                    /** @var string|int|null $value */
                     $instance->setId($value);
                     break;
                 case 'ip_address':
