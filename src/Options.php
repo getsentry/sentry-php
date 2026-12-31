@@ -349,7 +349,10 @@ final class Options
      */
     public function getEnvironment(): ?string
     {
-        return $this->options['environment'];
+        /** @var string|null $environment */
+        $environment = $this->options['environment'];
+
+        return $environment;
     }
 
     /**
