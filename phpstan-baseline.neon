@@ -73,12 +73,6 @@ parameters:
 			path: src/Monolog/LogToSentryIssueHandler.php
 
 		-
-			message: '#^Parameter \#2 \.\.\.\$values of function sprintf expects bool\|float\|int\|string\|null, mixed given\.$#'
-			identifier: argument.type
-			count: 1
-			path: src/Monolog/LogToSentryIssueHandler.php
-
-		-
 			message: '#^Cannot access offset ''exception'' on mixed\.$#'
 			identifier: offsetAccess.nonOffsetAccessible
 			count: 1
