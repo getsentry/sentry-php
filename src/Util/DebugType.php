@@ -51,6 +51,7 @@ final class DebugType
             case \is_float($value): return 'float';
             case \is_object($value): break;
             default:
+                /** @var resource $value */
                 if (null === $type = @get_resource_type($value)) {
                     return 'unknown';
                 }
