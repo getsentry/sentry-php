@@ -404,12 +404,6 @@ count = 1
 
 [[issues]]
 file = "src/Monolog/LogToSentryIssueHandler.php"
-code = "mixed-argument"
-message = "Invalid argument type for argument #2 of `sprintf`: expected `Stringable|null|scalar`, but found `mixed`."
-count = 1
-
-[[issues]]
-file = "src/Monolog/LogToSentryIssueHandler.php"
 code = "possibly-invalid-argument"
 message = 'Possible argument type mismatch for argument #1 of `Monolog\Handler\AbstractHandler::isHandling`: expected `Monolog\LogRecord`, but possibly received `Monolog\LogRecord|array<string, mixed>`.'
 count = 1

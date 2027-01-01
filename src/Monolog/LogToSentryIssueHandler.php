@@ -66,10 +66,13 @@ class LogToSentryIssueHandler extends AbstractProcessingHandler
         /** @var int $level */
         $level = $record['level'];
 
+        /** @var string $channel */
+        $channel = $record['channel'];
+
         $event = Event::createEvent();
         $event->setLevel(self::getSeverityFromLevel($level));
         $event->setMessage($message);
-        $event->setLogger(\sprintf('monolog.%s', $record['channel']));
+        $event->setLogger(\sprintf('monolog.%s', $channel));
 
         $hint = new EventHint();
 
