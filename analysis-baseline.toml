@@ -698,12 +698,6 @@ count = 2
 
 [[issues]]
 file = "src/Spotlight/SpotlightClient.php"
-code = "mixed-assignment"
-message = "Assigning `mixed` type to a variable may lead to unexpected behavior."
-count = 1
-
-[[issues]]
-file = "src/Spotlight/SpotlightClient.php"
 code = "redundant-comparison"
 message = "Redundant `<` comparison: left-hand side is never less than right-hand side."
 count = 2

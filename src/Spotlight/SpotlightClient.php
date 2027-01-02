@@ -54,12 +54,12 @@ class SpotlightClient
             return new Response(0, [], $message);
         }
 
-        $statusCode = curl_getinfo($curlHandle, \CURLINFO_HTTP_CODE);
+        $statusCode = (int) curl_getinfo($curlHandle, \CURLINFO_HTTP_CODE);
 
         if (\PHP_MAJOR_VERSION < 8) {
             curl_close($curlHandle);
         }
 
-        return new Response((int) $statusCode, [], '');
+        return new Response($statusCode, [], '');
     }
 }
