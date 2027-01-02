@@ -73,7 +73,7 @@ class LogsHandler extends AbstractProcessingHandler
      */
     protected function doWrite($record): void
     {
-        /** @mago-ignore analysis:mixed-assignment */
+        /** @var string $body */
         [$body, $templateAttributes] = self::replacePlaceholders($record['message'], $record['context']);
 
         /** @var int $level */

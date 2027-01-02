@@ -429,12 +429,6 @@ count = 1
 [[issues]]
 file = "src/Monolog/LogsHandler.php"
 code = "mixed-argument"
-message = 'Invalid argument type for argument #2 of `Sentry\Logs\LogsAggregator::add`: expected `string`, but found `mixed`.'
-count = 1
-
-[[issues]]
-file = "src/Monolog/LogsHandler.php"
-code = "mixed-argument"
 message = "Invalid argument type for argument #2 of `array_merge`: expected `array<string('sentry.origin'), string('auto.log.monolog')>`, but found `mixed`."
 count = 1
 

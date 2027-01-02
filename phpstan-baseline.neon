@@ -91,12 +91,6 @@ parameters:
 			path: src/Monolog/LogsHandler.php
 
 		-
-			message: '#^Parameter \#2 \$message of method Sentry\\Logs\\LogsAggregator\:\:add\(\) expects string, mixed given\.$#'
-			identifier: argument.type
-			count: 1
-			path: src/Monolog/LogsHandler.php
-
-		-
 			message: '#^Parameter \#2 \.\.\.\$arrays of function array_merge expects array, mixed given\.$#'
 			identifier: argument.type
 			count: 1
